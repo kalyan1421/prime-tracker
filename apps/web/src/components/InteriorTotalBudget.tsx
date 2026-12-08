@@ -12,7 +12,8 @@
  * only lays it out.
  */
 import { useEffect, useState } from 'react';
-import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Chip, useDisclosure, addToast } from '@heroui/react';
+import { Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Chip, useDisclosure, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle, FiEdit2 } from 'react-icons/fi';
 import { useUpdateInterior } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';

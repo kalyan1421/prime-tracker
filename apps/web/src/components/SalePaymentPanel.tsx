@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import {
   Chip, Button, Input, Select, SelectItem, Progress,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiDollarSign, FiEdit2 } from 'react-icons/fi';
 import {
   useSalePayments, useApplyPaymentTemplate, useAddSalePayment, useLogPayment, useDeleteSalePayment, useClearSalePayments, useSeedEqualPayments,

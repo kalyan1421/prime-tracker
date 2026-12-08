@@ -1,10 +1,11 @@
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-    Button, Input, Select, SelectItem, Textarea, Modal, ModalContent,
+    Button, Input, Select, SelectItem, Textarea, ModalContent,
     ModalHeader, ModalBody, ModalFooter, Chip, Avatar, Tooltip, Switch,
     Tabs, Tab, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
     FiPlus, FiSearch, FiPaperclip, FiLink, FiBookmark, FiLock,
     FiMessageSquare, FiCalendar, FiChevronRight, FiX,
@@ -1291,9 +1292,13 @@ function PostFormModal({
                         </Switch>
                     </div>
 
+                    {/* One "optional" note for the row: three "(optional)" labels at a third of
+                        the dialog each ran into their dropdown arrows (UI audit, 8 Dec 2026). */}
+                    <div role="group" aria-labelledby="update-form-where">
+                    <p id="update-form-where" className="mb-1.5 text-xs text-gray-500">Where is this? (optional)</p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <Select
-                            label="Project (optional)"
+                            label="Project"
                             selectedKeys={form.projectId ? [form.projectId] : []}
                             onSelectionChange={(keys) => {
                                 const v = Array.from(keys)[0] as string ?? '';
@@ -1304,7 +1309,7 @@ function PostFormModal({
                             {(projects as any[]).map((p: any) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
                         </Select>
                         <Select
-                            label="Building (optional)"
+                            label="Building"
                             selectedKeys={form.buildingId ? [form.buildingId] : []}
                             onSelectionChange={(keys) => {
                                 const v = Array.from(keys)[0] as string ?? '';
@@ -1316,7 +1321,7 @@ function PostFormModal({
                             {(buildings as any[]).map((b: any) => <SelectItem key={b.id}>{b.name}</SelectItem>)}
                         </Select>
                         <Select
-                            label="Unit (optional)"
+                            label="Unit"
                             selectedKeys={form.unitId ? [form.unitId] : []}
                             onSelectionChange={(keys) => setForm((f) => ({ ...f, unitId: Array.from(keys)[0] as string ?? '' }))}
                             isDisabled={!form.projectId}
@@ -1324,6 +1329,7 @@ function PostFormModal({
                         >
                             {filteredUnits.map((u: any) => <SelectItem key={u.id}>Unit {u.unitNumber}</SelectItem>)}
                         </Select>
+                    </div>
                     </div>
 
                     <Select

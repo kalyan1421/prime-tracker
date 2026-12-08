@@ -104,6 +104,34 @@ describe('DashboardService — interior/TI spend stays out of construction spend
       // The percentage in the message is construction-only: 120%, not 190%.
       expect(d.alerts.find((a: any) => a.id === 'budget-over-p1').message).toContain('120%');
     });
+
+    it('counts available units that have no asking price', async () => {
+      mockPrisma.project.findMany.mockResolvedValue([
+        {
+          ...PROJECT_WITH_FITOUT,
+          buildings: [{
+            id: 'b1',
+            name: 'Retail',
+            units: [
+              { status: 'AVAILABLE', askingPrice: 250_000, leases: [] },
+              { status: 'AVAILABLE', askingPrice: null, leases: [] },
+              { status: 'AVAILABLE', askingPrice: 0, leases: [] },
+              { status: 'SOLD', askingPrice: null, leases: [] },
+            ],
+          }],
+        },
+      ]);
+
+      const d: any = await service.getFounderDashboard();
+
+      // $250K reads as the value of three available units unless the two unpriced
+      // ones are called out.
+      expect(d.projectedUnsoldValue).toBe(250_000);
+      const [proj] = d.unsoldByProjectBuilding;
+      expect(proj.totalAvailableCount).toBe(3);
+      expect(proj.totalAvailableUnpricedCount).toBe(2);
+      expect(proj.buildings[0].availableUnpricedCount).toBe(2);
+    });
   });
 
   describe('finance dashboard', () => {

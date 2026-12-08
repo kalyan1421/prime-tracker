@@ -6,10 +6,9 @@ import {
 } from 'recharts';
 import { FiAlertTriangle, FiDollarSign } from 'react-icons/fi';
 import { useFinanceDashboard } from '../hooks/useApi';
-import { fmt, fmtDate } from '../utils/fmt';
+import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
-import ReceivablesWidget from '../components/ReceivablesWidget';
 
 const FINANCE_ROLES = ['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING', 'AR_AP'];
 
@@ -152,7 +151,7 @@ export default function FinanceDashboardPage() {
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={d.budgetCategoryChart} margin={{ left: 10 }}>
                 <XAxis dataKey="category" fontSize={10} />
-                <YAxis tickFormatter={(v) => `$${(v / 1000000).toFixed(1)}M`} fontSize={10} />
+                <YAxis tickFormatter={fmtAxisMoney} fontSize={10} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="budget" name="Budget" fill="#3182CE" radius={[4, 4, 0, 0]} />
@@ -162,11 +161,6 @@ export default function FinanceDashboardPage() {
           )}
         </CardBody>
       </Card>
-
-      {/* Zone D — Upcoming Receivables */}
-      <div className="grid grid-cols-1 mb-6">
-        <ReceivablesWidget />
-      </div>
 
       {/* Zone E — Project Budget Variance Table */}
       <Card shadow="sm">

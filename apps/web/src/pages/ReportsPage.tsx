@@ -7,7 +7,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
 import { usePortfolioReport, useSalesReport, useRevenueReport, useDebtReport, useProjects, useInteriorReport } from '../hooks/useApi';
-import { fmt, fmtDate } from '../utils/fmt';
+import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
@@ -43,7 +43,7 @@ function PortfolioTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={chartData}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -126,7 +126,7 @@ function SalesTab({ filterProject }: { filterProject?: string }) {
               <BarChart data={d.dealsByStage}>
                 <XAxis dataKey="stage" fontSize={11} />
                 <YAxis yAxisId="left" allowDecimals={false} />
-                <YAxis yAxisId="right" orientation="right" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis yAxisId="right" orientation="right" tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number, name: string) => name === 'value' ? fmt(v) : v} />
                 <Legend />
                 <Bar yAxisId="left" dataKey="count" fill="#3182CE" name="Count" radius={[4, 4, 0, 0]} />
@@ -143,7 +143,7 @@ function SalesTab({ filterProject }: { filterProject?: string }) {
           <CardBody>
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={d.salesByProject} layout="vertical">
-                <XAxis type="number" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <XAxis type="number" tickFormatter={fmtAxisMoney} />
                 <YAxis dataKey="name" type="category" fontSize={11} width={100} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Bar dataKey="value" fill="#805AD5" name="Sales Value" radius={[0, 4, 4, 0]} />
@@ -221,7 +221,7 @@ function RevenueTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={d.revenueByProject}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="rentalIncome" fill="#38A169" name="Rental Income" stackId="a" />
@@ -300,7 +300,7 @@ function DebtTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={d.byLoanType}>
               <XAxis dataKey="type" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="totalPrincipal" fill="#3182CE" name="Principal" radius={[4, 4, 0, 0]} />
@@ -394,6 +394,10 @@ const REPORT_TAB_TITLES: Record<string, string> = {
   sales: 'Sales Report',
   revenue: 'Revenue & Leasing',
   debt: 'Debt & Financing',
+  // Missing until the UI audit (8 Dec 2026). With no title HeroUI falls back to the tab's
+  // children, so the whole fit-out report — charts and all — rendered inside the tab
+  // strip, beside the other tab names.
+  interior: 'Fit-Out',
 };
 
 /**
@@ -470,7 +474,7 @@ function InteriorTab({ projectId }: { projectId?: string }) {
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={d.chartData}>
                 <XAxis dataKey="name" fontSize={11} />
-                <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="Committed" fill="#3182CE" radius={[4, 4, 0, 0]} />
@@ -646,7 +650,7 @@ export default function ReportsPage() {
       <div ref={printRef}>
         <Tabs color="primary" variant="underlined" classNames={{ tabList: "overflow-x-auto scrollbar-none flex-nowrap" }}>
           {visibleTabs.map((key) => (
-            <Tab key={key} title={REPORT_TAB_TITLES[key]}>
+            <Tab key={key} title={REPORT_TAB_TITLES[key] ?? key}>
               {renderTab(key)}
             </Tab>
           ))}

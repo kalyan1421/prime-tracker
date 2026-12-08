@@ -14,8 +14,9 @@
 import { useState } from 'react';
 import {
   Button, Input, Select, SelectItem, Textarea,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle } from 'react-icons/fi';
 import { useUpdateUnit, useCustomOptions } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';

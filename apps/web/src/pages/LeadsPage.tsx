@@ -2,9 +2,10 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Card, CardBody, Button, Input, Select, SelectItem, Chip, Avatar,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Textarea, Tooltip, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   FiTarget, FiPlus, FiEdit2, FiTrash2, FiPhone, FiMail,
   FiMessageSquare, FiRefreshCw, FiSearch, FiClock, FiChevronRight,
@@ -351,7 +352,7 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
         {lead.email && (
           <div className="flex items-center gap-1.5 text-gray-600">
             <FiMail className="shrink-0" />
-            <span className="truncate text-xs">{lead.email}</span>
+            <span className="truncate text-xs" title={lead.email}>{lead.email}</span>
           </div>
         )}
         {lead.phone && (
@@ -1576,7 +1577,7 @@ export default function LeadsPage() {
                     {/* Row 1: identity + status + asset/campaign attribution */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-medium text-gray-900 truncate max-w-[16rem]">
+                        <p className="text-sm font-medium text-gray-900 truncate max-w-[16rem]" title={lead.name || undefined}>
                           {lead.name || <span className="text-gray-500 italic font-normal">Unnamed lead</span>}
                         </p>
                         <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${t.bg} ${t.text}`}>
@@ -1684,7 +1685,7 @@ export default function LeadsPage() {
                       {lead.email && (
                         <span className="flex items-center gap-1 max-w-[14rem] truncate">
                           <FiMail className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{lead.email}</span>
+                          <span className="truncate" title={lead.email}>{lead.email}</span>
                         </span>
                       )}
                       {lead.phone && (

@@ -40,9 +40,10 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Button, Chip, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  Button, Chip, Input, ModalContent, ModalHeader, ModalBody, ModalFooter,
   Progress, Select, SelectItem, Textarea, Tooltip, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiAlertTriangle, FiCalendar, FiCheckCircle, FiCornerUpLeft, FiGift,
   FiRefreshCw, FiSlash, FiClock, FiInfo,

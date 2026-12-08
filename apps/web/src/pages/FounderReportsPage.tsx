@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { useReactToPrint } from 'react-to-print';
-import { Card, CardHeader, CardBody, Tabs, Tab, Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Switch, Textarea, useDisclosure, addToast } from '@heroui/react';
+import { Card, CardHeader, CardBody, Tabs, Tab, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Switch, Textarea, useDisclosure, addToast } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, AreaChart, Area, CartesianGrid,
 } from 'recharts';
 import { FiPlus, FiTrash2, FiDownload } from 'react-icons/fi';
 import { usePortfolioReport, useDebtReport, useSalesReport, useRevenueReport, useUnitSalesReport, useProjects, useCashFlowForecast, useCreateCashFlowEntry, useDeleteCashFlowEntry } from '../hooks/useApi';
-import { fmt, fmtDate, errMsg } from '../utils/fmt';
+import { fmt, fmtDate, errMsg, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
@@ -41,7 +42,7 @@ function PortfolioPLTab() {
               {/* toFixed(2), not (1) — on this chart's small dollar range (well under $1M
                   per project), 1-decimal rounding collapsed distinct auto-generated ticks
                   into duplicate "$0.1M" labels. */}
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(2)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -112,7 +113,7 @@ function DebtFinancingTab() {
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={d.byLoanType}>
               <XAxis dataKey="type" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="totalPrincipal" fill="#3182CE" name="Principal" radius={[4, 4, 0, 0]} />
@@ -224,7 +225,7 @@ function ConstructionCostTab() {
               {/* toFixed(2), not (1) — on this chart's small dollar range (well under $1M
                   per project), 1-decimal rounding collapsed distinct auto-generated ticks
                   into duplicate "$0.1M" labels. */}
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(2)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -260,7 +261,7 @@ function RevenueCashFlowTab() {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={d.revenueByProject}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="rentalIncome" fill="#38A169" name="Rental Income" stackId="a" />
@@ -360,7 +361,7 @@ function UnitSalesReportTab() {
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={d.chartData}>
                 <XAxis dataKey="name" fontSize={11} />
-                <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="Sold" fill="#38A169" stackId="a" />

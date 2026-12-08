@@ -2,8 +2,9 @@ import { useState, useMemo, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card, CardBody, Input, Select, SelectItem, Chip, Button,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiSearch, FiFilter, FiPackage, FiExternalLink, FiEdit2 } from 'react-icons/fi';
 import { useInventory, useProjects, useUpdateUnitStatus, useCustomOptions } from '../hooks/useApi';
 import { fmt, fmtDate } from '../utils/fmt';
@@ -127,11 +128,15 @@ export default function InventoryPage() {
         )}
       </div>
 
-      {/* Status heat map */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 mb-6">
+      {/* Status heat map. The statuses come from custom options, so their number varies:
+          a fixed 6-column grid left the seventh tile alone on a second row (UI audit,
+          8 Dec 2026). Auto-fit puts them all on one row wherever there's room. */}
+      <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-3 mb-6">
         {UNIT_STATUSES.map((s) => (
           <button
             key={s}
+            type="button"
+            aria-pressed={statusFilter === s}
             onClick={() => setStatusFilter(statusFilter === s ? '' : s)}
             className={`rounded-lg p-3 text-center border-2 transition-all ${
               statusFilter === s ? 'border-primary shadow-md' : 'border-transparent'

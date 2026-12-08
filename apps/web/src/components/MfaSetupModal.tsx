@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Button, Input, Chip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiShield, FiCheck, FiAlertTriangle } from 'react-icons/fi';
 import { useMfaSetup, useMfaEnable, useMfaDisable } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';

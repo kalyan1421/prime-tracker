@@ -9,7 +9,7 @@ import {
 import {
   FiHome, FiFolder, FiSettings, FiLogOut, FiChevronDown, FiShield, FiUser,
   FiMenu, FiPieChart, FiBell, FiUsers, FiCheck, FiTarget, FiBriefcase,
-  FiCheckSquare, FiPackage, FiX, FiBarChart2, FiGrid, FiTrendingUp, FiTrendingDown,
+  FiCheckSquare, FiPackage, FiX, FiBarChart2, FiGrid, FiTrendingUp,
   FiRss, FiTool, FiDollarSign, FiMessageSquare, FiFileText, FiColumns, FiCalendar,
 } from 'react-icons/fi';
 import type { IconType } from 'react-icons';
@@ -30,10 +30,10 @@ const BASE_NAV_ITEMS = [
   { label: 'Inventory', icon: FiPackage, path: '/inventory' },
   { label: 'Fit-Out & Payments', icon: FiGrid, path: '/interior', permission: 'interior:view' },
   { label: 'Cash Flow', icon: FiTrendingUp, path: '/cashflow', permission: 'financial:view' },
-  { label: 'Receivables', icon: FiTrendingDown, path: '/receivables', permission: 'financial:view' },
-  { label: 'Tasks', icon: FiCheckSquare, path: '/tasks', permission: 'task:view' },
   { label: 'Leads', icon: FiTarget, path: '/leads', permission: 'lead:view' },
-  { label: 'Site Visits', icon: FiCalendar, path: '/settings/availability', permission: 'siteVisit:view' },
+  // Named for what it opens: the visit-availability settings, not a list of visits (UI
+  // audit, 8 Dec 2026). Requested visits surface on the dashboards' attention card.
+  { label: 'Visit Availability', icon: FiCalendar, path: '/settings/availability', permission: 'siteVisit:view' },
   { label: 'Ads & Campaigns', icon: FiBarChart2, path: '/campaigns', permission: 'campaign:view' },
   { label: 'Investors', icon: FiBriefcase, path: '/investors', permission: 'investor:view' },
   { label: 'Brokers', icon: FiUsers, path: '/brokers', permission: 'broker:view' },
@@ -499,7 +499,36 @@ function MfaBanner() {
   );
 }
 
+/**
+ * Re-read the signed-in user's roles and permissions once per app load.
+ *
+ * The persisted copy is the one captured at sign-in, so an admin's role change or a new
+ * per-person grant (e.g. Ads & Campaigns) only reached the menu after the person signed
+ * out and back in — while the API, which re-reads them every request, already allowed it.
+ * Best-effort: on failure the stored copy stays, and a real 401 is the interceptor's job.
+ */
+function useSyncPermissions() {
+  const patchUser = useAuthStore((s) => s.patchUser);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    api.get('/auth/me')
+      .then(({ data }) => {
+        if (cancelled || !Array.isArray(data?.permissions)) return;
+        patchUser({
+          permissions: data.permissions,
+          ...(Array.isArray(data.roles) ? { roles: data.roles } : {}),
+          ...(typeof data.role === 'string' ? { role: data.role } : {}),
+        });
+      })
+      .catch(() => { /* keep the stored permissions */ });
+    return () => { cancelled = true; };
+  }, [isAuthenticated, patchUser]);
+}
+
 export default function Layout() {
+  useSyncPermissions();
   // Desktop collapse state (only matters at lg+)
   const [collapsed, setCollapsed] = useState(false);
   // Mobile drawer state (only matters below lg)

@@ -1,8 +1,9 @@
 import {
   Card, CardBody, Button, Input, Select, SelectItem,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Textarea, useDisclosure, addToast, Chip, Progress, Tooltip, Skeleton,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   FiMapPin, FiPlus, FiEdit2, FiTrash2, FiSearch,
   FiGrid, FiList, FiArrowUp, FiArrowDown, FiInbox, FiRotateCcw, FiAlertTriangle,

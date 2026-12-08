@@ -10,8 +10,9 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Button, Chip, Select, SelectItem, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  Button, Chip, Select, SelectItem, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiUploadCloud } from 'react-icons/fi';
 import { useSiteTrackerImport, type SiteTrackerImportResult } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

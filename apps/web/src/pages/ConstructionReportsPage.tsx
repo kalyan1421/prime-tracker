@@ -8,7 +8,7 @@ import {
 } from 'recharts';
 import api from '../lib/api';
 import { usePortfolioReport, useProjects, useConstructionRollup } from '../hooks/useApi';
-import { fmt, fmtDate } from '../utils/fmt';
+import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
@@ -41,7 +41,7 @@ function BudgetCostTab() {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={d.chartData || []}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />

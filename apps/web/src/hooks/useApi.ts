@@ -1021,6 +1021,16 @@ export function useUpdateUserRoles() {
   });
 }
 
+/** Per-person access grants (ACCESS_GRANTS keys on the API) — e.g. Ads & Campaigns view/manage. */
+export function useUpdateAccessGrants() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, grants }: { id: string; grants: string[] }) =>
+      api.patch(`/users/${id}/access-grants`, { grants }).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+  });
+}
+
 export function useToggleUserActive() {
   const qc = useQueryClient();
   return useMutation({
@@ -1663,6 +1673,16 @@ export function useCampaign(id: string) {
     queryKey: ['campaign', id],
     queryFn: () => api.get(`/campaigns/${id}`).then((r) => r.data),
     enabled: !!id,
+  });
+}
+
+/** The leads a campaign brought in (scoped to the viewer's projects; hiddenCount = the rest). */
+export function useCampaignLeads(id: string | null | undefined) {
+  const can = useCan('campaign:view');
+  return useQuery({
+    queryKey: ['campaign', id, 'leads'],
+    queryFn: () => api.get(`/campaigns/${id}/leads`).then((r) => r.data as { leads: any[]; hiddenCount: number }),
+    enabled: can && !!id,
   });
 }
 

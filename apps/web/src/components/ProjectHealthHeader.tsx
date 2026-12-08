@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Button, Popover, PopoverTrigger, PopoverContent, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast, Tooltip } from '@heroui/react';
+import { Button, Popover, PopoverTrigger, PopoverContent, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast, Tooltip } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiDollarSign, FiTrendingDown, FiTrendingUp, FiHome, FiKey, FiCreditCard, FiEdit2, FiCheck } from 'react-icons/fi';
 import {
   useFinancialSummary, useUnits, useLeases, useLoans, useUpdateProject,
@@ -103,14 +104,25 @@ export function ProjectHealthHeader({ project }: { project: any }) {
               <span className="text-gray-500">
                 Spent <span className="font-semibold text-gray-700">{fmtMoney(summary.actual)}</span>
               </span>
-              <span className={`font-semibold inline-flex items-center gap-1 ${summary.overrun ? 'text-rose-700' : 'text-emerald-700'}`}>
-                {summary.overrun ? <FiTrendingDown className="w-3.5 h-3.5" /> : <FiTrendingUp className="w-3.5 h-3.5" />}
-                {summary.overrun ? 'Over by ' : 'Left '}{fmtMoney(Math.abs(summary.remaining))}
-              </span>
+              {/* No budget at all is its own case. It used to fall through to "Left" with the
+                  absolute value of a negative remainder — $0 budget, $544,252 spent read as
+                  "Left $544,252" in green (UI audit, 8 Dec 2026). A built project's spend
+                  is an expense, not a budget overrun (client, same day), so say "No budget
+                  set" rather than "Over by". */}
+              {summary.budget <= 0 ? (
+                <span className="font-medium text-gray-500">No budget set</span>
+              ) : (
+                <span className={`font-semibold inline-flex items-center gap-1 ${summary.overrun ? 'text-rose-700' : 'text-emerald-700'}`}>
+                  {summary.overrun ? <FiTrendingDown className="w-3.5 h-3.5" /> : <FiTrendingUp className="w-3.5 h-3.5" />}
+                  {summary.overrun ? 'Over by ' : 'Left '}{fmtMoney(Math.abs(summary.remaining))}
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Variance bar — color-graded so the founder reads budget health in 1 sec */}
+          {/* Variance bar — color-graded so the founder reads budget health in 1 sec.
+              Hidden without a budget: an empty bar beside real spend reads as "0% used". */}
+          {summary.budget > 0 && (
           <Tooltip content={`${fmtPct(summary.usedPct)} of budget used`}>
             <div className="mt-3 h-2 w-full bg-gray-100 rounded-full overflow-hidden cursor-default" role="progressbar"
               aria-valuenow={Math.round(summary.usedPct * 100)} aria-valuemin={0} aria-valuemax={100}>
@@ -125,6 +137,7 @@ export function ProjectHealthHeader({ project }: { project: any }) {
               />
             </div>
           </Tooltip>
+          )}
         </div>
         )}
 

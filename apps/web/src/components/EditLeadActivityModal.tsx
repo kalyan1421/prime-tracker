@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem,
   Textarea, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { useUpdateLeadActivity } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 

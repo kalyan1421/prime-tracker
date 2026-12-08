@@ -5,10 +5,11 @@ import { MentionTextarea } from '../components/MentionTextarea';
 import { BuildingFormModal } from '../components/BuildingFormModal';
 import {
   Card, CardBody, CardHeader, Button, Tabs, Tab, Progress, Chip, Switch,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Input, Select, SelectItem, Textarea, Avatar, Skeleton,
   useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
 } from 'recharts';
@@ -28,7 +29,11 @@ import { RentCollectionPanel } from '../components/RentCollectionPanel';
 import { CancelSaleModal } from '../components/CancelSaleModal';
 import { TenantProfilePanel } from '../components/TenantProfilePanel';
 import { DocumentGateChip, SALE_STAGE_DOCS } from '../components/DocumentGateChip';
-import { SaleGateDocuments } from '../components/SaleGateDocuments';
+import { SaleGateDocuments, docsRequiredForMove } from '../components/SaleGateDocuments';
+import {
+  DealDocumentsPicker, uploadDealDocuments, coversCategories, failedUploadsMessage,
+  SALE_DOC_CATEGORIES, LEASE_DOC_CATEGORIES, defaultSaleDocCategory, type PendingDealDoc,
+} from '../components/DealDocumentsPicker';
 import { LeadDocumentsPanel } from '../components/LeadDocumentsPanel';
 import { EditLeadActivityModal } from '../components/EditLeadActivityModal';
 import {
@@ -58,7 +63,6 @@ import {
   useSetMilestoneDependency, useMilestonePhotos, useAttachMilestonePhoto, useDeleteMilestonePhoto,
   usePresignedUpload, useProjectDrawSchedules, useCustomOptions,
 } from '../hooks/useApi';
-import { TasksPageInner } from './TasksPage';
 import { HealthScoreRing } from '../components/HealthScoreRing';
 import { ProjectHealthHeader } from '../components/ProjectHealthHeader';
 import { VarianceBar } from '../components/VarianceBar';
@@ -157,7 +161,7 @@ function MilestonePhotoStrip({ milestoneId }: { milestoneId: string }) {
     </div>
   );
 }
-import { fmt, fmtPct, fmtDate, errMsg } from '../utils/fmt';
+import { fmt, fmtPct, fmtDate, errMsg, fmtAxisMoney } from '../utils/fmt';
 import { groupByCombinedDeal, groupUnitsByCombinedDeal, groupSalesByCombinedDeal } from '../utils/tenancy';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
 import { FormError } from '../components/FormError';
@@ -167,7 +171,7 @@ import {
 } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
-const TAB_MAP = ['overview', 'construction', 'board', 'budget', 'revenue', 'units', 'interior', 'milestones', 'leads', 'draws', 'vendors', 'documents', 'tasks', 'comments', 'activity'];
+const TAB_MAP = ['overview', 'construction', 'board', 'budget', 'revenue', 'units', 'interior', 'milestones', 'leads', 'draws', 'vendors', 'documents', 'comments', 'activity'];
 
 const TAB_TITLE_MAP: Record<string, string> = {
   overview: 'Overview',
@@ -191,7 +195,6 @@ const TAB_TITLE_MAP: Record<string, string> = {
   draws: 'Draws',
   vendors: 'Vendors',
   documents: 'Documents',
-  tasks: 'Tasks',
   comments: 'Comments',
   activity: 'Activity Log',
 };
@@ -230,13 +233,13 @@ const TAB_PERMISSIONS: Record<string, string[]> = {
   draws: ['draw:view'],
   vendors: ['vendor:view'],
   documents: ['document:view'],
-  tasks: ['task:view'],
   comments: ['unit:view'],
   activity: ['audit:view'],
 };
 
 
 import { ConstructionBoard } from '../components/ConstructionBoard';
+import { ScrollableTabStrip } from '../components/ScrollableTabStrip';
 import { ProjectInteriorTab } from '../components/ProjectInteriorTab';
 
 export default function ProjectDetailPage() {
@@ -377,10 +380,12 @@ export default function ProjectDetailPage() {
                 {p.name}
               </span>
             )}
-            <div className="flex overflow-x-auto scrollbar-none min-w-0">
+            <ScrollableTabStrip activeKey={activeTab} className="flex-1">
               {visibleTabs.map((tabKey) => (
                 <button
                   key={tabKey}
+                  role="tab"
+                  aria-selected={activeTab === tabKey}
                   onClick={() => navigate(`/projects/${id}/${tabKey}`, { replace: true })}
                   className={`shrink-0 px-3 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors ${activeTab === tabKey
                       ? 'border-blue-600 text-blue-600'
@@ -390,10 +395,8 @@ export default function ProjectDetailPage() {
                   {TAB_TITLE_MAP[tabKey]}
                 </button>
               ))}
-            </div>
+            </ScrollableTabStrip>
           </div>
-          {/* Fade hint that more tabs exist to the right */}
-          <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-gray-50 to-transparent sm:hidden" />
         </div>
       </div>
 
@@ -413,7 +416,6 @@ export default function ProjectDetailPage() {
         {activeTab === 'board' && (
           <ConstructionBoard projectId={id!} canEdit={hasAnyPermission('task:edit')} />
         )}
-        {activeTab === 'tasks' && <TasksPageInner projectId={id!} />}
         {activeTab === 'comments' && <ProjectCommentsTab projectId={id!} />}
         {activeTab === 'activity' && <ProjectActivityTab projectId={id!} />}
       </div>
@@ -2034,7 +2036,7 @@ function FinancialsTab({ projectId }: { projectId: string }) {
             <BarChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="category" fontSize={10} angle={-20} textAnchor="end" height={60} />
-              <YAxis tickFormatter={(v) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Bar dataKey="Budget" fill="#3182CE" radius={[2, 2, 0, 0]} />
               {canViewFinancial && <Bar dataKey="Actual" fill="#DD6B20" radius={[2, 2, 0, 0]} />}
@@ -2751,6 +2753,9 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
   const [dealForm, setDealForm] = useState<Record<string, string>>(EMPTY_SALE);
   const [dealErrors, setDealErrors] = useState<Record<string, string>>({});
   const [dealError, setDealError] = useState<string | null>(null);
+  // Paperwork picked in the deal dialog, uploaded once the sale/lease exists.
+  const [dealDocs, setDealDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingDealDocs, setUploadingDealDocs] = useState(false);
 
   const buildings = (buildingsData as any[]) || [];
   const li = leaseIncome as any;
@@ -2955,6 +2960,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
     setDealPrompt(null);
     setDealError(null);
     setDealErrors({});
+    setDealDocs([]);
     onDealClose();
   };
 
@@ -2966,6 +2972,28 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
     addToast({ title: `Status saved. You can add the ${kind} details later from the Revenue tab.`, color: 'default' });
   };
 
+  // After the deal saved: upload the held files and say how it went in one toast.
+  const uploadDealDocsAndReport = async (
+    kind: 'sale' | 'lease',
+    target: Parameters<typeof uploadDealDocuments>[1] | null,
+  ) => {
+    let failed: string[] = [];
+    if (dealDocs.length && target) {
+      setUploadingDealDocs(true);
+      try { failed = await uploadDealDocuments(dealDocs, target); }
+      finally { setUploadingDealDocs(false); }
+    }
+    if (failed.length) {
+      addToast({ title: failedUploadsMessage(kind, failed), color: 'warning' });
+      return;
+    }
+    const base = kind === 'sale' ? 'Sale recorded' : 'Lease recorded';
+    addToast({
+      title: dealDocs.length ? `${base} with ${dealDocs.length} document${dealDocs.length === 1 ? '' : 's'}` : base,
+      color: 'success',
+    });
+  };
+
   const handleDealSave = async () => {
     if (!dealPrompt) return;
     setDealError(null);
@@ -2975,13 +3003,13 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
           setDealError('Please select a reason — why was this deal lost?');
           return;
         }
-        await createSale.mutateAsync(buildSalePayload(dealForm, projectId));
-        addToast({ title: 'Sale recorded', color: 'success' });
+        const created = await createSale.mutateAsync(buildSalePayload(dealForm, projectId));
+        await uploadDealDocsAndReport('sale', created?.id ? { saleId: created.id } : null);
       } else {
         const errs = validateLeaseForm(dealForm);
         if (Object.keys(errs).length) { setDealErrors(errs); return; }
         await createLease.mutateAsync({ ...buildLeasePayload(dealForm), unitId: dealForm.unitId });
-        addToast({ title: 'Lease recorded', color: 'success' });
+        await uploadDealDocsAndReport('lease', { projectId, unitId: dealForm.unitId });
       }
       closeDealPrompt();
     } catch (e) {
@@ -3639,7 +3667,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
 
       {/* Deal capture — opens AFTER a unit flips to SOLD / LEASED. Entirely optional:
           the status change is already persisted, so skipping loses nothing. */}
-      <Modal isOpen={isDealOpen} onClose={skipDealPrompt} size="lg" scrollBehavior="inside">
+      <Modal isOpen={isDealOpen} onClose={skipDealPrompt} size="2xl" scrollBehavior="inside">
         <ModalContent>
           <ModalHeader className="flex flex-col gap-1">
             <span>{dealPrompt?.kind === 'SALE' ? 'Record the sale details' : 'Record the lease details'}</span>
@@ -3679,6 +3707,15 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
                 lockUnit
               />
             ) : null}
+            {dealPrompt && hasPermission('document:upload') && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={dealPrompt.kind === 'SALE' ? SALE_DOC_CATEGORIES : LEASE_DOC_CATEGORIES}
+                defaultCategory={dealPrompt.kind === 'SALE' ? defaultSaleDocCategory(dealForm.status) : 'CONTRACT'}
+                isDisabled={createSale.isPending || createLease.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={skipDealPrompt}>Skip for now</Button>
@@ -3686,7 +3723,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
               size="sm"
               color="primary"
               onPress={handleDealSave}
-              isLoading={createSale.isPending || createLease.isPending}
+              isLoading={createSale.isPending || createLease.isPending || uploadingDealDocs}
             >
               {dealPrompt?.kind === 'SALE' ? 'Save Sale' : 'Save Lease'}
             </Button>
@@ -4200,12 +4237,17 @@ function LeasesTab({ projectId }: { projectId: string }) {
   const [leaseErrors, setLeaseErrors] = useState<Record<string, string>>({});
   const [editId, setEditId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  // Paperwork picked in Add Lease (create only), uploaded once the lease exists.
+  const [leaseDocs, setLeaseDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingLeaseDocs, setUploadingLeaseDocs] = useState(false);
+  const canUploadDocs = useAuthStore((st) => st.hasPermission('document:upload'));
 
   const units = (unitsData as any[]) || [];
   const buildings = (buildingsData as any[]) || [];
 
   const openCreate = () => {
     setEditId(null);
+    setLeaseDocs([]);
     setForm({ ...EMPTY_LEASE, unitId: units[0]?.id || '' });
     setLeaseErrors({});
     setLeaseFormError(null);
@@ -4230,14 +4272,26 @@ function LeasesTab({ projectId }: { projectId: string }) {
         await updateLease.mutateAsync({ id: editId, data: payload });
         addToast({ title: 'Lease updated', color: 'success' });
       } else {
-        await createLease.mutateAsync({
-          ...payload,
-          // Exactly one of the two — LeasesService refuses both and refuses neither.
-          ...(form.assetType === 'BUILDING'
-            ? { buildingId: form.buildingId }
-            : { unitId: form.unitId }),
-        });
-        addToast({ title: 'Lease created', color: 'success' });
+        // Exactly one of the two — LeasesService refuses both and refuses neither.
+        const asset = form.assetType === 'BUILDING'
+          ? { buildingId: form.buildingId }
+          : { unitId: form.unitId };
+        await createLease.mutateAsync({ ...payload, ...asset });
+        let failed: string[] = [];
+        if (leaseDocs.length) {
+          setUploadingLeaseDocs(true);
+          try { failed = await uploadDealDocuments(leaseDocs, { projectId, ...asset }); }
+          finally { setUploadingLeaseDocs(false); }
+        }
+        if (failed.length) {
+          addToast({ title: failedUploadsMessage('lease', failed), color: 'warning' });
+        } else {
+          addToast({
+            title: leaseDocs.length ? `Lease created with ${leaseDocs.length} document${leaseDocs.length === 1 ? '' : 's'}` : 'Lease created',
+            color: 'success',
+          });
+        }
+        setLeaseDocs([]);
       }
       onFormClose();
     } catch (e) {
@@ -4484,7 +4538,7 @@ function LeasesTab({ projectId }: { projectId: string }) {
       )}
 
       {/* Create / Edit Lease Modal */}
-      <Modal isOpen={isFormOpen} onClose={onFormClose} size="lg">
+      <Modal isOpen={isFormOpen} onClose={onFormClose} size="2xl">
         <ModalContent>
           <ModalHeader>{editId ? 'Edit Lease' : 'Add Lease'}</ModalHeader>
           <ModalBody>
@@ -4498,10 +4552,19 @@ function LeasesTab({ projectId }: { projectId: string }) {
               buildingOptions={buildings}
               lockAsset={!!editId}
             />
+            {!editId && canUploadDocs && (
+              <DealDocumentsPicker
+                value={leaseDocs}
+                onChange={setLeaseDocs}
+                categories={LEASE_DOC_CATEGORIES}
+                defaultCategory="CONTRACT"
+                isDisabled={createLease.isPending || uploadingLeaseDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={onFormClose}>Cancel</Button>
-            <Button size="sm" color="primary" onPress={handleSave} isLoading={createLease.isPending || updateLease.isPending}>
+            <Button size="sm" color="primary" onPress={handleSave} isLoading={createLease.isPending || updateLease.isPending || uploadingLeaseDocs}>
               {editId ? 'Save Changes' : 'Add Lease'}
             </Button>
           </ModalFooter>
@@ -4578,6 +4641,8 @@ type SaleInstallmentRow = { label: string; amount: string; dueDate: string; edit
  * hand-edited amounts from `prev` survive a change of count or price, so typing a date and
  * then bumping the count does not wipe it.
  */
+const AUTO_INSTALLMENT_LABEL = /^Payment \d+ of \d+$/;
+
 function splitInstallments(price: number, count: number, prev: SaleInstallmentRow[]): SaleInstallmentRow[] {
   const n = Math.max(0, Math.min(60, Math.floor(count) || 0));
   const cents = Math.round((price > 0 ? price : 0) * 100);
@@ -4586,7 +4651,9 @@ function splitInstallments(price: number, count: number, prev: SaleInstallmentRo
     const old = prev[i];
     const auto = ((i === n - 1 ? cents - base * (n - 1) : base) / 100).toFixed(2);
     return {
-      label: old?.label ?? `Payment ${i + 1} of ${n}`,
+      // A label the user typed survives; the generated "Payment i of n" is regenerated, or
+      // changing 6 payments to 12 left the first six reading "of 6".
+      label: old?.label && !AUTO_INSTALLMENT_LABEL.test(old.label) ? old.label : `Payment ${i + 1} of ${n}`,
       amount: old?.edited ? old.amount : auto,
       dueDate: old?.dueDate ?? '',
       edited: old?.edited,
@@ -4916,6 +4983,10 @@ function SalesTab({ projectId }: { projectId: string }) {
   const [paperworkPrompt, setPaperworkPrompt] = useState<string | null>(null);
   // The payment schedule typed into Add Sale (create only); empty = no schedule.
   const [installments, setInstallments] = useState<SaleInstallmentRow[]>([]);
+  // Paperwork picked in Add Sale (create only), uploaded once the sale exists.
+  const [saleDocs, setSaleDocs] = useState<PendingDealDoc[]>([]);
+  const canUploadDocs = hasPermission('document:upload');
+  const [uploadingSaleDocs, setUploadingSaleDocs] = useState(false);
   const handleSaleFormClose = () => { setSaleFormError(null); onFormClose(); };
   const [editId, setEditId] = useState<string | null>(null);
   // The stage the sale is ALREADY in, kept apart from form.status (the target being
@@ -4942,12 +5013,14 @@ function SalesTab({ projectId }: { projectId: string }) {
     setEditId(null);
     setEditStatus('PROSPECT');
     setInstallments([]);
+    setSaleDocs([]);
     setForm({ ...EMPTY_SALE, unitId: units[0]?.id || '' });
     setSaleFormError(null);
     onFormOpen();
   };
   const openEdit = (s: any) => {
     setInstallments([]);
+    setSaleDocs([]);
     setEditId(s.id);
     setEditStatus(s.status || 'PROSPECT');
     setForm({
@@ -4997,7 +5070,12 @@ function SalesTab({ projectId }: { projectId: string }) {
       setSaleFormError('Closing date must be after contract date');
       return;
     }
-    await save(false);
+    // Created straight into Closed with the closing paperwork attached in this form: the
+    // server refuses a closed-on-arrival sale because documents can only attach to a sale
+    // that exists, but these upload the moment it does — so there is nothing to confirm.
+    const paperworkAttached = !editId && form.status === 'CLOSED'
+      && coversCategories(saleDocs, docsRequiredForMove('PROSPECT', 'CLOSED'));
+    await save(paperworkAttached);
   };
 
   // The closing paperwork is advisory: the API still refuses a Closed save that lacks it,
@@ -5018,8 +5096,22 @@ function SalesTab({ projectId }: { projectId: string }) {
         await updateSale.mutateAsync({ id: editId, data: payload });
         addToast({ title: 'Sale updated', color: 'success' });
       } else {
-        await createSale.mutateAsync(payload);
-        addToast({ title: 'Sale created', color: 'success' });
+        const created = await createSale.mutateAsync(payload);
+        let failed: string[] = [];
+        if (saleDocs.length && created?.id) {
+          setUploadingSaleDocs(true);
+          try { failed = await uploadDealDocuments(saleDocs, { saleId: created.id }); }
+          finally { setUploadingSaleDocs(false); }
+        }
+        if (failed.length) {
+          addToast({ title: failedUploadsMessage('sale', failed), color: 'warning' });
+        } else {
+          addToast({
+            title: saleDocs.length ? `Sale created with ${saleDocs.length} document${saleDocs.length === 1 ? '' : 's'}` : 'Sale created',
+            color: 'success',
+          });
+        }
+        setSaleDocs([]);
       }
       setPaperworkPrompt(null);
       handleSaleFormClose();
@@ -5287,7 +5379,7 @@ function SalesTab({ projectId }: { projectId: string }) {
       </Modal>
 
       {/* Create / Edit Sale Modal */}
-      <Modal isOpen={isFormOpen} onClose={handleSaleFormClose} size="lg">
+      <Modal isOpen={isFormOpen} onClose={handleSaleFormClose} size="2xl">
         <ModalContent>
           <ModalHeader>{editId ? 'Edit Sale' : 'Add Sale'}</ModalHeader>
           <ModalBody>
@@ -5303,17 +5395,31 @@ function SalesTab({ projectId }: { projectId: string }) {
               setInstallments={setInstallments}
               formError={saleFormError}
             />
-            {/* The gate's paperwork, where the refusal is read. Renders only when the
-                chosen stage actually owes something. */}
-            <SaleGateDocuments
-              saleId={editId ?? undefined}
-              currentStatus={editStatus}
-              targetStatus={form.status}
-            />
+            {/* The gate's paperwork, where the refusal is read. Editing: upload straight
+                onto the sale. Adding: pick the files now; they upload once it's saved. */}
+            {editId ? (
+              <SaleGateDocuments
+                saleId={editId}
+                currentStatus={editStatus}
+                targetStatus={form.status}
+              />
+            ) : canUploadDocs ? (
+              <DealDocumentsPicker
+                value={saleDocs}
+                onChange={setSaleDocs}
+                categories={SALE_DOC_CATEGORIES}
+                defaultCategory={defaultSaleDocCategory(form.status)}
+                required={docsRequiredForMove('PROSPECT', form.status)}
+                requiredFor={form.status.replace(/_/g, ' ').toLowerCase()}
+                isDisabled={createSale.isPending || uploadingSaleDocs}
+              />
+            ) : (
+              <SaleGateDocuments currentStatus="PROSPECT" targetStatus={form.status} />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={handleSaleFormClose}>Cancel</Button>
-            <Button size="sm" color="primary" onPress={handleSave} isLoading={createSale.isPending || updateSale.isPending}>
+            <Button size="sm" color="primary" onPress={handleSave} isLoading={createSale.isPending || updateSale.isPending || uploadingSaleDocs}>
               {editId ? 'Save Changes' : 'Add Sale'}
             </Button>
           </ModalFooter>

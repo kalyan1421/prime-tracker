@@ -198,6 +198,10 @@ export class DashboardService {
               buildingId: b.id,
               buildingName: b.name,
               availableCount: availableUnits.length,
+              // Available units with no asking price add nothing to availableValue, so the
+              // total reads as complete when it isn't (UI audit, 8 Dec 2026: 121 available
+              // units, $0 unsold value). Counted so the dashboard can say so.
+              availableUnpricedCount: availableUnits.filter((u) => !(Number(u.askingPrice ?? 0) > 0)).length,
               availableValue,
               underContractCount: contractUnits.length,
               underContractValue: contractValue,
@@ -210,6 +214,7 @@ export class DashboardService {
           projectName: p.name,
           buildings,
           totalAvailableCount: buildings.reduce((s, b) => s + b.availableCount, 0),
+          totalAvailableUnpricedCount: buildings.reduce((s, b) => s + b.availableUnpricedCount, 0),
           totalAvailableValue: buildings.reduce((s, b) => s + b.availableValue, 0),
           totalUnderContractValue: buildings.reduce((s, b) => s + b.underContractValue, 0),
         };

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   Card, CardBody, Button, Chip, Input, Textarea,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiBriefcase, FiPlus, FiEdit2, FiTrash2 } from 'react-icons/fi';
 import {
   useBrokers, useBrokerReport, useCreateBroker, useUpdateBroker, useDeleteBroker,

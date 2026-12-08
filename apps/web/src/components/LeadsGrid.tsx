@@ -126,7 +126,9 @@ export function LeadsGrid({
                       selectedId === lead.id ? 'bg-blue-50' : ''
                     }`}
                   >
-                    <td className={`${TD} font-medium text-gray-900 max-w-[14rem] truncate`}>
+                    {/* Truncated cells carry the full value as a title (UI audit, 8 Dec 2026):
+                        a long name, email or campaign was cut with no way to read it. */}
+                    <td className={`${TD} font-medium text-gray-900 max-w-[14rem] truncate`} title={lead.name || undefined}>
                       {lead.name || <span className="italic text-gray-500 font-normal">Unnamed</span>}
                     </td>
                     <td className={TD}>
@@ -158,7 +160,10 @@ export function LeadsGrid({
                         </span>
                       )}
                     </td>
-                    <td className={`${TD} max-w-[12rem] truncate`}>
+                    <td
+                      className={`${TD} max-w-[12rem] truncate`}
+                      title={[lead.phone, lead.email].filter(Boolean).join(' · ') || undefined}
+                    >
                       {lead.phone || lead.email || <span className="text-gray-500">—</span>}
                     </td>
                     <td className={TD}>
@@ -167,12 +172,15 @@ export function LeadsGrid({
                         {statusLabels[lead.status] || String(lead.status).replace('_', ' ')}
                       </span>
                     </td>
-                    <td className={TD}>
+                    <td
+                      className={`${TD} max-w-[12rem] truncate`}
+                      title={lead.unit ? `Unit ${lead.unit.unitNumber}` : lead.building?.name || undefined}
+                    >
                       {lead.unit ? `Unit ${lead.unit.unitNumber}`
                         : lead.building ? lead.building.name
                         : <span className="text-gray-500">—</span>}
                     </td>
-                    <td className={`${TD} max-w-[10rem] truncate`}>
+                    <td className={`${TD} max-w-[10rem] truncate`} title={lead.campaign?.name || undefined}>
                       {lead.campaign
                         ? <Chip size="sm" variant="flat" color="warning">{lead.campaign.name}</Chip>
                         : <span className="text-gray-500">—</span>}

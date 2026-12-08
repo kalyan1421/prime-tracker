@@ -15,9 +15,10 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Button, Select, SelectItem, Input, Textarea, Chip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle, FiDollarSign, FiInfo } from 'react-icons/fi';
 import { useUpdateSale, useSalePayments } from '../hooks/useApi';
 

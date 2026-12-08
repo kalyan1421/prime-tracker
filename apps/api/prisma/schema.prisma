@@ -27,6 +27,9 @@ model User {
   jobTitle     String?
   role         UserRole   @default(VIEWER)
   roles        UserRole[] @default([])
+  // Per-person access on top of roles — keys of ACCESS_GRANTS in @prime-tracker/shared
+  // (e.g. ADS_CAMPAIGNS_VIEW). Adds permissions only; never changes project scoping.
+  accessGrants String[]   @default([])
   isActive     Boolean    @default(true)
   passwordHash String?
   mfaEnabled   Boolean    @default(false)

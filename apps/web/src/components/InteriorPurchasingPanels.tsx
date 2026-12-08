@@ -13,7 +13,8 @@
  * fills in a form only to be refused.
  */
 import { Fragment, useMemo, useState } from 'react';
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Button, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiCheck, FiChevronDown, FiChevronRight, FiPlus, FiRotateCcw, FiTrash2, FiX } from 'react-icons/fi';
 import {
   useAddInteriorInvoice, useCreateInteriorChangeOrder, useCreateInteriorPurchaseOrder, useDecideInteriorChangeOrder,

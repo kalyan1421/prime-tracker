@@ -33,7 +33,6 @@ const ConstructionReportsPage = lazyPage(() => import('./pages/ConstructionRepor
 const SalesReportsPage = lazyPage(() => import('./pages/SalesReportsPage'));
 const InvestorsPage = lazyPage(() => import('./pages/InvestorsPage'));
 const InvestorDetailPage = lazyPage(() => import('./pages/InvestorDetailPage'));
-const TasksPage = lazyPage(() => import('./pages/TasksPage'));
 const UpdatesPage = lazyPage(() => import('./pages/UpdatesPage'));
 const SiteTrackerPage = lazyPage(() => import('./pages/SiteTrackerPage'));
 const InventoryPage = lazyPage(() => import('./pages/InventoryPage'));
@@ -42,7 +41,6 @@ const InteriorProjectDetailPage = lazyPage(() => import('./pages/InteriorProject
 const InteriorSettingsPage = lazyPage(() => import('./pages/InteriorSettingsPage'));
 const CashflowPage = lazyPage(() => import('./pages/CashflowPage'));
 const BrokersPage = lazyPage(() => import('./pages/BrokersPage'));
-const ReceivablesPage = lazyPage(() => import('./pages/ReceivablesPage'));
 const RentHistoryImportPage = lazyPage(() => import('./pages/RentHistoryImportPage'));
 const SaleHistoryImportPage = lazyPage(() => import('./pages/SaleHistoryImportPage'));
 
@@ -114,7 +112,10 @@ export default function App() {
         <Route path="leads/dashboard" element={<Navigate to="/leads" replace />} />
         <Route path="campaigns" element={<ProtectedRoute permission="campaign:view"><CampaignsPage /></ProtectedRoute>} />
         <Route path="reports/vacancy" element={<ProtectedRoute permission="sales:view"><VacancyReportPage /></ProtectedRoute>} />
-        <Route path="tasks" element={<ProtectedRoute permission="task:view"><TasksPage /></ProtectedRoute>} />
+        {/* Tasks and Receivables were removed (client, 8 Dec 2026): Updates replaces Tasks,
+            and Receivables returns as the "Due" view of the planned payments tracker. The
+            routes stay as redirects so old bookmarks and notification links land somewhere. */}
+        <Route path="tasks" element={<Navigate to="/" replace />} />
         <Route path="updates" element={<ProtectedRoute permission="updateBoard:view"><UpdatesPage /></ProtectedRoute>} />
         <Route path="site-tracker" element={<ProtectedRoute permission="siteTracker:view"><SiteTrackerPage /></ProtectedRoute>} />
         <Route path="inventory" element={<InventoryPage />} />
@@ -123,7 +124,7 @@ export default function App() {
         <Route path="interior/settings" element={<ProtectedRoute permission="interior:view"><InteriorSettingsPage /></ProtectedRoute>} />
         <Route path="interior/:id" element={<ProtectedRoute permission="interior:view"><InteriorProjectDetailPage /></ProtectedRoute>} />
         <Route path="brokers" element={<ProtectedRoute permission="broker:view"><BrokersPage /></ProtectedRoute>} />
-        <Route path="receivables" element={<ProtectedRoute permission="financial:view"><ReceivablesPage /></ProtectedRoute>} />
+        <Route path="receivables" element={<Navigate to="/" replace />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings/notifications" element={<SettingsPage />} />
         <Route

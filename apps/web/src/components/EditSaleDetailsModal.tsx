@@ -12,8 +12,9 @@
 import { useState } from 'react';
 import {
   Button, Input, Select, SelectItem,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { useUpdateSale, useBrokers } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 import { FormError } from './FormError';

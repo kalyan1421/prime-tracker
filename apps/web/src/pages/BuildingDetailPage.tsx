@@ -21,15 +21,28 @@ import { ConstructionTemplateEditor } from '../components/ConstructionTemplateEd
 import { InteriorPanel } from '../components/InteriorPanel';
 
 // Unit status palette — re-uses the dashboard's status semantics so users only learn one.
+// One shade stronger than before, and every tile now carries its status word: the grid
+// read status from pale colour alone, against a tiny legend (UI audit, 8 Dec 2026).
 const STATUS_FILL: Record<string, string> = {
-  AVAILABLE:           'bg-emerald-100 text-emerald-700 hover:bg-emerald-200',
-  UNDER_CONTRACT:      'bg-indigo-100 text-indigo-700 hover:bg-indigo-200',
-  LEASED:              'bg-blue-100 text-blue-700 hover:bg-blue-200',
-  LEASE_PENDING:       'bg-sky-100 text-sky-700 hover:bg-sky-200',
-  SOLD:                'bg-violet-100 text-violet-700 hover:bg-violet-200',
-  OCCUPIED:            'bg-amber-100 text-amber-700 hover:bg-amber-200',
-  UNDER_CONSTRUCTION:  'bg-orange-100 text-orange-700 hover:bg-orange-200',
+  AVAILABLE:           'bg-emerald-200 text-emerald-900 hover:bg-emerald-300',
+  UNDER_CONTRACT:      'bg-indigo-200 text-indigo-900 hover:bg-indigo-300',
+  LEASED:              'bg-blue-200 text-blue-900 hover:bg-blue-300',
+  LEASE_PENDING:       'bg-sky-200 text-sky-900 hover:bg-sky-300',
+  SOLD:                'bg-violet-200 text-violet-900 hover:bg-violet-300',
+  OCCUPIED:            'bg-amber-200 text-amber-900 hover:bg-amber-300',
+  UNDER_CONSTRUCTION:  'bg-orange-200 text-orange-900 hover:bg-orange-300',
 };
+
+const STATUS_WORD: Record<string, string> = {
+  AVAILABLE: 'Available',
+  UNDER_CONTRACT: 'Under contract',
+  LEASED: 'Leased',
+  LEASE_PENDING: 'Lease pending',
+  SOLD: 'Sold',
+  OCCUPIED: 'Occupied',
+  UNDER_CONSTRUCTION: 'Under construction',
+};
+const statusWord = (s: string) => STATUS_WORD[s] ?? s.replace(/_/g, ' ').toLowerCase();
 
 /**
  * Document categories offered on a building.
@@ -295,11 +308,12 @@ export default function BuildingDetailPage() {
                 </Button>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-gray-500">
-              {['AVAILABLE', 'LEASED', 'SOLD', 'OCCUPIED', 'UNDER_CONSTRUCTION'].map((s) => (
+            {/* Only the statuses this building's units are actually in. */}
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-gray-600">
+              {Object.keys(STATUS_FILL).filter((s) => units.some((u: any) => u.status === s)).map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
-                  <span className={`inline-block w-2 h-2 rounded-sm ${STATUS_FILL[s]?.split(' ')[0] ?? 'bg-gray-200'}`} />
-                  {s.replace('_', ' ').toLowerCase()}
+                  <span className={`inline-block w-2.5 h-2.5 rounded-sm ${STATUS_FILL[s].split(' ')[0]}`} aria-hidden />
+                  {statusWord(s)}
                 </span>
               ))}
             </div>
@@ -316,17 +330,18 @@ export default function BuildingDetailPage() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
                 {units.map((u: any) => {
-                  const klass = STATUS_FILL[u.status] ?? 'bg-gray-100 text-gray-700';
+                  const klass = STATUS_FILL[u.status] ?? 'bg-gray-200 text-gray-900';
                   return (
-                    <Tooltip key={u.id} content={`Unit ${u.unitNumber} · ${u.status.replace('_', ' ')}${u.sqft ? ` · ${u.sqft} sqft` : ''}`}>
+                    <Tooltip key={u.id} content={`Unit ${u.unitNumber} · ${statusWord(u.status)}${u.sqft ? ` · ${u.sqft} sqft` : ''}`}>
                       <Link
                         to={`/projects/${projectId}/units/${u.id}`}
-                        className={`block aspect-square rounded text-[11px] font-medium flex items-center justify-center transition-colors ${klass}`}
-                        aria-label={`Unit ${u.unitNumber}, ${u.status}`}
+                        className={`flex min-w-0 flex-col items-center justify-center rounded px-1 py-2 text-center transition-colors ${klass}`}
+                        aria-label={`Unit ${u.unitNumber}, ${statusWord(u.status)}`}
                       >
-                        {u.unitNumber}
+                        <span className="text-xs font-semibold tabular-nums">{u.unitNumber}</span>
+                        <span className="w-full truncate text-[11px] leading-tight">{statusWord(u.status)}</span>
                       </Link>
                     </Tooltip>
                   );

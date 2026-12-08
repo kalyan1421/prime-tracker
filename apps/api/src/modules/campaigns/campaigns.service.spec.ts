@@ -3,6 +3,8 @@ import { CampaignsService } from './campaigns.service';
 
 const mockPrisma: any = {
   campaign: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  campaignSpend: { findMany: jest.fn() },
+  lead: { findMany: jest.fn(), count: jest.fn() },
   campaignProject: { deleteMany: jest.fn(), createMany: jest.fn() },
   project: { findMany: jest.fn() },
   // update() runs the re-link + scalar write together; the callback receives the same
@@ -186,21 +188,6 @@ describe('CampaignsService', () => {
       expect(row.roi).toBe(50);
     });
 
-    it('scopes to the viewer’s projects when no projectId is given', async () => {
-      mockAccess.listProjectScope.mockResolvedValue(['p1']);
-      mockPrisma.campaign.findMany.mockResolvedValue([]);
-
-      await service.performance({ viewer: { userId: 'u1', role: 'MARKETING' } });
-
-      expect(mockPrisma.campaign.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            projects: { some: { projectId: { in: ['p1'] }, project: { deletedAt: null } } },
-          }),
-        }),
-      );
-    });
-
     it('filters to a single project when projectId is given', async () => {
       mockPrisma.campaign.findMany.mockResolvedValue([]);
 
@@ -213,6 +200,90 @@ describe('CampaignsService', () => {
           }),
         }),
       );
+    });
+  });
+
+  // Campaigns are portfolio-level (client, 8 Dec 2026). Every list and total used to be
+  // narrowed to the viewer's member projects, which hid portfolio-wide campaigns (no
+  // project link) and $2,000 of spend from 24 of the 32 people with access.
+  describe('portfolio-level visibility', () => {
+    const projectFilter = (call: any) => call[0].where.projects;
+
+    it.each([
+      ['findAll', () => service.findAll()],
+      ['performance', () => service.performance()],
+      ['spendByCampaign', () => service.spendByCampaign()],
+    ])('%s applies no project filter when no projectId is given', async (_name, run) => {
+      mockPrisma.campaign.findMany.mockResolvedValue([]);
+      await run();
+      expect(projectFilter(mockPrisma.campaign.findMany.mock.calls[0])).toBeUndefined();
+      expect(mockAccess.listProjectScope).not.toHaveBeenCalled();
+    });
+
+    it('spendTrend applies no project filter when no projectId is given', async () => {
+      mockPrisma.campaignSpend.findMany.mockResolvedValue([]);
+      await service.spendTrend();
+      expect(mockPrisma.campaignSpend.findMany.mock.calls[0][0].where.campaign.projects).toBeUndefined();
+      expect(mockAccess.listProjectScope).not.toHaveBeenCalled();
+    });
+
+    it('spendTrend ignores spend on campaigns linked only to an archived project when filtering', async () => {
+      mockPrisma.campaignSpend.findMany.mockResolvedValue([]);
+      await service.spendTrend({ projectId: 'p9' });
+      expect(mockPrisma.campaignSpend.findMany.mock.calls[0][0].where.campaign.projects).toEqual({
+        some: { projectId: 'p9', project: { deletedAt: null } },
+      });
+    });
+
+    it('keeps a portfolio-wide campaign in the list', async () => {
+      const portfolioWide = { id: 'c-loopnet', name: 'Loopnet', projects: [] };
+      mockPrisma.campaign.findMany.mockResolvedValue([portfolioWide]);
+      await expect(service.findAll()).resolves.toEqual([portfolioWide]);
+    });
+  });
+
+  describe('leads — drill-down', () => {
+    const lead = (id: string, over: any = {}) => ({ id, name: id, convertedToSale: null, ...over });
+
+    beforeEach(() => campaignExists());
+
+    it('404s for a missing or deleted campaign', async () => {
+      mockPrisma.campaign.findFirst.mockResolvedValue(null);
+      await expect(service.leads('nope')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('returns every lead to an unscoped viewer, with nothing hidden', async () => {
+      mockPrisma.lead.findMany.mockResolvedValue([lead('l1'), lead('l2')]);
+
+      const res = await service.leads('c1', { userId: 'f1', role: 'FOUNDER', roles: ['FOUNDER'] });
+
+      expect(mockPrisma.lead.findMany.mock.calls[0][0].where).toEqual({ campaignId: 'c1', project: { deletedAt: null } });
+      expect(mockPrisma.lead.count).not.toHaveBeenCalled();
+      expect(res.leads.map((l: any) => l.id)).toEqual(['l1', 'l2']);
+      expect(res.hiddenCount).toBe(0);
+    });
+
+    it('limits a project-scoped viewer to their projects and counts the rest as hidden', async () => {
+      mockAccess.listProjectScope.mockResolvedValue(['p1']);
+      mockPrisma.lead.findMany.mockResolvedValue([lead('l1')]);
+      mockPrisma.lead.count.mockResolvedValue(3);
+
+      const viewer = { userId: 's1', role: 'SALES', roles: ['SALES'] };
+      const res = await service.leads('c1', viewer);
+
+      expect(mockAccess.listProjectScope).toHaveBeenCalledWith(viewer);
+      expect(mockPrisma.lead.findMany.mock.calls[0][0].where).toEqual({
+        campaignId: 'c1', project: { deletedAt: null }, projectId: { in: ['p1'] },
+      });
+      expect(res.hiddenCount).toBe(2);
+    });
+
+    it('returns sale prices as numbers', async () => {
+      mockPrisma.lead.findMany.mockResolvedValue([
+        lead('l1', { convertedToSale: { id: 's1', status: 'CLOSED', salePrice: { toString: () => '335400' }, contractDate: null, closingDate: null } }),
+      ]);
+      const res = await service.leads('c1');
+      expect(res.leads[0].convertedToSale?.salePrice).toBe(335400);
     });
   });
 });

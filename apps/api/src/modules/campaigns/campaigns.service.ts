@@ -15,13 +15,34 @@ const LEAD_STAGE_PROBABILITY: Record<string, number> = {
   CONVERTED:     1.0,
 };
 
+/** The fields of the signed-in user that the lead drill-down's project scoping reads. */
+export interface CampaignViewer {
+  userId: string;
+  role: string;
+  roles?: string[];
+}
+
+/**
+ * Campaigns are PORTFOLIO-LEVEL (client, 8 Dec 2026): everyone given Ads & Campaigns sees
+ * every campaign and the same totals, whatever projects they are a member of. Lists and
+ * aggregates here therefore apply no project-membership filter — only an explicit
+ * `?projectId=` narrows them.
+ *
+ * They used to run through ProjectAccessService.listProjectScope, which kept only campaigns
+ * linked to one of the viewer's member projects. A portfolio-wide campaign (no project
+ * link) never matched, so 24 of the 32 people with access saw 8 of 11 campaigns and $0 of
+ * the $2,000 recorded spend.
+ *
+ * Individual leads are still project data: leads() below scopes them to the viewer's
+ * member projects and reports how many it held back.
+ */
 @Injectable()
 export class CampaignsService {
   constructor(private prisma: PrismaService, private access: ProjectAccessService) {}
 
   // ---- CRUD ----
 
-  async findAll(params: { projectId?: string; status?: CampaignStatus; channel?: CampaignChannel; viewer?: { userId: string; role: string; roles?: string[] } } = {}) {
+  async findAll(params: { projectId?: string; status?: CampaignStatus; channel?: CampaignChannel } = {}) {
     const where: Prisma.CampaignWhereInput = { deletedAt: null };
     // `project: { deletedAt: null }` alongside the projectId match — a campaign linked
     // only to an archived project otherwise kept showing in the filtered/scoped views.
@@ -29,9 +50,6 @@ export class CampaignsService {
     // unaffected — this only narrows the `some` match itself.)
     if (params.projectId) {
       where.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
-    } else {
-      const scopeIds = await this.access.listProjectScope(params.viewer, params.projectId);
-      if (scopeIds) where.projects = { some: { projectId: { in: scopeIds }, project: { deletedAt: null } } };
     }
     if (params.status) where.status = params.status;
     if (params.channel) where.channel = params.channel;
@@ -228,17 +246,13 @@ export class CampaignsService {
    * Months with no spend on a channel are emitted as zero so the line chart has
    * continuous data points instead of gaps.
    */
-  async spendTrend(params: { projectId?: string; monthsBack?: number; viewer?: { userId: string; role: string; roles?: string[] } } = {}) {
+  async spendTrend(params: { projectId?: string; monthsBack?: number } = {}) {
     const monthsBack = Math.max(1, Math.min(24, params.monthsBack ?? 6));
     const now = new Date();
     const startMonth = new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1), 1);
 
     const campaignWhere: Prisma.CampaignWhereInput = { deletedAt: null };
-    if (params.projectId) campaignWhere.projects = { some: { projectId: params.projectId } };
-    else {
-      const scopeIds = await this.access.listProjectScope(params.viewer, params.projectId);
-      if (scopeIds) campaignWhere.projects = { some: { projectId: { in: scopeIds } } };
-    }
+    if (params.projectId) campaignWhere.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
 
     const spend = await this.prisma.campaignSpend.findMany({
       where: {
@@ -286,7 +300,7 @@ export class CampaignsService {
    * buckets, last N months only), this always includes every campaign so it's
    * visible even before any spend has been logged.
    */
-  async spendByCampaign(params: { projectId?: string; viewer?: { userId: string; role: string; roles?: string[] } } = {}) {
+  async spendByCampaign(params: { projectId?: string } = {}) {
     const where: Prisma.CampaignWhereInput = { deletedAt: null };
     // `project: { deletedAt: null }` alongside the projectId match — a campaign linked
     // only to an archived project otherwise kept showing in the filtered/scoped views.
@@ -294,9 +308,6 @@ export class CampaignsService {
     // unaffected — this only narrows the `some` match itself.)
     if (params.projectId) {
       where.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
-    } else {
-      const scopeIds = await this.access.listProjectScope(params.viewer, params.projectId);
-      if (scopeIds) where.projects = { some: { projectId: { in: scopeIds }, project: { deletedAt: null } } };
     }
 
     const campaigns = await this.prisma.campaign.findMany({
@@ -315,6 +326,61 @@ export class CampaignsService {
       .sort((a, b) => b.totalSpend - a.totalSpend);
   }
 
+  // ---- Drill-down: the people a campaign brought in ----
+
+  /**
+   * Every lead tagged to the campaign, newest first, with the deal each one turned into.
+   * Leads are project data, so a project-scoped viewer (PM / Construction / Sales /
+   * Marketing) gets only the leads in their member projects; `hiddenCount` says how many
+   * were held back so the panel can say so instead of silently showing a short list.
+   */
+  async leads(campaignId: string, viewer?: CampaignViewer) {
+    const campaign = await this.prisma.campaign.findFirst({
+      where: { id: campaignId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!campaign) throw new NotFoundException('Campaign not found');
+
+    const base: Prisma.LeadWhereInput = { campaignId, project: { deletedAt: null } };
+    const scopeIds = await this.access.listProjectScope(viewer);
+    const where: Prisma.LeadWhereInput = scopeIds ? { ...base, projectId: { in: scopeIds } } : base;
+
+    const [leads, total] = await Promise.all([
+      this.prisma.lead.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          status: true,
+          source: true,
+          via: true,
+          createdAt: true,
+          project: { select: { id: true, name: true } },
+          unit: { select: { id: true, unitNumber: true, building: { select: { id: true, name: true } } } },
+          building: { select: { id: true, name: true } },
+          assignedUser: { select: { id: true, name: true } },
+          convertedToSale: {
+            select: { id: true, status: true, salePrice: true, contractDate: true, closingDate: true },
+          },
+        },
+      }),
+      scopeIds ? this.prisma.lead.count({ where: base }) : Promise.resolve(null),
+    ]);
+
+    return {
+      leads: leads.map((l) => ({
+        ...l,
+        convertedToSale: l.convertedToSale
+          ? { ...l.convertedToSale, salePrice: l.convertedToSale.salePrice ? Number(l.convertedToSale.salePrice) : null }
+          : null,
+      })),
+      hiddenCount: total === null ? 0 : Math.max(0, total - leads.length),
+    };
+  }
+
   // ---- Performance / attribution report ----
 
   /**
@@ -322,7 +388,7 @@ export class CampaignsService {
    * Optionally scoped to a project and a date range. Spend is summed from the ledger
    * (never overwritten); converted-revenue traces Lead.convertedToSaleId → Sale.salePrice.
    */
-  async performance(params: { projectId?: string; from?: string; to?: string; viewer?: { userId: string; role: string; roles?: string[] } } = {}) {
+  async performance(params: { projectId?: string; from?: string; to?: string } = {}) {
     const where: Prisma.CampaignWhereInput = { deletedAt: null };
     // `project: { deletedAt: null }` alongside the projectId match — a campaign linked
     // only to an archived project otherwise kept showing in the filtered/scoped views.
@@ -330,9 +396,6 @@ export class CampaignsService {
     // unaffected — this only narrows the `some` match itself.)
     if (params.projectId) {
       where.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
-    } else {
-      const scopeIds = await this.access.listProjectScope(params.viewer, params.projectId);
-      if (scopeIds) where.projects = { some: { projectId: { in: scopeIds }, project: { deletedAt: null } } };
     }
 
     const campaigns = await this.prisma.campaign.findMany({

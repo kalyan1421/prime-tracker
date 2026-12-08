@@ -2,8 +2,9 @@ import { useParams, useNavigate, useLocation, useSearchParams, Link } from 'reac
 import { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Chip, Button, Avatar, Textarea, Select, SelectItem, Switch, Tooltip, Tabs, Tab,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Input, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiAlertTriangle, FiArrowLeft, FiSend, FiTrash2, FiMessageSquare, FiEdit2, FiTarget, FiMail, FiPhone, FiClock, FiFileText, FiDownload, FiHome, FiAlignLeft, FiCheck, FiX, FiUpload, FiEye, FiExternalLink, FiChevronDown, FiChevronRight, FiDollarSign, FiLogOut, FiRepeat, FiLayers, FiCheckSquare, FiUsers, FiClipboard } from 'react-icons/fi';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,6 +30,10 @@ import { InteriorPanel } from '../components/InteriorPanel';
 import { SoldUnitPanel } from '../components/SoldUnitPanel';
 import { EditSaleDetailsModal } from '../components/EditSaleDetailsModal';
 import { SaleGateDocuments } from '../components/SaleGateDocuments';
+import {
+  DealDocumentsPicker, uploadDealDocuments, failedUploadsMessage,
+  SALE_DOC_CATEGORIES, LEASE_DOC_CATEGORIES, type PendingDealDoc,
+} from '../components/DealDocumentsPicker';
 import { LeaseRentSchedule } from '../components/LeaseRentSchedule';
 import { LeaseObligationsPanel } from '../components/LeaseObligationsPanel';
 import { EndTenancyDialog, AssignTenantDialog } from '../components/TenancyTransitionDialogs';
@@ -62,14 +67,24 @@ function blockerDays(since?: string | null) {
  * One figure in the key-metrics strip. `null` means nobody has recorded it: said in words
  * at body size, not as a headline-sized "—" that reads like a missing number.
  */
-function Metric({ label, value, unit, accent, sub }: { label: string; value: string | null; unit?: string; accent?: string; sub?: string }) {
+/**
+ * `text` is for a name rather than a figure. A figure stays one line at full size; a name
+ * like a buyer's wraps to two smaller lines, because at a quarter of the card it was cut to
+ * a few letters (UI audit, 8 Dec 2026). The full value is in the title either way.
+ */
+function Metric({ label, value, unit, accent, sub, text }: { label: string; value: string | null; unit?: string; accent?: string; sub?: string; text?: boolean }) {
   return (
     <div className="min-w-0 p-4 sm:p-5">
       <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">{label}</p>
       {value === null ? (
         <p className="mt-2.5 text-sm text-gray-500">Not recorded</p>
       ) : (
-        <p className={`mt-1.5 truncate text-xl sm:text-2xl font-bold tabular-nums ${accent ?? 'text-gray-900'}`} title={value}>
+        <p
+          className={`mt-1.5 font-bold ${
+            text ? 'line-clamp-2 break-words text-base sm:text-lg leading-snug' : 'truncate text-xl sm:text-2xl tabular-nums'
+          } ${accent ?? 'text-gray-900'}`}
+          title={value}
+        >
           {value}
           {unit && <span className="text-sm font-medium text-gray-500 ml-1">{unit}</span>}
         </p>
@@ -984,6 +999,17 @@ export default function UnitDetailPage() {
   const [notesDraft, setNotesDraft] = useState('');
   const [leaseModalOpen, setLeaseModalOpen] = useState(false);
   const [leaseIsNew, setLeaseIsNew] = useState(false);
+  // Paperwork picked in Add Lease / Add Sale here, uploaded once the deal exists.
+  const [dealDocs, setDealDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingDealDocs, setUploadingDealDocs] = useState(false);
+  const canUploadDocs = hasPermission('document:upload');
+  /** Upload the held files against the saved deal; returns the names that failed. */
+  const uploadHeldDocs = async (target: Parameters<typeof uploadDealDocuments>[1]) => {
+    if (!dealDocs.length) return [] as string[];
+    setUploadingDealDocs(true);
+    try { return await uploadDealDocuments(dealDocs, target); }
+    finally { setUploadingDealDocs(false); setDealDocs([]); }
+  };
   const [leaseEditId, setLeaseEditId] = useState<string | null>(null);
   // Shared shape — this page used to keep its own six-field copy, so deposit,
   // escalation and rent-per-sqft were shown on the card but not editable here.
@@ -1013,6 +1039,7 @@ export default function UnitDetailPage() {
 
   const openAddLease = (leaseStatus: string = 'ACTIVE') => {
     setLeaseIsNew(true);
+    setDealDocs([]);
     setLeaseEditId(null);
     setLeaseForm({ ...EMPTY_LEASE, unitId: unitId || '', status: leaseStatus });
     setLeaseErrors({});
@@ -1096,8 +1123,11 @@ export default function UnitDetailPage() {
     const payload = buildLeasePayload(leaseForm);
     try {
       if (leaseIsNew) {
+        const docCount = dealDocs.length;
         await createLease.mutateAsync({ ...payload, unitId: unitId! });
-        addToast({ title: 'Lease created', color: 'success' });
+        const failed = await uploadHeldDocs({ projectId, unitId });
+        if (failed.length) addToast({ title: failedUploadsMessage('lease', failed), color: 'warning' });
+        else addToast({ title: docCount ? `Lease created with ${docCount} document${docCount === 1 ? '' : 's'}` : 'Lease created', color: 'success' });
       } else {
         await updateLease.mutateAsync({ id: leaseEditId!, data: payload });
         addToast({ title: 'Lease updated', color: 'success' });
@@ -1136,6 +1166,7 @@ export default function UnitDetailPage() {
   const brokers: any[] = Array.isArray(brokerList) ? brokerList : [];
 
   const openAddSale = () => {
+    setDealDocs([]);
     setSaleForm({
       seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
       secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
@@ -1202,8 +1233,13 @@ export default function UnitDetailPage() {
           addToast({ title: errMsg(e, `Sale saved, but the ${p.label} installment did not`), color: 'warning' });
         }
       }
+      const docCount = dealDocs.length;
+      const failedDocs = sale?.id ? await uploadHeldDocs({ saleId: sale.id }) : [];
+      if (failedDocs.length) addToast({ title: failedUploadsMessage('sale', failedDocs), color: 'warning' });
       addToast({
-        title: 'Sale recorded as Under Contract',
+        title: docCount && !failedDocs.length
+          ? `Sale recorded as Under Contract with ${docCount} document${docCount === 1 ? '' : 's'}`
+          : 'Sale recorded as Under Contract',
         description: 'Attach the Deed, NOC and Possession Certificate to this sale in the project\'s '
           + 'Revenue tab, then move it to Closed — that is what marks the unit sold.',
         color: 'success',
@@ -1748,13 +1784,22 @@ export default function UnitDetailPage() {
                 <TenancyBackfillFields state={historical} />
               </div>
             )}
+            {leaseIsNew && !isHistorical && canUploadDocs && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={LEASE_DOC_CATEGORIES}
+                defaultCategory="CONTRACT"
+                isDisabled={createLease.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={closeLeaseModal}>Cancel</Button>
             <Button
               color={isHistorical ? 'warning' : 'primary'}
               onPress={handleSaveLease}
-              isLoading={createLease.isPending || updateLease.isPending || backfillTenancy.isPending}
+              isLoading={createLease.isPending || updateLease.isPending || backfillTenancy.isPending || uploadingDealDocs}
               isDisabled={isHistorical && historical.endsInFuture}
             >
               {isHistorical ? 'Save Rental History' : leaseIsNew ? 'Add Lease' : 'Save Changes'}
@@ -1853,10 +1898,19 @@ export default function UnitDetailPage() {
                 due on the dates given. Mark them received there once the money is in.
               </p>
             )}
+            {canUploadDocs && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={SALE_DOC_CATEGORIES}
+                defaultCategory="BOOKING_AGREEMENT"
+                isDisabled={createSale.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={() => setSaleModalOpen(false)}>Cancel</Button>
-            <Button color="primary" onPress={handleSaveSale} isLoading={createSale.isPending}>Add Sale</Button>
+            <Button color="primary" onPress={handleSaveSale} isLoading={createSale.isPending || uploadingDealDocs}>Add Sale</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
@@ -1921,7 +1975,7 @@ export default function UnitDetailPage() {
                         return (
                           <>
                             <Metric label="Sale Price" value={sp != null ? fmt(sp) : null} accent="text-emerald-700" sub={soldPsf ? `$${soldPsf}/sqft` : undefined} />
-                            <Metric label="Buyer" value={closedSale?.buyer || null} />
+                            <Metric label="Buyer" value={closedSale?.buyer || null} text />
                             <Metric label="Closed" value={closedSale?.closingDate ? fmtDate(closedSale.closingDate) : null} />
                           </>
                         );
