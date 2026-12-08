@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { HeroUIProvider, ToastProvider, addToast } from '@heroui/react';
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { errMsg } from './utils/fmt';
@@ -27,6 +27,15 @@ const queryClient = new QueryClient({
       if (msg === lastErrToast.msg && now - lastErrToast.at < 3000) return;
       lastErrToast = { msg, at: now };
       addToast({ title: msg, color: 'danger' });
+    },
+  }),
+  // A unit's timeline is merged server-side from about a dozen tables (leads, visits, deal
+  // stages, receipts, rent, commissions, site updates, notes, Updates posts, files), so no
+  // single mutation knows it touched it. Any successful change marks it stale instead; only
+  // a timeline on screen refetches, so this costs one request at most.
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['unit-timeline'] });
     },
   }),
 });

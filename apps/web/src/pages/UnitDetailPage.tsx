@@ -25,7 +25,7 @@ const COMMENT_TYPE_COLORS: Record<string, string> = {
 import { fmt, fmtDate, fmtPct, errMsg } from '../utils/fmt';
 import { StatusBadge, LoadingState, ErrorState, PermissionGate, AddButton } from '../components/ui';
 import { TimeOnMarketBar } from '../components/TimeOnMarketBar';
-import { UnitActivity } from '../components/UnitActivity';
+import { UnitTimeline } from '../components/UnitTimeline';
 import { InteriorPanel } from '../components/InteriorPanel';
 import { SoldUnitPanel } from '../components/SoldUnitPanel';
 import { DealStages } from '../components/DealStages';
@@ -177,9 +177,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 // Real tabs (design audit, 2026-10-18). The page used to stack eleven sections into one
 // 4,300 px scroll under a jump bar that LOOKED like tabs but only scrolled — and on a sold
 // unit most of those sections were empty. Each tab now holds one job: the unit at a glance,
-// the build, the conversation, the record, the pipeline, the fit-out, the paperwork.
+// the build, the story so far, the pipeline, the fit-out, the paperwork.
 // The tab lives in the URL (?tab=), so a link to "the checklist on Unit 103" still works.
-const UNIT_TABS = ['overview', 'construction', 'activity', 'history', 'leads', 'fitout', 'documents'] as const;
+// Activity and History became one Timeline (December plan, phase 4): the client wanted a
+// unit's whole story — lead, LOI, contract, every payment, site updates — in one thread.
+const UNIT_TABS = ['overview', 'construction', 'timeline', 'leads', 'fitout', 'documents'] as const;
 type UnitTab = (typeof UNIT_TABS)[number];
 
 /**
@@ -191,8 +193,9 @@ const HASH_TO_TAB: Record<string, UnitTab> = {
   'section-overview': 'overview',
   'section-notes': 'overview',
   'construction-checklist': 'construction',
-  'section-activity': 'activity',
-  'section-history': 'history',
+  'section-activity': 'timeline',
+  'section-history': 'timeline',
+  'section-timeline': 'timeline',
   'section-leads': 'leads',
   'section-interior': 'fitout',
   'section-documents': 'documents',
@@ -1492,14 +1495,14 @@ export default function UnitDetailPage() {
     </Section>
   );
 
-  const activitySection = (
-    <div id="section-activity" className="mb-5 sm:mb-6">
+  const timelineSection = (
+    <div id="section-timeline" className="mb-5 sm:mb-6">
       <Section
         icon={<FiClipboard className="w-4 h-4" />}
-        title="Activity"
-        subtitle="Site updates and team comments, newest first"
+        title="Timeline"
+        subtitle="Leads, deal steps, payments, site updates, notes and files, newest first"
       >
-        <UnitActivity unitId={unitId!} projectId={u.building?.project?.id} />
+        <UnitTimeline unitId={unitId!} projectId={u.building?.project?.id} />
       </Section>
     </div>
   );
@@ -1983,10 +1986,12 @@ export default function UnitDetailPage() {
         });
         // Construction and PMs open on the build; everyone else on the overview.
         const fallback: UnitTab = constructionFirst && visible.includes('construction') ? 'construction' : 'overview';
-        const fromUrl = (searchParams.get('tab') ?? HASH_TO_TAB[location.hash.slice(1)]) as UnitTab | undefined;
+        // ?tab=activity and ?tab=history are links from before the two became the Timeline.
+        const rawTab = searchParams.get('tab');
+        const fromUrl = (rawTab === 'activity' || rawTab === 'history' ? 'timeline' : rawTab ?? HASH_TO_TAB[location.hash.slice(1)]) as UnitTab | undefined;
         const tab: UnitTab = fromUrl && visible.includes(fromUrl) ? fromUrl : fallback;
         const TITLES: Record<UnitTab, string> = {
-          overview: 'Overview', construction: 'Construction', activity: 'Activity', history: 'History',
+          overview: 'Overview', construction: 'Construction', timeline: 'Timeline',
           leads: 'Leads', fitout: 'Fit-out', documents: 'Documents',
         };
         return (
@@ -2550,9 +2555,9 @@ export default function UnitDetailPage() {
                     </div>
                   </>
                 )}
-                {t === 'activity' && activitySection}
-                {t === 'history' && (
+                {t === 'timeline' && (
                   <>
+                    {timelineSection}
                     {/* History — full lease + sale timeline, survives the unit changing status
                         (e.g. a past tenant stays visible after the unit is later sold) — with each
                         lease's rent and deposits inside the same card. */}

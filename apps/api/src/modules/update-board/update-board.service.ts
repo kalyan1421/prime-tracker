@@ -21,6 +21,7 @@ const POST_INCLUDE = {
   building: { select: { id: true, name: true } },
   unit: { select: { id: true, unitNumber: true } },
   createdBy: { select: { id: true, name: true, avatarUrl: true } },
+  filedToUnitBy: { select: { id: true, name: true } },
   assignments: {
     include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
   },
@@ -71,8 +72,10 @@ export class UpdateBoardService {
     priority?: string;
     search?: string;
     pinned?: boolean;
+    /** Posts filed on their unit are off the board unless asked for: 'include' or 'only'. */
+    filed?: 'include' | 'only';
   } = {}, viewer: Viewer) {
-    const { projectId, buildingId, unitId, assignedTo, status, priority, search, pinned } = params;
+    const { projectId, buildingId, unitId, assignedTo, status, priority, search, pinned, filed } = params;
     // Not project-scoped: every internal role sees every post regardless of project
     // membership. The three tags below are filters, not an access boundary. Restricted
     // ("Leadership Only") posts ARE an access boundary, applied below via `where.AND` so it
@@ -86,6 +89,8 @@ export class UpdateBoardService {
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (pinned !== undefined) where.pinned = pinned;
+    if (filed === 'only') where.filedToUnitAt = { not: null };
+    else if (filed !== 'include') where.filedToUnitAt = null;
     if (search) {
       where.OR = [
         { title: { contains: search, mode: 'insensitive' } },
@@ -484,15 +489,56 @@ export class UpdateBoardService {
   }
 
   async addComment(postId: string, authorId: string, viewerRole: string, content: string) {
-    await this.findById(postId, { userId: authorId, role: viewerRole });
+    const post = await this.findById(postId, { userId: authorId, role: viewerRole });
     const trimmed = content?.trim();
     if (!trimmed) throw new BadRequestException('Comment content is required');
     const comment = await this.prisma.updateBoardComment.create({
       data: { postId, authorId, content: trimmed },
       include: { author: { select: { id: true, name: true, avatarUrl: true } } },
     });
+    // A reply on a thread filed on its unit is someone raising something new: it comes
+    // back to the board, where the people who act on it will see it — and as open work,
+    // since a Done update back on the board would read as already dealt with.
+    let reopened = false;
+    if (post.filedToUnitAt) {
+      const finished = post.status === 'DONE' || post.status === 'CANCELLED';
+      await this.prisma.updateBoardPost.update({
+        where: { id: postId },
+        data: { filedToUnitAt: null, filedToUnitById: null, ...(finished ? { status: 'TODO' } : {}) },
+      });
+      reopened = true;
+    }
     await this.notifyMentions(postId, trimmed, authorId);
-    return comment;
+    return { ...comment, reopened };
+  }
+
+  // ---- File on unit (December plan, phase 4) ----
+
+  /**
+   * Take a finished conversation off the board and keep it on its unit's timeline. The
+   * author, anyone tagged on it, and leadership can do this: the people who know it is
+   * finished. Nothing about the post changes but where it shows; a new reply brings it
+   * back (addComment), and so does fileToUnit(id, false).
+   */
+  async fileToUnit(id: string, file: boolean, userId: string, userRole: string) {
+    const post = await this.findById(id, { userId, role: userRole });
+    const mayFile = post.createdById === userId
+      || UPDATE_BOARD_ADMIN_ROLES.includes(userRole)
+      || LEADERSHIP_ROLES.includes(userRole as any)
+      || post.assignments.some((a) => a.userId === userId);
+    if (!mayFile) {
+      throw new ForbiddenException('Only the author, someone tagged on it, or leadership can file this update');
+    }
+    if (file && !post.unitId) {
+      throw new BadRequestException('Tag the update to a unit before filing it on one');
+    }
+    return this.prisma.updateBoardPost.update({
+      where: { id },
+      data: file
+        ? { filedToUnitAt: new Date(), filedToUnitById: userId }
+        : { filedToUnitAt: null, filedToUnitById: null },
+      include: POST_INCLUDE,
+    });
   }
 
   async deleteComment(commentId: string, userId: string, userRole: string) {

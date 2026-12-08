@@ -33,6 +33,7 @@ import { fmtDate, errMsg } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, Pagination, wideSelectProps } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 import { LeadDocumentsPanel } from '../components/LeadDocumentsPanel';
+import { UnitTimeline } from '../components/UnitTimeline';
 import { usePagination } from '../hooks/usePagination';
 import {
   sortLeads, staleDays, followUpDays, matchFollowUp, defaultDirFor, isLeadSortKey,
@@ -292,6 +293,12 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
   // live record and fall back to the snapshot only until the first fetch lands.
   const { data: fresh } = useLead(selected?.id);
   const lead = fresh ?? selected;
+  // The unit this lead's story continues on: the one it is linked to, else the one its sale
+  // or lease is for.
+  const timelineUnitId: string | undefined = lead?.unitId
+    ?? lead?.convertedToSale?.unitId
+    ?? (lead?.leases ?? []).find((l: any) => l.unitId)?.unitId
+    ?? undefined;
   // Status options are configurable per org, so read them rather than hard-coding
   // the enum — the same source the filter chips and the edit form use.
   const { data: statusOpts = [] } = useCustomOptions('lead_status');
@@ -444,6 +451,18 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
             </div>
           )}
         </div>
+      )}
+
+      {/* The unit's thread (December plan, phase 4): once a lead is tied to a unit — linked
+          to it, or turned into its sale or lease — its LOI, contract, closing and payments
+          read on here in the same thread, and can be added to from here. */}
+      {timelineUnitId && hasPermission('unit:view') && (
+        <section className="mb-4" aria-label="Unit timeline">
+          <p className="mb-1.5 text-sm font-semibold text-gray-700">
+            {lead.unit?.id === timelineUnitId ? `Unit ${lead.unit.unitNumber} timeline` : 'Unit timeline'}
+          </p>
+          <UnitTimeline unitId={timelineUnitId} projectId={lead.projectId} compact limit={5} modes={['note', 'payment', 'deal']} />
+        </section>
       )}
 
       <LeadCommentThread leadId={lead.id} />

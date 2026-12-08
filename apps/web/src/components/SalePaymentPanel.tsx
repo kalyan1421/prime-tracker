@@ -1,15 +1,12 @@
 import { useState } from 'react';
-import {
-  Chip, Button, Input, Select, SelectItem, Progress, Textarea,
-  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
-} from '@heroui/react';
-import { Modal } from './AppModal';
+import { Chip, Button, Input, Select, SelectItem, Progress, addToast } from '@heroui/react';
+import { LogPaymentModal, PAYMENT_METHOD_LABEL as METHOD_LABEL, type PaymentTarget } from './LogPaymentModal';
 import { FiDollarSign, FiEdit2, FiX } from 'react-icons/fi';
 import {
-  useSalePayments, useApplyPaymentTemplate, useAddSalePayment, useLogPayment, useDeleteSalePayment, useClearSalePayments, useSeedEqualPayments,
+  useSalePayments, useApplyPaymentTemplate, useAddSalePayment, useDeleteSalePayment, useClearSalePayments, useSeedEqualPayments,
   useUpdateSalePayment, useRemoveSaleReceipt,
 } from '../hooks/useApi';
-import { fmt, fmtDate, errMsg, localToday } from '../utils/fmt';
+import { fmt, fmtDate, errMsg } from '../utils/fmt';
 import { useAuthStore } from '../store/authStore';
 import { PermissionGate, AddButton } from './ui';
 import { FormError } from './FormError';
@@ -25,24 +22,11 @@ const STATUS_COLOR: Record<string, 'default' | 'primary' | 'warning' | 'success'
 
 const TRIGGERS = ['FIXED_DATE', 'ON_SIGNING', 'ON_MILESTONE', 'ON_HANDOVER'];
 
-/** How the money came in. Matches PAYMENT_METHODS in the API's sale-payment DTO. */
-const METHODS: { key: string; label: string }[] = [
-  { key: 'WIRE', label: 'Wire' },
-  { key: 'ACH', label: 'ACH' },
-  { key: 'CHECK', label: 'Check' },
-  { key: 'CASH', label: 'Cash' },
-  { key: 'CARD', label: 'Card' },
-  { key: 'OTHER', label: 'Other' },
-];
-const METHOD_LABEL = Object.fromEntries(METHODS.map((m) => [m.key, m.label]));
-
-const EMPTY_LOG = { amount: '', paidAt: '', method: '', reference: '', notes: '' };
 
 export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePrice?: number }) {
   const { data, isLoading } = useSalePayments(saleId);
   const applyTemplate = useApplyPaymentTemplate();
   const addPayment = useAddSalePayment();
-  const logPayment = useLogPayment();
   const del = useDeleteSalePayment();
   const clearAll = useClearSalePayments();
   const seedEqual = useSeedEqualPayments();
@@ -88,17 +72,8 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
   // Each payment received is its own receipt (December plan, phase 3): the day it arrived,
   // how, and the bank reference. Part payments used to add into one total with no date
   // but the last, and the date could not be set to the day the money actually came in.
-  const logModal = useDisclosure();
-  const [logTarget, setLogTarget] = useState<any>(null);
-  const [logForm, setLogForm] = useState(EMPTY_LOG);
-  const [logErr, setLogErr] = useState<string | null>(null);
-  const setLog = (k: keyof typeof EMPTY_LOG, v: string) => { setLogForm((f) => ({ ...f, [k]: v })); setLogErr(null); };
-  const openLog = (p: any) => {
-    setLogTarget(p);
-    setLogForm({ ...EMPTY_LOG, amount: String(Number(p.amount) - Number(p.paidAmount)), paidAt: localToday() });
-    setLogErr(null);
-    logModal.onOpen();
-  };
+  const [logTarget, setLogTarget] = useState<PaymentTarget | null>(null);
+  const openLog = (p: any) => setLogTarget(p);
 
   const canLog = useAuthStore((st) => st.hasPermission('payment:log'));
   const removeReceipt = useRemoveSaleReceipt();
@@ -176,40 +151,6 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
     } catch (e) {
       setAddErr(errMsg(e, 'Failed to add installment'));
       addToast({ title: errMsg(e, 'Failed to add installment'), color: 'danger' });
-    }
-  };
-
-  const submitLog = async () => {
-    const amt = Number(logForm.amount);
-    if (!(amt > 0)) {
-      setLogErr('Enter a positive amount');
-      return;
-    }
-    if (!logForm.paidAt) {
-      setLogErr('Enter the day the payment was received');
-      return;
-    }
-    if (logForm.paidAt > localToday()) {
-      setLogErr('A payment received cannot be dated in the future');
-      return;
-    }
-    setLogErr(null);
-    try {
-      await logPayment.mutateAsync({
-        id: logTarget.id,
-        saleId,
-        amount: amt,
-        paidAt: logForm.paidAt,
-        ...(logForm.method ? { method: logForm.method } : {}),
-        ...(logForm.reference.trim() ? { reference: logForm.reference.trim() } : {}),
-        ...(logForm.notes.trim() ? { notes: logForm.notes.trim() } : {}),
-      });
-      addToast({ title: 'Payment logged', color: 'success' });
-      logModal.onClose();
-      setLogForm(EMPTY_LOG);
-    } catch (e) {
-      setLogErr(errMsg(e, 'Failed to log payment'));
-      addToast({ title: errMsg(e, 'Failed to log payment'), color: 'danger' });
     }
   };
 
@@ -406,51 +347,7 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
         </div>
       )}
 
-      <Modal isOpen={logModal.isOpen} onClose={logModal.onClose} size="lg" scrollBehavior="inside">
-        <ModalContent>
-          <ModalHeader>Log payment — {logTarget?.label}</ModalHeader>
-          <ModalBody>
-            <FormError message={logErr} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                type="number" label="Amount ($)" value={logForm.amount}
-                onValueChange={(v) => setLog('amount', v)}
-                isInvalid={!!logErr && !(Number(logForm.amount) > 0)}
-                errorMessage="Enter a positive amount"
-                autoFocus
-              />
-              <Input
-                type="date" label="Received on" value={logForm.paidAt} max={localToday()}
-                onValueChange={(v) => setLog('paidAt', v)}
-                isInvalid={!!logErr && (!logForm.paidAt || logForm.paidAt > localToday())}
-              />
-              <Select
-                label="Method (optional)"
-                selectedKeys={logForm.method ? [logForm.method] : []}
-                onSelectionChange={(k) => setLog('method', (Array.from(k)[0] as string) || '')}
-              >
-                {METHODS.map((m) => <SelectItem key={m.key}>{m.label}</SelectItem>)}
-              </Select>
-              <Input
-                label="Reference (optional)" placeholder="Wire ref, check no." maxLength={120}
-                value={logForm.reference} onValueChange={(v) => setLog('reference', v)}
-              />
-            </div>
-            <Textarea
-              label="Note (optional)" minRows={1} maxLength={500}
-              value={logForm.notes} onValueChange={(v) => setLog('notes', v)}
-            />
-            <p className="text-xs text-gray-500">
-              Part payments are fine: each one is kept with its own date, and the installment
-              shows as paid once they cover it.
-            </p>
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="light" onPress={logModal.onClose}>Cancel</Button>
-            <Button color="primary" onPress={submitLog} isLoading={logPayment.isPending}>Log payment</Button>
-          </ModalFooter>
-        </ModalContent>
-      </Modal>
+      <LogPaymentModal saleId={saleId} target={logTarget} onClose={() => setLogTarget(null)} />
     </div>
   );
 }

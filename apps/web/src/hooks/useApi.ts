@@ -347,6 +347,45 @@ export function useUnitHistory(id?: string) {
   });
 }
 
+// ---- Unit timeline (December plan, phase 4) ----
+
+export type TimelineCategory = 'LEADS' | 'DEAL' | 'PAYMENTS' | 'SITE' | 'NOTES' | 'FILES';
+
+/** One thing that happened to a unit, from any of the places it is recorded. */
+export type TimelineEntry = {
+  id: string;
+  type: string;
+  category: TimelineCategory;
+  at: string;
+  title: string;
+  detail: string | null;
+  actor: { id: string; name: string } | null;
+  amount: number | null;
+  ref: { kind: string; id: string } | null;
+  extra?: Record<string, any>;
+};
+
+export type UnitTimeline = {
+  entries: TimelineEntry[];
+  counts: Record<TimelineCategory, number>;
+  /** A source failed to load: the feed is shown, with a note that it may be missing things. */
+  partial: boolean;
+};
+
+/**
+ * Everything recorded about a unit in one feed, newest first: leads, site visits, deal
+ * stages, payments, site updates, notes, Updates posts and files. Server-merged, and
+ * filtered to what the viewer may see. Refreshed after any successful change anywhere in
+ * the app (see the MutationCache in main.tsx), so it never needs its own invalidation list.
+ */
+export function useUnitTimeline(unitId?: string) {
+  return useQuery<UnitTimeline>({
+    queryKey: ['unit-timeline', unitId],
+    queryFn: () => api.get(`/units/${unitId}/timeline`).then((r) => r.data),
+    enabled: !!unitId,
+  });
+}
+
 // ---- Unit Comments ----
 export function useUnitComments(unitId: string) {
   return useQuery({
@@ -2509,6 +2548,8 @@ export function useUpdateBoardPosts(params?: {
   priority?: string;
   search?: string;
   pinned?: boolean;
+  /** Default: only posts still on the board. 'only': posts filed on their unit. */
+  filed?: 'include' | 'only';
 }) {
   return useQuery({
     queryKey: ['update-board', params],
@@ -2561,14 +2602,32 @@ export function useUpdateBoardComments(postId: string) {
   });
 }
 
+/**
+ * File a finished update on its unit, off the board (or bring it back). A reply to a filed
+ * update reopens it on the board by itself, server-side.
+ */
+export function useFileUpdateToUnit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, file }: { id: string; file: boolean }) =>
+      (file ? api.post(`/update-board/${id}/file-to-unit`) : api.delete(`/update-board/${id}/file-to-unit`)).then((r) => r.data),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: ['update-board'] });
+      qc.invalidateQueries({ queryKey: ['update-board-post', vars.id] });
+    },
+  });
+}
+
 export function useCreateUpdateBoardComment() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ postId, content }: { postId: string; content: string }) =>
       api.post(`/update-board/${postId}/comments`, { content }).then((r) => r.data),
-    onSuccess: (_d, vars) => {
+    onSuccess: (d, vars) => {
       qc.invalidateQueries({ queryKey: ['update-board-comments', vars.postId] });
       qc.invalidateQueries({ queryKey: ['update-board-post', vars.postId] });
+      // A reply to an update filed on its unit puts it back on the board.
+      if (d?.reopened) qc.invalidateQueries({ queryKey: ['update-board'] });
     },
   });
 }

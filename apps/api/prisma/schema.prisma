@@ -129,6 +129,7 @@ model User {
   saleUnitTransfersRecorded         SaleUnitTransfer[]              @relation("SaleUnitTransferRecorder")
   // Global Update Board — org-wide, not project-scoped (see model UpdateBoardPost)
   createdUpdateBoardPosts           UpdateBoardPost[]               @relation("UpdateBoardPostCreator")
+  filedUpdateBoardPosts             UpdateBoardPost[]               @relation("UpdateBoardPostFiler")
   updateBoardAssignments            UpdateBoardAssignment[]         @relation("UpdateBoardAssignmentUser")
   updateBoardAttachments            UpdateBoardAttachment[]         @relation("UpdateBoardAttachmentUploader")
   updateBoardComments               UpdateBoardComment[]            @relation("UpdateBoardCommentAuthor")
@@ -3114,6 +3115,13 @@ model UpdateBoardPost {
   // pattern this field actually has.
   links Json @default("[]")
 
+  // "File on unit" (December plan, phase 4): a finished conversation leaves the board and
+  // lives on the unit's timeline. A new reply clears it, so the thread comes back to the
+  // board when someone raises something new on it.
+  filedToUnitAt   DateTime?
+  filedToUnitById String?
+  filedToUnitBy   User?     @relation("UpdateBoardPostFiler", fields: [filedToUnitById], references: [id], onDelete: SetNull)
+
   createdById String
   createdBy   User      @relation("UpdateBoardPostCreator", fields: [createdById], references: [id])
   createdAt   DateTime  @default(now())
@@ -3132,6 +3140,7 @@ model UpdateBoardPost {
   @@index([pinned, createdAt])
   @@index([deletedAt])
   @@index([restricted])
+  @@index([unitId, filedToUnitAt])
   @@map("update_board_posts")
 }
 

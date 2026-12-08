@@ -12,7 +12,7 @@ import { MentionBox, MentionText } from './MentionText';
 import { useAttemptRef, useSiteOutbox } from '../hooks/useSiteOutbox';
 import { SiteOutboxNotice } from './SiteOutbox';
 import type { MentionUser } from './MentionTextarea';
-import { fmtDate, errMsg } from '../utils/fmt';
+import { fmtDate, errMsg, localToday } from '../utils/fmt';
 import { PermissionGate } from './ui';
 import { useAuthStore } from '../store/authStore';
 import { FormError } from './FormError';
@@ -20,7 +20,9 @@ import { wideSelectProps } from './ui';
 
 const photoUrl = (photo: { url?: string; storagePath: string }) => photo.url || '';
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+// The reporter's own calendar day. UTC's would date an update posted after midnight in
+// India (before 05:30 IST) the day before.
+const todayStr = () => localToday();
 
 /** Who can be @mentioned in a site update (ST-10) — the same list the owner pickers use. */
 function useMentionUsers(): MentionUser[] {
