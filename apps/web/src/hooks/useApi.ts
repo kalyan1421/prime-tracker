@@ -455,6 +455,8 @@ function invalidateAfterLeaseWrite(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['rent-invoices'] });
   qc.invalidateQueries({ queryKey: ['lease-assignments'] });
   qc.invalidateQueries({ queryKey: ['exceptions'] });
+  // A lease that becomes active writes its "Lease signed" step (December plan, phase 3).
+  qc.invalidateQueries({ queryKey: ['dealEvents', 'lease'] });
 }
 
 export function useCreateLease() {
@@ -805,9 +807,11 @@ export function useUpdateSale() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
       api.put(`/sales/${id}`, data).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ['sales'] });
       qc.invalidateQueries({ queryKey: ['units'] });
+      // A status or stage-date change writes or moves a step in the sale's history.
+      qc.invalidateQueries({ queryKey: ['dealEvents', 'sale', v.id] });
     },
   });
 }
@@ -1657,6 +1661,60 @@ export function useConvertLead() {
   });
 }
 
+/**
+ * Replace a lead's campaign and source tags (December plan, phase 2). The main one of each
+ * is mirrored onto the lead, so the list, the campaign chips and Campaign ROI all move.
+ */
+export function useSetLeadTags() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: {
+      id: string;
+      data: { campaignIds: string[]; primaryCampaignId?: string | null; sources: string[]; primarySource?: string };
+    }) => api.put(`/leads/${id}/tags`, data).then((r) => r.data),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['lead', vars.id] });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+      // The campaign drawer's lead list (['campaign', id, 'leads']).
+      qc.invalidateQueries({ queryKey: ['campaign'] });
+    },
+  });
+}
+
+/** Add campaigns and/or sources to many leads at once. Adds only; nothing is removed. */
+export function useBulkTagLeads() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { leadIds: string[]; campaignIds?: string[]; sources?: string[] }) =>
+      api.post('/leads/bulk-tags', data).then((r) => r.data as { updated: number }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['lead'] });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+      // The campaign drawer's lead list (['campaign', id, 'leads']).
+      qc.invalidateQueries({ queryKey: ['campaign'] });
+    },
+  });
+}
+
+/** Turn a lead into a lease. Credits the lead's main campaign and its broker. */
+export function useConvertLeadToLease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
+      api.post(`/leads/${id}/convert-lease`, data).then((r) => r.data),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['lead', vars.id] });
+      qc.invalidateQueries({ queryKey: ['leases'] });
+      qc.invalidateQueries({ queryKey: ['units'] });
+      qc.invalidateQueries({ queryKey: ['unit'] });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+    },
+  });
+}
+
 // ---- Campaigns (Sprint 2 — marketing-spend attribution) ----
 
 export function useCampaigns(params?: { projectId?: string; status?: string; channel?: string }) {
@@ -1681,7 +1739,9 @@ export function useCampaignLeads(id: string | null | undefined) {
   const can = useCan('campaign:view');
   return useQuery({
     queryKey: ['campaign', id, 'leads'],
-    queryFn: () => api.get(`/campaigns/${id}/leads`).then((r) => r.data as { leads: any[]; hiddenCount: number }),
+    queryFn: () => api.get(`/campaigns/${id}/leads`).then((r) => r.data as {
+      leads: any[]; hiddenCount: number; deals?: any[]; hiddenDealCount?: number;
+    }),
     enabled: can && !!id,
   });
 }
@@ -3562,12 +3622,94 @@ export function useUpdateSalePayment() {
   });
 }
 
+/** One payment received against an installment: its own receipt, dated the day it arrived. */
+export type LogPaymentInput = {
+  amount: number;
+  /** YYYY-MM-DD. Left out means today. */
+  paidAt?: string;
+  method?: string;
+  reference?: string;
+  notes?: string;
+};
+
 export function useLogPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, amount, saleId: _s }: { id: string; amount: number; saleId?: string }) =>
-      api.post(`/sales/payments/${id}/log`, { amount }).then((r) => r.data),
+    mutationFn: ({ id, saleId: _s, ...data }: LogPaymentInput & { id: string; saleId?: string }) =>
+      api.post(`/sales/payments/${id}/log`, data).then((r) => r.data),
     onSuccess: (_d, v) => invalidatePayments(qc, v.saleId),
+  });
+}
+
+/** Take back a receipt logged in error; the installment is rebuilt from the ones left. */
+export function useRemoveSaleReceipt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ receiptId, saleId: _s }: { receiptId: string; saleId?: string }) =>
+      api.delete(`/sales/payments/receipts/${receiptId}`).then((r) => r.data),
+    onSuccess: (_d, v) => invalidatePayments(qc, v.saleId),
+  });
+}
+
+// ============================================================================
+// Deal stages (December plan, phase 3): the dated history of a sale or lease
+// ============================================================================
+
+export type DealEvent = {
+  id: string;
+  saleId: string | null;
+  leaseId: string | null;
+  kind: string;
+  fromStatus: string | null;
+  occurredAt: string;
+  source: 'AUTO' | 'BACKFILL' | 'MANUAL' | string;
+  note: string | null;
+  recordedBy: { id: string; name: string } | null;
+};
+
+export function useDealEvents(scope: 'sale' | 'lease', id?: string) {
+  return useQuery<DealEvent[]>({
+    queryKey: ['dealEvents', scope, id],
+    queryFn: () => api.get(`/${scope === 'sale' ? 'sales' : 'leases'}/${id}/events`).then((r) => r.data),
+    enabled: !!id,
+  });
+}
+
+function invalidateDealEvents(qc: ReturnType<typeof useQueryClient>, scope: 'sale' | 'lease', id: string) {
+  qc.invalidateQueries({ queryKey: ['dealEvents', scope, id] });
+  // Moving a sale stage's date writes the sale's own LOI / contract / closing date too.
+  if (scope === 'sale') {
+    qc.invalidateQueries({ queryKey: ['sales'] });
+    qc.invalidateQueries({ queryKey: ['unit'] });
+    qc.invalidateQueries({ queryKey: ['unit-history'] });
+  }
+}
+
+export function useUpdateDealEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, eventId, data }: {
+      scope: 'sale' | 'lease'; parentId: string; eventId: string; data: { occurredAt?: string; note?: string | null };
+    }) => api.patch(`/${scope === 'sale' ? 'sales' : 'leases'}/events/${eventId}`, data).then((r) => r.data),
+    onSuccess: (_d, v) => invalidateDealEvents(qc, v.scope, v.parentId),
+  });
+}
+
+export function useAddLeaseEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ leaseId, data }: { leaseId: string; data: { kind: string; occurredAt: string; note?: string } }) =>
+      api.post(`/leases/${leaseId}/events`, data).then((r) => r.data),
+    onSuccess: (_d, v) => invalidateDealEvents(qc, 'lease', v.leaseId),
+  });
+}
+
+export function useRemoveLeaseEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ eventId }: { leaseId: string; eventId: string }) =>
+      api.delete(`/leases/events/${eventId}`).then((r) => r.data),
+    onSuccess: (_d, v) => invalidateDealEvents(qc, 'lease', v.leaseId),
   });
 }
 

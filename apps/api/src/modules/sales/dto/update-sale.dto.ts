@@ -81,6 +81,13 @@ export class UpdateSaleDto extends SaleCancellationFieldsDto {
   @IsOptional() @IsString()
   brokerId?: string;
 
+  /**
+   * The one campaign this sale is credited to (December plan, phase 2). Campaign ROI
+   * reads it. Filled from the lead's main campaign when a lead converts. Null clears it.
+   */
+  @IsOptional() @IsString()
+  campaignId?: string | null;
+
   @IsOptional() @IsNumber() @Min(0) @Max(100)
   brokerCommissionPct?: number;
 }

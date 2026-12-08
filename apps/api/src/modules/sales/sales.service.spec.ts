@@ -109,6 +109,9 @@ const mockAudit = { log: jest.fn().mockResolvedValue(undefined) };
 // leases spec: the delete-gate tests below assert against mockPrisma.historicalRecordDeletion.
 const mockHistoricalDeletions = new HistoricalDeletionService(mockPrisma as any);
 
+// Stage history (phase 3) is covered by deal-event.service.spec; here it only has to exist.
+const mockDealEvents = { recordSaleChange: jest.fn() };
+
 function makeService() {
   return new SalesService(
     mockPrisma as any,
@@ -119,6 +122,7 @@ function makeService() {
     mockCommissionInstallments as any,
     mockHistoricalDeletions as any,
     mockAudit as any,
+    mockDealEvents as any,
   );
 }
 

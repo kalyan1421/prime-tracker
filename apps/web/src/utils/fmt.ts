@@ -32,6 +32,16 @@ export function fmtPct(n: number | null | undefined): string {
   return `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 }
 
+/**
+ * Today's date where the user is, as YYYY-MM-DD: the default and the latest choice for a
+ * "when did this happen" picker. toISOString alone gives the UTC date, which is already
+ * tomorrow on a Texas evening and still yesterday on an Indian morning.
+ */
+export function localToday(): string {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
 export function fmtDate(d: string | null | undefined): string {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });

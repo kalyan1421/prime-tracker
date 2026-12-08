@@ -28,6 +28,7 @@ import { TimeOnMarketBar } from '../components/TimeOnMarketBar';
 import { UnitActivity } from '../components/UnitActivity';
 import { InteriorPanel } from '../components/InteriorPanel';
 import { SoldUnitPanel } from '../components/SoldUnitPanel';
+import { DealStages } from '../components/DealStages';
 import { EditSaleDetailsModal } from '../components/EditSaleDetailsModal';
 import { SaleGateDocuments } from '../components/SaleGateDocuments';
 import {
@@ -49,6 +50,7 @@ import { TimelineRecordDelete } from '../components/TimelineRecordDelete';
 import { RentCollectionPanel } from '../components/RentCollectionPanel';
 import { ObligationSummaryCard } from '../components/ObligationSummaryCard';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
+import { DealCampaignSelect } from '../components/DealCampaignSelect';
 import {
   TENANTED_STATUSES, tenancyState, fmtChangeValue, changeDelta, summariseChanges,
 } from '../utils/tenancy';
@@ -791,7 +793,13 @@ function UnitRentHistory({
             </button>
             {open && (
               <div className="px-4 pt-3 pb-4 space-y-5">
-                <div className="space-y-2">
+                {/* When the LOI and the lease were signed (December plan, phase 3). A lease
+                    has no LOI stage of its own, so that step is entered here by hand. */}
+                <DealStages
+                  scope="lease" id={l.id} canEdit={canEdit} title="Lease steps"
+                  headingClassName="text-[11px] font-bold uppercase tracking-wide text-gray-500"
+                />
+                <div className="space-y-2 border-t border-gray-100 pt-4">
                   <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
                     Rent schedule — what is owed
                   </p>
@@ -1158,7 +1166,7 @@ export default function UnitDetailPage() {
   const [saleForm, setSaleForm] = useState<Record<string, string>>({
     seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
     secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
-    brokerId: '', notes: '',
+    brokerId: '', campaignId: '', notes: '',
   });
   const createSale = useCreateSale();
   const addSalePayment = useAddSalePayment();
@@ -1170,7 +1178,7 @@ export default function UnitDetailPage() {
     setSaleForm({
       seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
       secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
-      brokerId: '', notes: '',
+      brokerId: '', campaignId: '', notes: '',
     });
     setSaleModalOpen(true);
   };
@@ -1199,6 +1207,7 @@ export default function UnitDetailPage() {
         contractDate: toDate(saleForm.contractDate),
         closingDate: toDate(saleForm.closingDate),
         brokerId: saleForm.brokerId || undefined,
+        campaignId: saleForm.campaignId || undefined,
         notes: saleForm.notes.trim() || undefined,
       });
 
@@ -1302,6 +1311,17 @@ export default function UnitDetailPage() {
 
   const u = unit as any;
   const activeLease = u.leases?.find((l: any) => !['EXPIRED', 'TERMINATED'].includes(l.status));
+  /**
+   * The campaign the unit's live deal is credited to (December plan, phase 2): the
+   * sale if one is still standing, otherwise the current lease. Shown in the header so
+   * "where did this buyer come from?" is answered on the unit itself.
+   */
+  const wonVia: { name: string; kind: 'sale' | 'lease' } | null = (() => {
+    const sale = (u.sales ?? []).find((s: any) => s.status !== 'CANCELLED');
+    if (sale?.campaign) return { name: sale.campaign.name, kind: 'sale' };
+    if (!sale && activeLease?.campaign) return { name: activeLease.campaign.name, kind: 'lease' };
+    return null;
+  })();
   /**
    * The most recent tenancy that HAS ended. Shown, greyed out, when there is no live
    * lease — "no active lease" on a unit that had a tenant last month is technically
@@ -1571,6 +1591,19 @@ export default function UnitDetailPage() {
                 <TimeOnMarketBar availableSince={u.availableSince} />
               )}
               {u.primeOwned && <Chip size="sm" color="success" variant="flat">Prime Owned</Chip>}
+              {wonVia && hasPermission('campaign:view') && (
+                <Tooltip size="sm" content={`The campaign this ${wonVia.kind} is credited to in Campaign ROI`}>
+                  <span>
+                    <Chip
+                      size="sm" color="secondary" variant="flat"
+                      startContent={<FiTarget className="w-3 h-3" />}
+                      classNames={{ content: 'max-w-[14rem] truncate' }}
+                    >
+                      Won via {wonVia.name}
+                    </Chip>
+                  </span>
+                </Tooltip>
+              )}
             </div>
             {/* Site owners — the Site Tracker board has held this since it shipped, but
                 this page never rendered it (a leftover `useAssignableUsers` import was the
@@ -1888,6 +1921,11 @@ export default function UnitDetailPage() {
                   <SelectItem key={b.id} textValue={b.name}>{b.name}</SelectItem>
                 ))}
               </Select>
+              <DealCampaignSelect
+                className="sm:col-span-2"
+                value={saleForm.campaignId}
+                onChange={(campaignId) => setSaleForm((f) => ({ ...f, campaignId }))}
+              />
 
               <Input label="Notes" size="sm" value={saleForm.notes} onChange={setSale('notes')} className="sm:col-span-2" />
             </div>
@@ -2073,7 +2111,10 @@ export default function UnitDetailPage() {
                               {String(liveSale.status).replace(/_/g, ' ')}
                             </Chip>
                           </div>
-                          <SaleGateDocuments saleId={liveSale.id} />
+                          <DealStages scope="sale" id={liveSale.id} canEdit={canEditSale} />
+                          <div className="mt-4 border-t border-gray-100 pt-4">
+                            <SaleGateDocuments saleId={liveSale.id} />
+                          </div>
                         </div>
                       );
                     })()}

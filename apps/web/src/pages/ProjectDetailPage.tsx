@@ -16,6 +16,7 @@ import {
 import { FiArrowLeft, FiMapPin, FiCalendar, FiPlus, FiEdit2, FiTrash2, FiMessageSquare, FiSend, FiTarget, FiPhone, FiMail, FiUpload, FiDownload, FiFile, FiImage, FiFileText, FiCheck, FiX, FiChevronDown, FiChevronUp, FiChevronRight, FiChevronLeft, FiDollarSign, FiSearch, FiUsers, FiAlertTriangle, FiLock, FiHome, FiFlag, FiKey, FiLayers, FiBarChart2, FiActivity, FiCheckSquare, FiMove, FiColumns } from 'react-icons/fi';
 import { SalesTable } from '../components/SalesTable';
 import { SalePaymentPanel } from '../components/SalePaymentPanel';
+import { DealStages } from '../components/DealStages';
 import { ConstructionChecklistRollup } from '../components/ConstructionChecklistRollup';
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
 import { usePagination } from '../hooks/usePagination';
@@ -241,6 +242,7 @@ const TAB_PERMISSIONS: Record<string, string[]> = {
 import { ConstructionBoard } from '../components/ConstructionBoard';
 import { ScrollableTabStrip } from '../components/ScrollableTabStrip';
 import { ProjectInteriorTab } from '../components/ProjectInteriorTab';
+import { DealCampaignSelect } from '../components/DealCampaignSelect';
 
 export default function ProjectDetailPage() {
   const { id, tab } = useParams<{ id: string; tab?: string }>();
@@ -4619,7 +4621,7 @@ const EMPTY_SALE = {
   unitId: '', buyer: '', salePrice: '', depositAmt: '', status: 'PROSPECT',
   loiDate: '', contractDate: '', closingDate: '', notes: '',
   lostReason: '', lostReasonNote: '', expectedCloseDate: '',
-  brokerId: '', brokerCommissionPct: '',
+  brokerId: '', brokerCommissionPct: '', campaignId: '',
   // PSF is a two-way helper for salePrice (never sent); paymentCount seeds equal installments on create.
   salePsf: '', paymentCount: '',
 };
@@ -4695,6 +4697,9 @@ function buildSalePayload(
     lostReasonNote: form.status === 'CANCELLED' ? (form.lostReasonNote || undefined) : undefined,
     brokerId: form.brokerId || undefined,
     brokerCommissionPct: form.brokerCommissionPct ? parseFloat(form.brokerCommissionPct) : undefined,
+    // null, not undefined: clearing the field on edit must clear the credit. Only sent by
+    // forms that carry the field, so one that doesn't can't clear a credit it never showed.
+    ...('campaignId' in form ? { campaignId: form.campaignId || null } : {}),
     ...(mode === 'create' && installments.length
       ? {
           payments: installments.map((r) => ({
@@ -4885,6 +4890,10 @@ function SaleFormFields({
           description="Blank = broker default; stamped on close"
         />
       )}
+      <DealCampaignSelect
+        value={form.campaignId}
+        onChange={(campaignId) => setForm((f) => ({ ...f, campaignId }))}
+      />
 
       {/* Slice 6: lost-reason picker — only shown when cancelling */}
       {form.status === 'CANCELLED' && (
@@ -5040,6 +5049,7 @@ function SalesTab({ projectId }: { projectId: string }) {
       notes: s.notes || '',
       brokerId: s.brokerId || '',
       brokerCommissionPct: s.brokerCommissionPct != null ? String(s.brokerCommissionPct) : '',
+      campaignId: s.campaignId || '',
     });
     setSaleFormError(null);
     onFormOpen();
@@ -5365,14 +5375,19 @@ function SalesTab({ projectId }: { projectId: string }) {
       )}
 
       {/* Sale Payment Schedule Modal */}
-      <Modal isOpen={isPayOpen} onClose={onPayClose} size="lg">
+      <Modal isOpen={isPayOpen} onClose={onPayClose} size="lg" scrollBehavior="inside">
         <ModalContent>
           <ModalHeader>
             Payment schedule — {paySale?.buyer || paySale?.buyerName || 'Sale'}
           </ModalHeader>
           <ModalBody className="pb-6">
             {paySale && (
-              <SalePaymentPanel saleId={paySale.id} salePrice={paySale.salePrice ? Number(paySale.salePrice) : undefined} />
+              <>
+                <SalePaymentPanel saleId={paySale.id} salePrice={paySale.salePrice ? Number(paySale.salePrice) : undefined} />
+                <div className="border-t border-gray-100 pt-4 mt-1">
+                  <DealStages scope="sale" id={paySale.id} canEdit={hasPermission('sales:edit')} />
+                </div>
+              </>
             )}
           </ModalBody>
         </ModalContent>

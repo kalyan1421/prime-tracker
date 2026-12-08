@@ -6,6 +6,15 @@ import { Prisma, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@p
 // Stage probabilities (matches the May 5 walkthrough's sales pipeline weighting).
 // Lead status → win-probability used in CPL/CPA calculations. NEGOTIATING is the
 // highest active stage; CONVERTED leads are a separate path through sales.
+/** A lease that was actually signed. DRAFT is agreed but not signed; OWNER_OCCUPIED isn't a deal. */
+const SIGNED_LEASE_STATUSES = ['ACTIVE', 'EXPIRED', 'TERMINATED'];
+
+/** A lease's first-year rent, the figure campaign ROI credits it with. */
+function firstYearRent(l: { monthlyRent: unknown; termMonths: number | null }): number {
+  const months = l.termMonths && l.termMonths > 0 ? Math.min(12, l.termMonths) : 12;
+  return Number(l.monthlyRent ?? 0) * months;
+}
+
 const LEAD_STAGE_PROBABILITY: Record<string, number> = {
   NEW:           0.05,
   CONTACTED:     0.15,
@@ -329,10 +338,12 @@ export class CampaignsService {
   // ---- Drill-down: the people a campaign brought in ----
 
   /**
-   * Every lead tagged to the campaign, newest first, with the deal each one turned into.
-   * Leads are project data, so a project-scoped viewer (PM / Construction / Sales /
-   * Marketing) gets only the leads in their member projects; `hiddenCount` says how many
-   * were held back so the panel can say so instead of silently showing a short list.
+   * Every lead tagged to the campaign, newest first, with the deal each one turned into,
+   * plus the deals credited to the campaign. A lead counts whether the campaign is its
+   * main one or one of several tags (`isMain` says which). Leads and deals are project
+   * data, so a project-scoped viewer (PM / Construction / Sales / Marketing) gets only
+   * their member projects'; `hiddenCount` and `hiddenDealCount` say how many were held
+   * back so the panel can say so instead of silently showing a short list.
    */
   async leads(campaignId: string, viewer?: CampaignViewer) {
     const campaign = await this.prisma.campaign.findFirst({
@@ -341,11 +352,29 @@ export class CampaignsService {
     });
     if (!campaign) throw new NotFoundException('Campaign not found');
 
-    const base: Prisma.LeadWhereInput = { campaignId, project: { deletedAt: null } };
+    const base: Prisma.LeadWhereInput = {
+      OR: [{ campaignId }, { tags: { some: { campaignId } } }],
+      project: { deletedAt: null },
+    };
     const scopeIds = await this.access.listProjectScope(viewer);
     const where: Prisma.LeadWhereInput = scopeIds ? { ...base, projectId: { in: scopeIds } } : base;
 
-    const [leads, total] = await Promise.all([
+    const saleBase: Prisma.SaleWhereInput = { campaignId, deletedAt: null, project: { deletedAt: null } };
+    const saleWhere: Prisma.SaleWhereInput = scopeIds ? { ...saleBase, projectId: { in: scopeIds } } : saleBase;
+    // A lease reaches its project through its unit's building, or its building directly.
+    const leaseBase: Prisma.LeaseWhereInput = { campaignId, deletedAt: null };
+    const leaseWhere: Prisma.LeaseWhereInput = scopeIds
+      ? {
+        ...leaseBase,
+        OR: [
+          { unit: { building: { projectId: { in: scopeIds } } } },
+          { building: { projectId: { in: scopeIds } } },
+        ],
+      }
+      : leaseBase;
+    const unitSelect = { select: { id: true, unitNumber: true, building: { select: { id: true, name: true } } } };
+
+    const [leads, total, sales, leases, saleTotal, leaseTotal] = await Promise.all([
       this.prisma.lead.findMany({
         where,
         orderBy: { createdAt: 'desc' },
@@ -357,6 +386,7 @@ export class CampaignsService {
           status: true,
           source: true,
           via: true,
+          campaignId: true,
           createdAt: true,
           project: { select: { id: true, name: true } },
           unit: { select: { id: true, unitNumber: true, building: { select: { id: true, name: true } } } },
@@ -368,16 +398,70 @@ export class CampaignsService {
         },
       }),
       scopeIds ? this.prisma.lead.count({ where: base }) : Promise.resolve(null),
+      this.prisma.sale.findMany({
+        where: saleWhere,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true, status: true, buyer: true, salePrice: true, contractDate: true, closingDate: true,
+          project: { select: { id: true, name: true } },
+          unit: unitSelect,
+          building: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.lease.findMany({
+        where: leaseWhere,
+        orderBy: { leaseStart: 'desc' },
+        select: {
+          id: true, status: true, tenantName: true, monthlyRent: true, termMonths: true,
+          leaseStart: true, leaseEnd: true,
+          unit: { select: { id: true, unitNumber: true, building: { select: { id: true, name: true, projectId: true } } } },
+          building: { select: { id: true, name: true, projectId: true } },
+        },
+      }),
+      scopeIds ? this.prisma.sale.count({ where: saleBase }) : Promise.resolve(null),
+      scopeIds ? this.prisma.lease.count({ where: leaseBase }) : Promise.resolve(null),
     ]);
 
+    const deals = [
+      ...sales.map((d) => ({
+        kind: 'SALE' as const,
+        id: d.id,
+        status: d.status,
+        party: d.buyer,
+        amount: d.salePrice != null ? Number(d.salePrice) : null,
+        date: d.closingDate ?? d.contractDate ?? null,
+        projectId: d.project.id,
+        unit: d.unit,
+        building: d.building,
+      })),
+      ...leases.map((d) => ({
+        kind: 'LEASE' as const,
+        id: d.id,
+        status: d.status,
+        party: d.tenantName,
+        // What ROI credits a lease with: its first year of rent.
+        amount: firstYearRent(d),
+        monthlyRent: Number(d.monthlyRent),
+        date: d.leaseStart,
+        projectId: d.unit?.building.projectId ?? d.building?.projectId ?? null,
+        unit: d.unit ? { id: d.unit.id, unitNumber: d.unit.unitNumber, building: { id: d.unit.building.id, name: d.unit.building.name } } : null,
+        building: d.building ? { id: d.building.id, name: d.building.name } : null,
+      })),
+    ];
+
     return {
-      leads: leads.map((l) => ({
+      leads: leads.map(({ campaignId: mainCampaignId, ...l }) => ({
         ...l,
+        isMain: mainCampaignId === campaignId,
         convertedToSale: l.convertedToSale
           ? { ...l.convertedToSale, salePrice: l.convertedToSale.salePrice ? Number(l.convertedToSale.salePrice) : null }
           : null,
       })),
       hiddenCount: total === null ? 0 : Math.max(0, total - leads.length),
+      deals,
+      hiddenDealCount: saleTotal === null || leaseTotal === null
+        ? 0
+        : Math.max(0, saleTotal + leaseTotal - deals.length),
     };
   }
 
@@ -386,7 +470,13 @@ export class CampaignsService {
   /**
    * Performance summary — leads + qualified + converted + revenue + spend + CPL + CPA + ROI.
    * Optionally scoped to a project and a date range. Spend is summed from the ledger
-   * (never overwritten); converted-revenue traces Lead.convertedToSaleId → Sale.salePrice.
+   * (never overwritten).
+   *
+   * Since the December tags (phase 2): a lead counts once for EVERY campaign it is tagged
+   * with, main or not, so one lead can appear under two campaigns. A deal is credited to
+   * exactly one campaign, the one on the sale or lease, so revenue is never double-counted
+   * across campaigns. Won = closed sales plus signed leases; a lease contributes its first
+   * year of rent.
    */
   async performance(params: { projectId?: string; from?: string; to?: string } = {}) {
     const where: Prisma.CampaignWhereInput = { deletedAt: null };
@@ -409,12 +499,12 @@ export class CampaignsService {
             },
           },
         } : true,
-        leads: {
-          select: {
-            id: true,
-            status: true,
-            convertedToSale: { select: { salePrice: true, status: true } },
-          },
+        leads: { select: { id: true, status: true } },
+        leadTags: { select: { lead: { select: { id: true, status: true } } } },
+        sales: { where: { status: 'CLOSED', deletedAt: null }, select: { salePrice: true } },
+        leases: {
+          where: { status: { in: SIGNED_LEASE_STATUSES }, deletedAt: null },
+          select: { monthlyRent: true, termMonths: true },
         },
         projects: { include: { project: { select: { id: true, name: true } } } },
       },
@@ -422,19 +512,23 @@ export class CampaignsService {
 
     return campaigns.map((c) => {
       const totalSpend = c.spend.reduce((sum, s) => sum + Number(s.amount), 0);
-      const leadCount = c.leads.length;
+      // Main-campaign leads and tagged leads, each lead once.
+      const leadsById = new Map<string, { id: string; status: string }>();
+      for (const l of c.leads ?? []) leadsById.set(l.id, l);
+      for (const t of c.leadTags ?? []) leadsById.set(t.lead.id, t.lead);
+      const leadCount = leadsById.size;
       const byStatus: Record<string, number> = {};
       let weightedLeads = 0;
-      let convertedRevenue = 0;
-      let convertedCount = 0;
-      for (const l of c.leads) {
+      for (const l of leadsById.values()) {
         byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
         weightedLeads += LEAD_STAGE_PROBABILITY[l.status] ?? 0;
-        if (l.status === 'CONVERTED' && l.convertedToSale && l.convertedToSale.status === 'CLOSED') {
-          convertedRevenue += Number(l.convertedToSale.salePrice ?? 0);
-          convertedCount += 1;
-        }
       }
+      const closedSales = (c.sales ?? []).length;
+      const saleRevenue = (c.sales ?? []).reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0);
+      const signedLeases = (c.leases ?? []).length;
+      const leaseRevenue = (c.leases ?? []).reduce((sum, d) => sum + firstYearRent(d), 0);
+      const convertedCount = closedSales + signedLeases;
+      const convertedRevenue = saleRevenue + leaseRevenue;
       return {
         campaignId: c.id,
         name: c.name,
@@ -447,6 +541,10 @@ export class CampaignsService {
         byStatus,
         convertedCount,
         convertedRevenue,
+        closedSales,
+        saleRevenue,
+        signedLeases,
+        leaseRevenue,
         // Cost-per-lead, cost-per-acquisition, return on ad spend.
         // null when denominator is 0 to avoid divide-by-zero in the report UI.
         cpl: leadCount > 0 && totalSpend > 0 ? totalSpend / leadCount : null,

@@ -16,24 +16,24 @@ datasource db {
 // ---- Auth & RBAC ----
 
 model User {
-  id           String     @id @default(cuid())
-  email        String     @unique
-  name         String
-  avatarUrl    String?
-  googleId     String?    @unique
+  id               String     @id @default(cuid())
+  email            String     @unique
+  name             String
+  avatarUrl        String?
+  googleId         String?    @unique
   // Directory fields — self-editable, and editable by an admin on someone else.
   // Never authorization-relevant, unlike role/roles/isActive.
-  phone        String?
-  jobTitle     String?
-  role         UserRole   @default(VIEWER)
-  roles        UserRole[] @default([])
+  phone            String?
+  jobTitle         String?
+  role             UserRole   @default(VIEWER)
+  roles            UserRole[] @default([])
   // Per-person access on top of roles — keys of ACCESS_GRANTS in @prime-tracker/shared
   // (e.g. ADS_CAMPAIGNS_VIEW). Adds permissions only; never changes project scoping.
-  accessGrants String[]   @default([])
-  isActive     Boolean    @default(true)
-  passwordHash String?
-  mfaEnabled   Boolean    @default(false)
-  mfaSecret    String? // encrypted TOTP secret
+  accessGrants     String[]   @default([])
+  isActive         Boolean    @default(true)
+  passwordHash     String?
+  mfaEnabled       Boolean    @default(false)
+  mfaSecret        String? // encrypted TOTP secret
   // The 30-second TOTP time-step of the last code accepted. A code is valid for its whole
   // window (±1 step), so without this the same six digits could be replayed — by a
   // shoulder-surfer or a logged request — for up to 90 seconds after the owner used them.
@@ -42,9 +42,9 @@ model User {
   // process does not hand an attacker a fresh set of guesses.
   failedLoginCount Int        @default(0)
   lockedUntil      DateTime?
-  lastLoginAt  DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  lastLoginAt      DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
   // tenantId   String?   // future multi-tenant
 
   milestones                        Milestone[]                     @relation("MilestoneOwner")
@@ -96,6 +96,8 @@ model User {
   leaseRentCorrections              LeaseRentPeriodCorrection[]     @relation("LeaseRentPeriodCorrector")
   leaseObligationPayments           LeaseObligationPayment[]        @relation("LeaseObligationPaymentRecorder")
   leaseRentInvoices                 LeaseRentInvoice[]              @relation("LeaseRentInvoiceRecorder")
+  dealEventsRecorded                DealEvent[]                     @relation("DealEventRecorder")
+  salePaymentReceiptsRecorded       SalePaymentReceipt[]            @relation("SalePaymentReceiptRecorder")
   leaseAssignmentsRecorded          LeaseTenantAssignment[]         @relation("LeaseAssignmentRecorder")
   historicalDeletionsRequested      HistoricalRecordDeletion[]      @relation("HistoricalDeletionRequester")
   historicalDeletionsDecided        HistoricalRecordDeletion[]      @relation("HistoricalDeletionDecider")
@@ -1222,6 +1224,10 @@ model Sale {
   brokerCommissionPct    Decimal?      @db.Decimal(5, 2) // per-sale override of Broker.commissionRate
   brokerCommissionAmt    Decimal?      @db.Decimal(14, 2) // computed + stored on close
   brokerCommissionPaidAt DateTime? // set when commission is remitted to broker
+  /// The one campaign this deal is credited to. Filled from the lead's main campaign on
+  /// conversion, editable after. Campaign ROI credits the deal here.
+  campaignId             String?
+  campaign               Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   // ---- Historical backfill (R4, 2026-08-22) ----
   // Entered by hand after the fact, mirroring Lease.isHistorical. A sale that already
   // closed years ago, typed in from records the system never witnessed — same reasoning,
@@ -1248,6 +1254,9 @@ model Sale {
   unitTransfers          SaleUnitTransfer[]
   commissionInstallments CommissionInstallment[]
   deletionRequests       HistoricalRecordDeletion[]
+  // Dated stage history and money received (December plan, phase 3).
+  events                 DealEvent[]
+  paymentReceipts        SalePaymentReceipt[]
 
   @@index([projectId])
   @@index([unitId])
@@ -1257,6 +1266,7 @@ model Sale {
   @@index([deletedAt])
   @@index([brokerId])
   @@index([combinedDealRef])
+  @@index([campaignId])
   @@map("sales")
 }
 
@@ -1523,6 +1533,12 @@ model Lease {
   brokerCommissionAmt    Decimal?  @db.Decimal(14, 2) // computed + stored on activation
   brokerCommissionBasis  String? // FIRST_MONTH_RENT | TOTAL_TERM_RENT | FLAT
   brokerCommissionPaidAt DateTime? // set when the broker is actually paid
+  /// The one campaign this lease is credited to (see Sale.campaignId).
+  campaignId             String?
+  campaign               Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  /// The lead this lease came from, when it was converted from one.
+  leadId                 String?
+  lead                   Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
   deletedAt              DateTime? // soft-delete
@@ -1535,6 +1551,8 @@ model Lease {
   tenantAssignments      LeaseTenantAssignment[]
   deletionRequests       HistoricalRecordDeletion[]
   commissionInstallments CommissionInstallment[]
+  // LOI and signing as dated steps (December plan, phase 3).
+  events                 DealEvent[]
 
   @@index([unitId])
   @@index([buildingId])
@@ -1543,6 +1561,8 @@ model Lease {
   @@index([terminationDate])
   @@index([combinedDealRef])
   @@index([brokerId])
+  @@index([campaignId])
+  @@index([leadId])
   @@map("leases")
 }
 
@@ -2017,6 +2037,12 @@ model Lead {
   // Multi-unit interest: a lead can express interest in several units (and a unit can have
   // a waitlist of interested leads) — in addition to the single primary unit link above.
   unitInterests LeadUnitInterest[]
+  /// Every campaign and source this lead is tagged with (phase 2, Dec 2026). The main
+  /// one of each kind is mirrored into campaignId / source, so reports reading those
+  /// keep working.
+  tags          LeadTag[]
+  /// Leases this lead turned into (convert lead to lease).
+  leases        Lease[]
 
   @@index([projectId])
   @@index([status])
@@ -2128,6 +2154,9 @@ model Campaign {
   // project-specific campaigns populate one row per linked project — a campaign
   // can span 0 (portfolio-wide), 1, or several projects.
   projects CampaignProject[]
+  leadTags LeadTag[]
+  sales    Sale[]
+  leases   Lease[]
 
   @@index([channel])
   @@index([status])
@@ -3590,35 +3619,38 @@ model SnagItem {
 // An installment on a Sale. Supports BOTH a fixed dueDate and a milestone trigger.
 // Feeds the cashflow forecast (inflows) and powers overdue-payment alerts.
 model SalePayment {
-  id                String             @id @default(cuid())
+  id                String               @id @default(cuid())
   saleId            String
-  sale              Sale               @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale              Sale                 @relation(fields: [saleId], references: [id], onDelete: Cascade)
   label             String // "Deposit", "Foundation draw", "TI / interior", "Handover"
-  sequence          Int                @default(0)
-  trigger           SalePaymentTrigger @default(FIXED_DATE)
+  sequence          Int                  @default(0)
+  trigger           SalePaymentTrigger   @default(FIXED_DATE)
   // Either a fixed date OR a milestone trigger (service enforces ≥1).
   dueDate           DateTime?
   milestoneId       String?
-  milestone         Milestone?         @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  milestone         Milestone?           @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
   // Stamped from milestone.completedAt when an ON_MILESTONE payment's milestone completes.
   effectiveDueDate  DateTime?
-  amount            Decimal            @db.Decimal(14, 2)
-  percentOfPrice    Decimal?           @db.Decimal(5, 2)
-  paidAmount        Decimal            @default(0) @db.Decimal(14, 2)
+  amount            Decimal              @db.Decimal(14, 2)
+  percentOfPrice    Decimal?             @db.Decimal(5, 2)
+  paidAmount        Decimal              @default(0) @db.Decimal(14, 2)
   paidAt            DateTime?
-  status            SalePaymentStatus  @default(SCHEDULED)
+  status            SalePaymentStatus    @default(SCHEDULED)
   /// Set when a unit swap (S3) rebased the schedule and THIS installment already had
   /// money against it, so its amount could not be restated. The buyer is now over- or
   /// under-collected against the new price and a human has to decide what to do about
   /// it. Same pattern, and the same reasoning, as LeaseRentInvoice.needsReview (R22):
   /// paidAmount is a record of what a buyer actually handed over, and silently moving
   /// the figure it was paid against destroys the discrepancy Finance needs to see.
-  needsReview       Boolean            @default(false)
+  needsReview       Boolean              @default(false)
   reviewReason      String?
   interiorProjectId String? // set when this installment is the TI / interior charge
   notes             String?
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  /// Each payment actually received against this installment. paidAmount is kept equal to
+  /// their sum, and paidAt to the date of the one that settled it.
+  receipts          SalePaymentReceipt[]
 
   @@index([saleId, sequence])
   @@index([milestoneId])
@@ -3626,6 +3658,80 @@ model SalePayment {
   // SalePaymentsService.applyInteriorHandover finds a fit-out's installments by this column.
   @@index([interiorProjectId])
   @@map("sale_payments")
+}
+
+/// One payment actually received against a sale installment (December plan, phase 3).
+///
+/// SalePayment kept a running total and stamped paidAt only when the total reached the
+/// amount, with the day it was LOGGED rather than the day the money came in. Two part
+/// payments a month apart were one number with no dates, and a wire logged a week late
+/// showed the wrong day forever. A receipt is the record of one payment: how much, the day
+/// it was received (back-dating allowed, never the future), how, and the bank reference.
+///
+/// Same shape as LeaseObligationPayment, the deposit/TI equivalent that already worked
+/// this way. saleId is denormalised so the unit timeline and Deals & Collections can read
+/// a sale's receipts without going through its installments.
+model SalePaymentReceipt {
+  id            String      @id @default(cuid())
+  salePaymentId String
+  salePayment   SalePayment @relation(fields: [salePaymentId], references: [id], onDelete: Cascade)
+  saleId        String
+  sale          Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  amount        Decimal     @db.Decimal(14, 2)
+  paidAt        DateTime
+  /// WIRE | ACH | CHECK | CASH | CARD | OTHER. Free text in the column, checked by the DTO,
+  /// the same as LeaseObligationPayment.method.
+  method        String?
+  /// Check number, wire or ACH reference.
+  reference     String?
+  notes         String?
+  /// MANUAL (logged by a person) | BACKFILL (rebuilt from paidAmount when receipts were
+  /// introduced: one receipt per installment, dated when it was marked paid).
+  source        String      @default("MANUAL")
+  recordedById  String?
+  recordedBy    User?       @relation("SalePaymentReceiptRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime    @default(now())
+
+  @@index([salePaymentId])
+  @@index([saleId, paidAt])
+  @@map("sale_payment_receipts")
+}
+
+/// A dated step in the life of a sale or a lease (December plan, phase 3): LOI signed,
+/// under contract, closed, cancelled; and for a lease, LOI signed and lease signed.
+///
+/// A sale kept three date columns and a status, so a deal that went LOI → contract → back
+/// to LOI → contract again kept only the last of each, and nothing said who moved it.
+/// Exactly one of (saleId, leaseId) is set, enforced by a CHECK constraint.
+///
+/// Sale events are written by SalesService whenever the status changes, and kept in step
+/// with loiDate / contractDate / closingDate: correcting one of those dates moves the
+/// latest event of that kind, and correcting an event's date writes the column back.
+model DealEvent {
+  id           String   @id @default(cuid())
+  saleId       String?
+  sale         Sale?    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  leaseId      String?
+  lease        Lease?   @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  /// Sale: PROSPECT | LOI_SIGNED | UNDER_CONTRACT | CLOSED | CANCELLED (the stage moved into).
+  /// Lease: LOI_SIGNED | LEASE_SIGNED.
+  kind         String
+  /// The stage it moved from, when the event is a status change. Null for a step rebuilt
+  /// from saved dates or entered by hand.
+  fromStatus   String?
+  occurredAt   DateTime
+  /// AUTO (written by a status change) | MANUAL (entered by a person) | BACKFILL (rebuilt
+  /// from the dates saved before events existed).
+  source       String   @default("AUTO")
+  note         String?
+  recordedById String?
+  recordedBy   User?    @relation("DealEventRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([saleId, occurredAt])
+  @@index([leaseId, occurredAt])
+  @@map("deal_events")
 }
 
 // ============================================================================
@@ -3933,4 +4039,34 @@ model LeadComment {
 
   @@index([leadId, createdAt])
   @@map("lead_comments")
+}
+
+/// A campaign or source a lead is tagged with (phase 2, Dec 2026). A lead can carry several
+/// of each; one of each kind is the main one and is mirrored into Lead.campaignId /
+/// Lead.source. A CHECK constraint in the migration keeps kind and its column in step:
+/// CAMPAIGN rows have a campaignId and no source, SOURCE rows the reverse.
+model LeadTag {
+  id         String      @id @default(cuid())
+  leadId     String
+  lead       Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  kind       LeadTagKind
+  campaignId String?
+  campaign   Campaign?   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  source     LeadSource?
+  isPrimary  Boolean     @default(false)
+  createdBy  String?
+  createdAt  DateTime    @default(now())
+
+  // Postgres treats NULLs as distinct, so each of these holds within its own kind: a
+  // campaign at most once per lead, a source at most once per lead.
+  @@unique([leadId, campaignId])
+  @@unique([leadId, source])
+  @@index([campaignId])
+  @@index([source])
+  @@map("lead_tags")
+}
+
+enum LeadTagKind {
+  CAMPAIGN
+  SOURCE
 }

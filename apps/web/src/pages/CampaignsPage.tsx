@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner } from '@heroui/react';
+import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tooltip as HTooltip } from '@heroui/react';
 import { Modal } from '../components/AppModal';
 import { Link } from 'react-router-dom';
 import {
@@ -515,7 +515,10 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
   const leads: any[] = leadsQ.data?.leads ?? [];
   const hidden = leadsQ.data?.hiddenCount ?? 0;
   const spend: any[] = (detailQ.data as any)?.spend ?? [];
-  const deals = leads.filter((l) => l.convertedToSale);
+  // Sales and leases credited to this campaign (phase 2). Each deal names ONE campaign,
+  // so it appears in exactly one drawer even when its lead carried several tags.
+  const deals: any[] = leadsQ.data?.deals ?? [];
+  const hiddenDeals = leadsQ.data?.hiddenDealCount ?? 0;
 
   return (
     <Drawer isOpen={!!row} onClose={onClose} placement="right" size="xl" scrollBehavior="inside">
@@ -536,7 +539,7 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Stat label="Spend" value={fmt(row?.totalSpend ?? 0)} />
                 <Stat label="Leads" value={String(row?.leadCount ?? 0)} />
-                <Stat label="Closed sales" value={String(row?.convertedCount ?? 0)} />
+                <Stat label="Deals won" value={String(row?.convertedCount ?? 0)} />
                 <Stat label="Revenue" value={fmt(row?.convertedRevenue ?? 0)} />
               </div>
 
@@ -568,6 +571,11 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                 <span className="font-medium text-gray-900 break-words">{l.name || l.email || l.phone || 'Unnamed lead'}</span>
                                 <Chip size="sm" variant="flat" className="text-[11px]">{statusLabel(l.status)}</Chip>
+                                {l.isMain === false && (
+                                  <HTooltip size="sm" content="Tagged with this campaign, but another campaign is the lead's main one">
+                                    <span><Chip size="sm" variant="bordered" className="text-[11px]">Also tagged</Chip></span>
+                                  </HTooltip>
+                                )}
                               </div>
                               <p className="text-xs text-gray-600 mt-0.5 break-words">
                                 {l.project?.name}{asset ? ` · ${asset}` : ''}
@@ -597,11 +605,70 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                 )}
               </section>
 
-              {deals.length > 0 && (
-                <p className="text-xs text-gray-500">
-                  {deals.length} of these {deals.length === 1 ? 'lead has' : 'leads have'} a sale. Leases aren't linked to campaigns yet.
+              <section>
+                <h3 className="text-sm font-semibold text-gray-800 mb-1">
+                  Deals credited {leadsQ.data ? <span className="text-gray-500 font-normal">({deals.length})</span> : null}
+                </h3>
+                <p className="text-xs text-gray-500 mb-2">
+                  Sales and leases that name this campaign. Revenue counts closed sales and the first
+                  year of rent on signed leases.
                 </p>
-              )}
+                {leadsQ.isLoading ? null : deals.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    {hiddenDeals > 0 ? 'No deals in your projects.' : 'No sale or lease is credited to this campaign yet.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg">
+                    {deals.map((d) => {
+                      const asset = d.unit
+                        ? `${d.unit.building?.name ? `${d.unit.building.name} · ` : ''}Unit ${d.unit.unitNumber}`
+                        : d.building?.name ?? 'No unit';
+                      const href = d.projectId && d.unit
+                        ? `/projects/${d.projectId}/units/${d.unit.id}`
+                        : d.projectId && d.building
+                          ? `/projects/${d.projectId}/buildings/${d.building.id}`
+                          : null;
+                      const body = (
+                        <div className="flex items-start gap-3 px-3 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <Chip size="sm" variant="flat" color={d.kind === 'SALE' ? 'primary' : 'secondary'} className="text-[11px]">
+                                {d.kind === 'SALE' ? 'Sale' : 'Lease'}
+                              </Chip>
+                              <span className="font-medium text-gray-900 break-words">{d.party || 'Unnamed'}</span>
+                              <Chip size="sm" variant="flat" className="text-[11px]">
+                                {d.kind === 'SALE'
+                                  ? (SALE_STATUS_LABEL[d.status] ?? d.status)
+                                  : String(d.status).charAt(0) + String(d.status).slice(1).toLowerCase()}
+                              </Chip>
+                            </div>
+                            <p className="text-xs text-gray-600 mt-0.5 break-words">{asset}</p>
+                            <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap gap-x-3">
+                              {d.kind === 'SALE'
+                                ? <span>{d.amount != null ? fmt(d.amount) : 'No price'}</span>
+                                : <span>{fmt(d.monthlyRent ?? 0)}/mo · {fmt(d.amount ?? 0)} first year</span>}
+                              {d.date && <span>{d.kind === 'SALE' ? 'Closing' : 'Starts'} {fmtDate(d.date)}</span>}
+                            </p>
+                          </div>
+                          {href && <FiChevronRight aria-hidden className="text-gray-400 mt-1 shrink-0" />}
+                        </div>
+                      );
+                      return (
+                        <li key={`${d.kind}-${d.id}`}>
+                          {href
+                            ? <Link to={href} className="block hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500">{body}</Link>
+                            : body}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {hiddenDeals > 0 && (
+                  <p className="text-xs text-gray-500 mt-2">
+                    {hiddenDeals} more {hiddenDeals === 1 ? 'deal is' : 'deals are'} in projects you're not a member of.
+                  </p>
+                )}
+              </section>
 
               <section>
                 <h3 className="text-sm font-semibold text-gray-800 mb-2">Spend entries</h3>

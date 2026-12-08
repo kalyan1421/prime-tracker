@@ -1,5 +1,6 @@
 import {
-  IsDateString, IsEmail, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsEmail, IsEnum, IsIn, IsNotEmpty,
+  IsNumber, IsOptional, IsPositive, IsString, MaxLength, Min, ValidateIf,
 } from 'class-validator';
 import { LeadActivityType, LeadSource } from '@prisma/client';
 
@@ -80,6 +81,14 @@ export class CreateLeadDto {
   // so it is length-capped rather than enum-checked.
   @IsOptional() @IsString() @MaxLength(60)
   via?: string;
+
+  /**
+   * The broker who brought the lead. The column and the Leads filter existed, but neither
+   * DTO listed it, and forbidNonWhitelisted turned any attempt to save it into a 400 — so
+   * "Leads brought" on the Brokers page could only ever read 0 (December plan, phase 2).
+   */
+  @IsOptional() @IsString()
+  brokerId?: string;
 }
 
 export class UpdateLeadDto {
@@ -128,6 +137,46 @@ export class UpdateLeadDto {
 
   @IsOptional() @IsString() @MaxLength(60)
   via?: string | null;
+
+  /** See CreateLeadDto.brokerId. Null clears it. */
+  @IsOptional() @IsString()
+  brokerId?: string | null;
+}
+
+/**
+ * The full set of campaigns and sources a lead is tagged with (PUT /leads/:id/tags).
+ * Replaces what is there. The main one of each kind is mirrored into Lead.campaignId and
+ * Lead.source; when a main isn't named, the first in the list is taken.
+ */
+export class SetLeadTagsDto {
+  @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({ each: true })
+  campaignIds!: string[];
+
+  /** Must be one of campaignIds. Null or omitted with an empty list: no main campaign. */
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString()
+  primaryCampaignId?: string | null;
+
+  /** At least one: Lead.source can't be empty. */
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ArrayUnique() @IsEnum(LeadSource, { each: true })
+  sources!: LeadSource[];
+
+  @IsOptional() @IsEnum(LeadSource)
+  primarySource?: LeadSource;
+}
+
+/**
+ * Add tags to many leads at once (POST /leads/bulk-tags). Adds only: nothing a lead is
+ * already tagged with is removed, and its main tags stay main unless it had none.
+ */
+export class BulkTagLeadsDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ArrayUnique() @IsString({ each: true })
+  leadIds!: string[];
+
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsString({ each: true })
+  campaignIds?: string[];
+
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ArrayUnique() @IsEnum(LeadSource, { each: true })
+  sources?: LeadSource[];
 }
 
 
@@ -200,4 +249,34 @@ export class ConvertLeadDto {
 
   @IsOptional() @IsDateString()
   closingDate?: string;
+}
+
+/**
+ * Body for POST /leads/:id/convert-lease (December plan, phase 2). A lead could only ever
+ * become a sale, so a lease never credited the campaign or broker that brought the tenant.
+ * Exactly one of unitId / buildingId, like every lease. The lease is created through
+ * LeasesService.create, so its own checks (overlap, term, commission) all apply.
+ */
+export class ConvertLeadToLeaseDto {
+  @IsOptional() @IsString() @MaxLength(64)
+  unitId?: string;
+
+  @IsOptional() @IsString() @MaxLength(64)
+  buildingId?: string;
+
+  @IsString() @IsNotEmpty() @MaxLength(200)
+  tenantName!: string;
+
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 }) @IsPositive()
+  monthlyRent!: number;
+
+  @IsDateString()
+  leaseStart!: string;
+
+  @IsDateString()
+  leaseEnd!: string;
+
+  /** DRAFT (agreed, not signed) by default; ACTIVE when it's signed and running. */
+  @IsOptional() @IsIn(['DRAFT', 'ACTIVE'])
+  status?: 'DRAFT' | 'ACTIVE';
 }

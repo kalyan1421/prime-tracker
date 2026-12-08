@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Card, CardBody, Button, Input, Select, SelectItem, Chip, Avatar,
+  Card, CardBody, Button, Input, Select, SelectItem, Chip, Avatar, Checkbox,
   ModalContent, ModalHeader, ModalBody, ModalFooter,
   Textarea, Tooltip, useDisclosure, addToast,
 } from '@heroui/react';
@@ -10,7 +10,7 @@ import {
   FiTarget, FiPlus, FiEdit2, FiTrash2, FiPhone, FiMail,
   FiMessageSquare, FiRefreshCw, FiSearch, FiClock, FiChevronRight,
   FiHome, FiBarChart2, FiUser, FiUsers, FiCalendar, FiPhoneCall, FiGrid, FiList, FiX,
-  FiArrowUp, FiArrowDown,
+  FiArrowUp, FiArrowDown, FiCheckSquare, FiTag,
 } from 'react-icons/fi';
 import {
   useLeads, useLeadActivities, useProjectOptions, useUnits, useBuildings, useCampaigns, useUsers, useAssignableUsers,
@@ -25,6 +25,10 @@ import { LeadsGrid } from '../components/LeadsGrid';
 import { LeadsCalendar } from '../components/LeadsCalendar';
 import { LeadCommentThread } from '../components/LeadCommentThread';
 import { EditLeadActivityModal } from '../components/EditLeadActivityModal';
+import { LeadAttribution } from '../components/LeadAttribution';
+import { BulkTagLeadsModal } from '../components/BulkTagLeadsModal';
+import { ConvertLeadToLeaseModal } from '../components/ConvertLeadToLeaseModal';
+import { campaignTags, leadCampaignIds, leadSources, mainPlusCount } from '../utils/leadTags';
 import { fmtDate, errMsg } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, Pagination, wideSelectProps } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
@@ -241,7 +245,13 @@ function ConvertToSaleModal({ isOpen, onClose, lead }: { isOpen: boolean; onClos
         <ModalHeader>Convert Lead to Sale</ModalHeader>
         <ModalBody>
           <div className="space-y-3">
-            <p className="text-xs text-gray-500">This will create a new sale record and mark the lead as Converted.</p>
+            <p className="text-xs text-gray-500">
+              This will create a new sale record and mark the lead as Converted.
+              {(() => {
+                const main = campaignTags(lead ?? {}).find((t) => t.isPrimary)?.campaign?.name ?? lead?.campaign?.name;
+                return main ? <> The sale is credited to <span className="font-medium">{main}</span>.</> : null;
+              })()}
+            </p>
             <Select
               size="sm"
               label="Unit *"
@@ -271,6 +281,7 @@ function ConvertToSaleModal({ isOpen, onClose, lead }: { isOpen: boolean; onClos
 
 function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () => void }) {
   const { isOpen: isConvertOpen, onOpen: onConvertOpen, onClose: onConvertClose } = useDisclosure();
+  const { isOpen: isLeaseOpen, onOpen: onLeaseOpen, onClose: onLeaseClose } = useDisclosure();
   const { isOpen: isVisitOpen, onOpen: onVisitOpen, onClose: onVisitClose } = useDisclosure();
   const { hasPermission } = useAuthStore();
   const updateLead = useUpdateLead();
@@ -361,11 +372,6 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
             <span className="text-xs">{lead.phone}</span>
           </div>
         )}
-        {lead.source && (
-          <div className="text-xs text-gray-500">
-            <span className="font-medium">Source:</span> {SOURCE_LABELS[lead.source] || lead.source}
-          </div>
-        )}
         {lead.budget && (
           <div className="text-xs text-gray-500">
             <span className="font-medium">Budget:</span> ${Number(lead.budget).toLocaleString()}
@@ -389,20 +395,54 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
         <div className="mb-4 p-3 bg-gray-50 rounded-lg text-xs text-gray-600">{lead.notes}</div>
       )}
 
+      <LeadAttribution lead={lead} sourceLabels={SOURCE_LABELS} allSources={LEAD_SOURCES} />
+
+      {/* What the lead turned into, so the thread from lead to deal can be followed from
+          here to the unit page rather than reconstructed from the activity log. */}
+      {(lead.convertedToSale || (lead.leases?.length ?? 0) > 0) && (
+        <div className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 space-y-0.5">
+          {lead.convertedToSale && (
+            <p>
+              Became a sale · {String(lead.convertedToSale.status).replace('_', ' ').toLowerCase()}
+              {lead.convertedToSale.unitId && (
+                <> · <Link className="font-medium underline" to={`/projects/${lead.projectId}/units/${lead.convertedToSale.unitId}`}>open unit</Link></>
+              )}
+            </p>
+          )}
+          {(lead.leases ?? []).map((l: any) => (
+            <p key={l.id}>
+              Became a lease for {l.tenantName} · {String(l.status).toLowerCase()}
+              {l.unitId && (
+                <> · <Link className="font-medium underline" to={`/projects/${lead.projectId}/units/${l.unitId}`}>open unit</Link></>
+              )}
+            </p>
+          ))}
+        </div>
+      )}
+
       {lead.status !== 'CONVERTED' && lead.status !== 'LOST' && lead.status !== 'DEAD' && (
-        <div className="mb-4 flex gap-2">
+        <div className="mb-4 space-y-2">
           {hasPermission('siteVisit:request') && (
             <Button
-              size="sm" color="primary" variant="flat" className="flex-1"
+              size="sm" color="primary" variant="flat" className="w-full"
               startContent={<FiCalendar className="w-3.5 h-3.5" />}
               onPress={onVisitOpen}
             >
               Request site visit
             </Button>
           )}
-          <Button size="sm" color="success" variant="flat" onPress={onConvertOpen} className="flex-1">
-            Convert to Sale
-          </Button>
+          {/* A lead becomes a sale OR a lease. Either way the deal is credited to the
+              lead's main campaign and its broker. */}
+          {hasPermission('lead:convert') && (
+            <div className="flex gap-2">
+              <Button size="sm" color="success" variant="flat" onPress={onConvertOpen} className="flex-1">
+                Convert to sale
+              </Button>
+              <Button size="sm" color="success" variant="flat" onPress={onLeaseOpen} className="flex-1">
+                Convert to lease
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -421,6 +461,7 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
       </div>
 
       <ConvertToSaleModal isOpen={isConvertOpen} onClose={onConvertClose} lead={lead} />
+      <ConvertLeadToLeaseModal isOpen={isLeaseOpen} onClose={onLeaseClose} lead={lead} />
       <RequestSiteVisitModal isOpen={isVisitOpen} onClose={onVisitClose} lead={lead} />
     </div>
   );
@@ -618,6 +659,8 @@ function LeadFormModal({
   const { data: users } = useAssignableUsers();
   const { data: leadStatusOpts = [] } = useCustomOptions('lead_status');
   const { data: formViaOpts = [] } = useCustomOptions('lead_via');
+  const { data: formBrokers } = useBrokers();
+  const brokerOpts: any[] = (formBrokers as any[]) || [];
   const createLead = useCreateLead();
   const updateLead = useUpdateLead();
   const isEdit = !!lead;
@@ -640,9 +683,16 @@ function LeadFormModal({
     // <input type="date"> refuses to display. Slice to the calendar day it represents.
     followUpDate: lead?.followUpDate ? String(lead.followUpDate).slice(0, 10) : '',
     via: lead?.via || '',
+    brokerId: lead?.brokerId || '',
   });
 
   const [form, setForm] = useState(buildForm);
+  // The lead's OTHER campaigns and sources. The form edits the main one of each; the rest
+  // are named here so changing the main one doesn't look like it dropped them.
+  const otherCampaignNames = isEdit
+    ? campaignTags(lead).filter((t) => !t.isPrimary).map((t) => t.campaign?.name).filter(Boolean) as string[]
+    : [];
+  const otherSourceCount = isEdit ? Math.max(0, leadSources(lead).length - 1) : 0;
   // Set once the user picks a Source by hand; after that it is never auto-derived.
 
   // Reset form every time the modal opens or switches to a different lead.
@@ -755,6 +805,7 @@ function LeadFormModal({
         // and "don't send it" on create. Sending '' would fail IsDateString validation.
         followUpDate: form.followUpDate || (isEdit ? null : undefined),
         via: form.via || (isEdit ? null : undefined),
+        brokerId: form.brokerId || (isEdit ? null : undefined),
       };
       if (isEdit) {
         await updateLead.mutateAsync({ id: lead.id, data: payload });
@@ -784,7 +835,7 @@ function LeadFormModal({
                 required below. */}
             <Select
               size="sm"
-              label="Campaign"
+              label={otherCampaignNames.length ? 'Main campaign' : 'Campaign'}
               placeholder="No specific campaign"
               selectedKeys={form.campaignId ? new Set([form.campaignId]) : new Set()}
               onSelectionChange={(keys) => {
@@ -797,7 +848,9 @@ function LeadFormModal({
               }}
               className="sm:col-span-2"
               description={
-                campaignOptions.length === 0
+                otherCampaignNames.length
+                  ? `Also tagged: ${otherCampaignNames.join(', ')}. Add or remove campaigns in the lead's Attribution panel.`
+                  : campaignOptions.length === 0
                   ? (form.projectId
                       ? 'No planned or active campaign is linked to this project yet.'
                       : 'No portfolio-wide campaign is planned or active. Pick a project to see its own.')
@@ -830,7 +883,7 @@ function LeadFormModal({
             <Input size="sm" label="Budget ($)" type="number" min={0} value={form.budget} onChange={(e) => set('budget', e.target.value)} />
             <Select
               size="sm"
-              label={campaignSelected ? 'Source' : 'Source *'}
+              label={`${otherSourceCount ? 'Main source' : 'Source'}${campaignSelected ? '' : ' *'}`}
               selectedKeys={new Set([form.source])}
               onSelectionChange={(keys) => set('source', Array.from(keys)[0] as string)}
             >
@@ -921,6 +974,22 @@ function LeadFormModal({
               Follow-up is the day we next owe this lead a touch. VIA is what they did —
               favourited, downloaded the brochure — not where they came from.
             </p>
+            {/* The broker who brought the lead. It carries onto the sale or lease when the
+                lead converts, and is what "Leads brought" counts on the Brokers page. */}
+            {brokerOpts.length > 0 && (
+              <Select
+                size="sm"
+                label="Broker"
+                placeholder="No broker"
+                selectedKeys={form.brokerId ? new Set([form.brokerId]) : new Set()}
+                onSelectionChange={(keys) => set('brokerId', (Array.from(keys)[0] as string) || '')}
+                className="sm:col-span-2"
+              >
+                {brokerOpts.map((b: any) => (
+                  <SelectItem key={b.id} textValue={b.name}>{b.name}{b.company ? ` · ${b.company}` : ''}</SelectItem>
+                ))}
+              </Select>
+            )}
             <Select
               size="sm"
               label="Assigned To"
@@ -1049,6 +1118,20 @@ export default function LeadsPage() {
   const { isOpen: isFormOpen, onOpen: onFormOpen, onClose: onFormClose } = useDisclosure();
   const [editLead, setEditLead] = useState<any>(null);
 
+  // Selecting leads to tag them in one go (December plan, phase 2). A mode rather than
+  // always-on checkboxes: the cards are clickable rows, and a checkbox on every one of
+  // them was clutter for the far more common job of opening a lead.
+  const canTag = hasPermission('lead:edit');
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const { isOpen: isBulkOpen, onOpen: onBulkOpen, onClose: onBulkClose } = useDisclosure();
+  const togglePicked = (id: string) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
+
   const { data: users } = useAssignableUsers();
 
   // status / campaign / via are filtered CLIENT-SIDE on purpose. The page already fetches
@@ -1104,10 +1187,14 @@ export default function LeadsPage() {
   // exactly its own dimension (see below) without re-listing the others.
   const predicates = useMemo(() => ({
     status: (l: any) => !statusFilter || l.status === statusFilter,
+    // Any of the lead's campaigns and sources, not only the main one: a lead tagged with
+    // two campaigns belongs under both chips, the same way the Campaigns page counts it.
     campaign: (l: any) => !campaignFilter
-      || (campaignFilter === NO_CAMPAIGN ? !l.campaignId : l.campaignId === campaignFilter),
+      || (campaignFilter === NO_CAMPAIGN
+        ? leadCampaignIds(l).length === 0
+        : leadCampaignIds(l).includes(campaignFilter)),
     via: (l: any) => !viaFilter || l.via === viaFilter,
-    source: (l: any) => !sourceFilter || l.source === sourceFilter,
+    source: (l: any) => !sourceFilter || leadSources(l).includes(sourceFilter),
     project: (l: any) => !projectFilter || l.projectId === projectFilter,
     followUp: (l: any) => matchFollowUp(l, followUpFilter),
   }), [statusFilter, campaignFilter, viaFilter, sourceFilter, projectFilter, followUpFilter]);
@@ -1153,7 +1240,9 @@ export default function LeadsPage() {
 
   const sourceCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const l of sourceFacet) counts[l.source] = (counts[l.source] ?? 0) + 1;
+    for (const l of sourceFacet) {
+      for (const src of leadSources(l)) counts[src] = (counts[src] ?? 0) + 1;
+    }
     return counts;
   }, [sourceFacet]);
   const followUpCounts = useMemo(() => Object.fromEntries(
@@ -1179,8 +1268,9 @@ export default function LeadsPage() {
   const campaignCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const l of campaignFacet) {
-      const key = l.campaignId || NO_CAMPAIGN;
-      counts[key] = (counts[key] ?? 0) + 1;
+      const ids = leadCampaignIds(l);
+      if (ids.length === 0) counts[NO_CAMPAIGN] = (counts[NO_CAMPAIGN] ?? 0) + 1;
+      for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
     }
     return counts;
   }, [campaignFacet]);
@@ -1215,10 +1305,58 @@ export default function LeadsPage() {
               </Tooltip>
             )}
           </div>
-          <Button size="sm" color="primary" startContent={<FiPlus />} onPress={openNew} aria-label="Create a new lead">
-            New Lead
-          </Button>
+          <div className="flex items-center gap-2">
+            {canTag && view !== 'calendar' && (
+              <Button
+                size="sm" variant={selecting ? 'solid' : 'flat'}
+                startContent={<FiCheckSquare className="w-3.5 h-3.5" />}
+                onPress={() => (selecting ? stopSelecting() : setSelecting(true))}
+                aria-pressed={selecting}
+              >
+                {selecting ? 'Done selecting' : 'Select'}
+              </Button>
+            )}
+            <Button size="sm" color="primary" startContent={<FiPlus />} onPress={openNew} aria-label="Create a new lead">
+              New Lead
+            </Button>
+          </div>
         </div>
+
+        {/* Bulk action bar: what is selected, a quick way to take the whole page, and the
+            one thing to do with them. Sticky so it stays reachable while scrolling a page
+            of cards. */}
+        {selecting && view !== 'calendar' && (
+          <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+            <span className="text-sm font-medium text-blue-900 tabular-nums">
+              {picked.size} selected
+            </span>
+            <Button
+              size="sm" variant="light" className="h-7 min-w-0 px-2"
+              onPress={() => setPicked((prev) => new Set([...prev, ...pagedLeads.map((l: any) => l.id)]))}
+            >
+              Select this page
+            </Button>
+            <Button
+              size="sm" variant="light" className="h-7 min-w-0 px-2"
+              onPress={() => setPicked(new Set(leadsArr.map((l: any) => l.id)))}
+            >
+              Select all {leadsArr.length}
+            </Button>
+            {picked.size > 0 && (
+              <Button size="sm" variant="light" className="h-7 min-w-0 px-2" onPress={() => setPicked(new Set())}>
+                Clear
+              </Button>
+            )}
+            <Button
+              size="sm" color="primary" className="ml-auto"
+              startContent={<FiTag className="w-3.5 h-3.5" />}
+              isDisabled={picked.size === 0}
+              onPress={onBulkOpen}
+            >
+              Tag selected
+            </Button>
+          </div>
+        )}
 
         {/* Filter bar */}
         <div className="flex items-center gap-2 mb-3 flex-wrap">
@@ -1547,6 +1685,8 @@ export default function LeadsPage() {
             viaLabels={VIA_LABELS}
             selectedId={selectedLead?.id}
             onSelect={setSelectedLead}
+            pickedIds={selecting ? picked : undefined}
+            onTogglePicked={selecting ? togglePicked : undefined}
           />
         ) : (
           <div className="space-y-1.5">
@@ -1559,10 +1699,17 @@ export default function LeadsPage() {
                   key={lead.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedLead(lead)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedLead(lead); } }}
+                  // In select mode a click picks the card; opening it is one more click on
+                  // "Done selecting" away.
+                  onClick={() => (selecting ? togglePicked(lead.id) : setSelectedLead(lead))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (selecting) togglePicked(lead.id); else setSelectedLead(lead);
+                    }
+                  }}
                   aria-label={`Lead ${lead.name || 'Unnamed'}, status ${lead.status.replace('_', ' ')}`}
-                  aria-pressed={isSelected}
+                  aria-pressed={selecting ? picked.has(lead.id) : isSelected}
                   className={`group relative flex items-stretch bg-white border border-gray-200 rounded-lg hover:border-gray-300 hover:shadow-sm cursor-pointer transition-all ${
                     isSelected ? 'border-blue-400 shadow-sm' : ''
                   }`}
@@ -1572,6 +1719,16 @@ export default function LeadsPage() {
                     className={`w-1 rounded-l-lg ${t.rail} ${isSelected ? 'w-1.5' : ''} transition-all`}
                     aria-hidden="true"
                   />
+                  {selecting && (
+                    <div className="flex items-center pl-2.5" onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        size="sm"
+                        isSelected={picked.has(lead.id)}
+                        onValueChange={() => togglePicked(lead.id)}
+                        aria-label={`Select ${lead.name || 'unnamed lead'}`}
+                      />
+                    </div>
+                  )}
 
                   <div className="flex-1 min-w-0 px-3 py-2.5">
                     {/* Row 1: identity + status + asset/campaign attribution */}
@@ -1596,12 +1753,22 @@ export default function LeadsPage() {
                             {lead.building.name}
                           </span>
                         )}
-                        {lead.campaign && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-700">
-                            <FiBarChart2 className="w-2.5 h-2.5" />
-                            {lead.campaign.name}
-                          </span>
-                        )}
+                        {(() => {
+                          // Main campaign, plus how many others it is tagged with.
+                          const names = campaignTags(lead).map((tg) => tg.campaign?.name).filter(Boolean) as string[];
+                          const { main, more } = mainPlusCount(names);
+                          if (!main) return null;
+                          return (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-700"
+                              title={names.join(', ')}
+                            >
+                              <FiBarChart2 className="w-2.5 h-2.5" />
+                              {main}
+                              {more > 0 && <span className="tabular-nums">+{more}</span>}
+                            </span>
+                          );
+                        })()}
                         {lead.broker && (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
                             <FiUsers size={9} /> {lead.broker.name}
@@ -1676,7 +1843,15 @@ export default function LeadsPage() {
 
                     {/* Row 2: metadata — contact, source, project, budget, activity, assignee */}
                     <div className="flex items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500 flex-wrap">
-                      <span className="text-gray-500">{SOURCE_LABELS[lead.source] || lead.source}</span>
+                      {(() => {
+                        const names = leadSources(lead).map((src) => SOURCE_LABELS[src] || src);
+                        const { main, more } = mainPlusCount(names);
+                        return (
+                          <span className="text-gray-500" title={more ? names.join(', ') : undefined}>
+                            {main}{more > 0 && <span className="tabular-nums"> +{more}</span>}
+                          </span>
+                        );
+                      })()}
                       {lead.via && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-medium">
                           {VIA_LABELS[lead.via] || lead.via.replace(/_/g, ' ')}
@@ -1760,6 +1935,14 @@ export default function LeadsPage() {
         isOpen={isFormOpen}
         onClose={handleFormClose}
         lead={editLead}
+      />
+      <BulkTagLeadsModal
+        isOpen={isBulkOpen}
+        onClose={onBulkClose}
+        leadIds={[...picked]}
+        sourceLabels={SOURCE_LABELS}
+        allSources={LEAD_SOURCES}
+        onDone={stopSelecting}
       />
     </div>
   );

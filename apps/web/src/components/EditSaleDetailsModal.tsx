@@ -18,6 +18,7 @@ import { Modal } from './AppModal';
 import { useUpdateSale, useBrokers } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 import { FormError } from './FormError';
+import { DealCampaignSelect } from './DealCampaignSelect';
 
 export interface EditableSale {
   id: string;
@@ -31,6 +32,8 @@ export interface EditableSale {
   brokerId?: string | null;
   broker?: { id: string; name: string } | null;
   brokerCommissionPct?: number | string | null;
+  campaignId?: string | null;
+  campaign?: { id: string; name: string } | null;
 }
 
 const toFormDate = (d?: string | null) => (d ? d.slice(0, 10) : '');
@@ -49,6 +52,7 @@ export function saleToForm(sale: EditableSale): Record<string, string> {
     closingDate: toFormDate(sale.closingDate),
     brokerId: sale.brokerId || sale.broker?.id || '',
     brokerCommissionPct: sale.brokerCommissionPct != null ? String(Number(sale.brokerCommissionPct)) : '',
+    campaignId: sale.campaignId || sale.campaign?.id || '',
     notes: sale.notes || '',
   };
 }
@@ -82,6 +86,9 @@ export function EditSaleDetailsModal({ sale, isOpen, onClose }: {
           closingDate: toApiDate(form.closingDate),
           brokerId: form.brokerId || null,
           brokerCommissionPct: form.brokerCommissionPct ? Number(form.brokerCommissionPct) : null,
+          // Sent only when changed: a sale object that arrived without its campaign must
+          // not have its credit wiped by a save that never touched the field.
+          ...(form.campaignId !== saleToForm(sale).campaignId ? { campaignId: form.campaignId || null } : {}),
           notes: form.notes.trim() || undefined,
         },
       });
@@ -124,6 +131,11 @@ export function EditSaleDetailsModal({ sale, isOpen, onClose }: {
                 description="Blank = broker default"
               />
             )}
+            <DealCampaignSelect
+              className="sm:col-span-2"
+              value={form.campaignId}
+              onChange={(campaignId) => setForm((f) => ({ ...f, campaignId }))}
+            />
             <div className="sm:col-span-2">
               <Input size="sm" label="Notes" value={form.notes} onChange={set('notes')} />
             </div>
