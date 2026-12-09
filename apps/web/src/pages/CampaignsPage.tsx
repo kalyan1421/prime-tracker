@@ -13,7 +13,7 @@ import {
 } from '../hooks/useApi';
 import { LoadingState, ErrorState, StatCard, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
-import { fmt, errMsg, fmtDate } from '../utils/fmt';
+import { fmt, errMsg, fmtDate, localToday } from '../utils/fmt';
 
 const CHANNELS = ['META', 'GOOGLE_ADS', 'NEWSPAPER', 'BROKER', 'EMAIL', 'SIGNAGE', 'EVENT', 'OTHER'];
 const STATUSES = ['PLANNED', 'ACTIVE', 'PAUSED', 'COMPLETED'];
@@ -441,7 +441,7 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
 
 function RecordSpendModal({ isOpen, onClose, campaign }: { isOpen: boolean; onClose: () => void; campaign: any }) {
   const record = useRecordCampaignSpend();
-  const [form, setForm] = useState({ amount: '', spentOn: new Date().toISOString().slice(0, 10), source: 'MANUAL', externalRef: '' });
+  const [form, setForm] = useState({ amount: '', spentOn: localToday(), source: 'MANUAL', externalRef: '' });
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const submit = async () => {
@@ -461,7 +461,7 @@ function RecordSpendModal({ isOpen, onClose, campaign }: { isOpen: boolean; onCl
       });
       addToast({ title: 'Spend recorded', color: 'success' });
       onClose();
-      setForm({ amount: '', spentOn: new Date().toISOString().slice(0, 10), source: 'MANUAL', externalRef: '' });
+      setForm({ amount: '', spentOn: localToday(), source: 'MANUAL', externalRef: '' });
     } catch (err: any) {
       addToast({ title: errMsg(err, 'Failed to record spend'), color: 'danger' });
     }

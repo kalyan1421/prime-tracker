@@ -1581,6 +1581,16 @@ export default function UnitDetailPage() {
             <div className="flex items-center gap-2 flex-wrap mt-3">
               <StatusBadge status={u.unitType} />
               <StatusBadge status={u.status} />
+              {/* "Leased" alone, on a unit whose lease ran out months ago and was never
+                  closed, read as a live tenancy until you reached the tenant card (audit,
+                  9 Dec 2026). Same rule as that card's "Term ended" chip. */}
+              {tenancy?.key === 'OVERDUE_TO_CLOSE' && (
+                <Tooltip size="sm" content={tenancy.note}>
+                  <span>
+                    <Chip size="sm" variant="flat" color="danger">Term ended {fmtDate(shownLease.leaseEnd)}</Chip>
+                  </span>
+                </Tooltip>
+              )}
               {/* Site Tracker state, surfaced here too. It used to live ONLY on the Site
                   Tracker grid, so opening a unit gave no hint that it was blocked — the one
                   fact anyone arriving at this page most needs to know. */}

@@ -156,9 +156,23 @@ export default function BuildingDetailPage() {
   const occupancyPct = totalUnits > 0 ? Math.round((occupied / totalUnits) * 100) : 0;
   const sold = byStatus.SOLD ?? 0;
   const available = byStatus.AVAILABLE ?? 0;
+  // Every status gets a count, so the line adds up to the total. Listing only sold, leased
+  // and available read "0 sold · 8 leased · 5 available" for 17 units (audit, 9 Dec 2026).
+  const otherStatuses = Object.entries(byStatus)
+    .filter(([s]) => !['SOLD', 'LEASED', 'OCCUPIED', 'AVAILABLE'].includes(s))
+    .map(([s, n]) => `${n} ${s.toLowerCase().replace(/_/g, ' ')}`);
+  const unitsHelp = [`${sold} sold`, `${occupied} leased`, `${available} available`, ...otherStatuses].join(' · ');
 
   const activeLeases = leases.filter((l: any) => l.status === 'ACTIVE');
   const monthlyRent = activeLeases.reduce((s: number, l: any) => s + Number(l.monthlyRent ?? 0), 0);
+  // "5 active leases" beside "8 leased" was unexplained (audit, 9 Dec 2026): unit status is
+  // set by hand, and three units were marked Leased with no lease on record. Say so.
+  const unitsWithLease = new Set(activeLeases.map((l: any) => l.unitId).filter(Boolean));
+  // A whole-building lease has no unitId and covers its units, so the count means nothing then.
+  const leasedNoLease = activeLeases.some((l: any) => !l.unitId) ? 0 : units.filter((u: any) =>
+    (u.status === 'LEASED' || u.status === 'OCCUPIED') && !unitsWithLease.has(u.id)).length;
+  const leaseHelp = `${activeLeases.length} active lease${activeLeases.length === 1 ? '' : 's'}`
+    + (leasedNoLease ? ` · ${leasedNoLease} leased unit${leasedNoLease === 1 ? ' has' : 's have'} none` : '');
 
   const loanBalance = loans.reduce((s: number, l: any) => s + Number(l.currentBalance ?? l.principalAmt ?? 0), 0);
 
@@ -220,10 +234,10 @@ export default function BuildingDetailPage() {
           simply because useLeases/useLoans never fire, not because there's nothing
           there. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Units" value={`${occupied + sold}/${totalUnits}`} helpText={`${sold} sold · ${occupied} leased · ${available} available`} />
+        <StatCard label="Units" value={`${occupied + sold}/${totalUnits}`} helpText={unitsHelp} />
         <StatCard label="Occupancy" value={`${occupancyPct}%`} colorScheme={occupancyPct >= 80 ? 'success' : occupancyPct >= 50 ? 'warning' : 'danger'} />
         {canViewLeases && (
-          <StatCard label="Monthly rent" value={fmtMoney(monthlyRent)} helpText={`${activeLeases.length} active lease${activeLeases.length === 1 ? '' : 's'}`} />
+          <StatCard label="Monthly rent" value={fmtMoney(monthlyRent)} helpText={leaseHelp} />
         )}
         {canViewLoans && (
           <StatCard label="Loan balance" value={loanBalance > 0 ? fmtMoney(loanBalance) : '—'} helpText={`${loans.length} loan${loans.length === 1 ? '' : 's'}`} />

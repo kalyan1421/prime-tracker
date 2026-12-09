@@ -34,7 +34,7 @@ import {
   useBuildings, useUnits, useAssignableUsers, useCustomOptions, usePresignedUpload,
 } from '../hooks/useApi';
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
-import { errMsg, fmtDate } from '../utils/fmt';
+import { errMsg, fmtDate, localToday } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, chipColor } from './ui';
 import { wideSelectProps } from './ui';
 
@@ -584,7 +584,7 @@ function UpdatesDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const [content, setContent] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  const [updateDate, setUpdateDate] = useState(new Date().toISOString().slice(0, 10));
+  const [updateDate, setUpdateDate] = useState(localToday);
   const [uploading, setUploading] = useState(false);
 
   if (!task) return null;

@@ -26,6 +26,19 @@ const STATUS_COLORS: Record<string, string> = {
   UNDER_CONSTRUCTION: 'bg-orange-100 text-orange-800',
 };
 
+// The sale to show for a unit: the furthest along, not the first one found. A sold unit
+// listed its buyer as an old prospect ("Acme Retail LLC · PROSPECT") while its closed
+// sale was to someone else (audit, 9 Dec 2026).
+const SALE_RANK: Record<string, number> = { CLOSED: 0, UNDER_CONTRACT: 1, LOI_SIGNED: 2, PROSPECT: 3 };
+const SALE_STAGE: Record<string, string> = {
+  CLOSED: 'Closed', UNDER_CONTRACT: 'Under contract', LOI_SIGNED: 'LOI signed', PROSPECT: 'Prospect',
+};
+function pickSale(sales: any[] | undefined): any {
+  return (sales ?? [])
+    .filter((s) => s.status !== 'CANCELLED')
+    .sort((a, b) => (SALE_RANK[a.status] ?? 9) - (SALE_RANK[b.status] ?? 9))[0];
+}
+
 export default function InventoryPage() {
   const navigate = useNavigate();
   const { hasPermission } = useAuthStore();
@@ -266,7 +279,7 @@ export default function InventoryPage() {
                   )}
                   {(!g.isGroup || openDeal === g.ref) && g.units.map((u: any) => {
                   const activeLease = u.leases?.[0];
-                  const activeSale = u.sales?.find((s: any) => !['CANCELLED'].includes(s.status));
+                  const activeSale = pickSale(u.sales);
                   return (
                     <tr
                       key={u.id}
@@ -325,7 +338,7 @@ export default function InventoryPage() {
                           ) : canSeePriceColumns && activeSale ? (
                             <div>
                               <div className="font-medium">{activeSale.buyer || '—'}</div>
-                              <div className="text-gray-500">{activeSale.status.replace(/_/g, ' ')}</div>
+                              <div className="text-gray-500">{SALE_STAGE[activeSale.status] ?? activeSale.status}</div>
                             </div>
                           ) : '—'}
                         </td>
