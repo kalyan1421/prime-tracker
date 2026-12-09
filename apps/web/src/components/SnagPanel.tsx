@@ -8,9 +8,10 @@
 
 import { useRef, useState } from 'react';
 import {
-  Button, Chip, Input, Modal, ModalBody, ModalContent, ModalHeader, Progress,
+  Button, Chip, Input, ModalBody, ModalContent, ModalHeader, Progress,
   Select, SelectItem, Textarea, Tooltip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiAlertCircle, FiCalendar, FiCheckCircle, FiClock, FiFilter, FiImage,
   FiPlus, FiRotateCcw, FiUser, FiMapPin, FiPaperclip,

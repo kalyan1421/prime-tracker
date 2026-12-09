@@ -2,11 +2,18 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { LeadsService } from './leads.service';
 
 const mockPrisma: any = {
-  lead: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
+  lead: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
+  leadTag: { deleteMany: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
+  campaign: { count: jest.fn(), findFirst: jest.fn() },
+  broker: { findFirst: jest.fn() },
+  building: { findFirst: jest.fn() },
+  sale: { create: jest.fn() },
+  // Interactive transactions get the same mock as the client; array form resolves each.
+  $transaction: jest.fn((arg: any) => (typeof arg === 'function' ? arg(mockPrisma) : Promise.all(arg))),
   leadActivity: { create: jest.fn(), findMany: jest.fn(), groupBy: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   leadComment: { create: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn(), delete: jest.fn() },
   user: { findMany: jest.fn() },
-  unit: { findUnique: jest.fn() },
+  unit: { findUnique: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn() },
   leadUnitInterest: { upsert: jest.fn(), delete: jest.fn(), findMany: jest.fn(), findUnique: jest.fn() },
 };
 
@@ -14,12 +21,18 @@ const mockNotifications: any = {
   notifyLeadCommentMention: jest.fn(),
 };
 
+const mockLeases: any = { create: jest.fn() };
+const mockDealEvents: any = { recordSaleChange: jest.fn() };
+const mockAccess: any = { listProjectScope: jest.fn(async () => undefined) };
+
 function makeService() {
   // ProjectAccessService stub: no scoping in unit tests (undefined = unrestricted).
   return new LeadsService(
     mockPrisma as any,
-    { listProjectScope: async () => undefined } as any,
+    mockAccess as any,
     mockNotifications as any,
+    mockLeases as any,
+    mockDealEvents as any,
   );
 }
 
@@ -119,9 +132,11 @@ describe('LeadsService.findAll — filters', () => {
 
   const whereOf = () => mockPrisma.lead.findMany.mock.calls[0][0].where;
 
-  it('narrows by source', async () => {
+  it('narrows by source — the main one or any source tag', async () => {
     await service.findAll({ source: 'LOOPNET' });
-    expect(whereOf().source).toBe('LOOPNET');
+    expect(whereOf().AND).toEqual([
+      { OR: [{ source: 'LOOPNET' }, { tags: { some: { source: 'LOOPNET' } } }] },
+    ]);
   });
 
   it('rejects an unknown source instead of returning everything', async () => {
@@ -145,15 +160,24 @@ describe('LeadsService.findAll — filters', () => {
       .rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('applies campaignId — the filter the UI could not reach', async () => {
+  it('applies campaignId — the main campaign or any campaign tag', async () => {
     await service.findAll({ campaignId: 'c1' });
-    expect(whereOf().campaignId).toBe('c1');
+    expect(whereOf().AND).toEqual([
+      { OR: [{ campaignId: 'c1' }, { tags: { some: { campaignId: 'c1' } } }] },
+    ]);
+  });
+
+  it('keeps search and the tag filters apart, so neither widens the other', async () => {
+    await service.findAll({ campaignId: 'c1', search: 'ann' });
+    const where = whereOf();
+    expect(where.OR).toHaveLength(3);
+    expect(where.AND).toHaveLength(1);
   });
 
   it('adds no narrowing key when a filter is absent', async () => {
     await service.findAll({});
     const where = whereOf();
-    for (const key of ['source', 'via', 'followUpDate', 'campaignId', 'status', 'brokerId']) {
+    for (const key of ['source', 'via', 'followUpDate', 'campaignId', 'status', 'brokerId', 'AND']) {
       expect(where[key]).toBeUndefined();
     }
   });
@@ -469,6 +493,233 @@ describe('LeadsService — discussion thread', () => {
       mockPrisma.leadComment.findMany.mockResolvedValue([]);
       await service.getComments('l1');
       expect(mockPrisma.leadComment.findMany.mock.calls[0][0].orderBy).toEqual({ createdAt: 'asc' });
+    });
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// Campaign and source tags (December plan, phase 2).
+//
+// A lead carries several campaigns and sources; the main one of each is mirrored into
+// Lead.campaignId / Lead.source, which every older report reads. These tests hold that
+// mirror in place, because the moment the two disagree a lead is counted under one
+// campaign on the Leads page and another on Campaigns.
+// ---------------------------------------------------------------------------
+describe('LeadsService — campaign and source tags', () => {
+  let service: LeadsService;
+
+  const tag = (over: any) => ({ id: `t-${over.campaignId ?? over.source}`, campaignId: null, source: null, isPrimary: false, ...over });
+  const leadWith = (over: any = {}) => ({
+    id: 'l1', projectId: 'p1', status: 'NEW', name: 'Ann', email: 'ann@x.test', phone: '555',
+    campaignId: 'c1', source: 'WEBSITE', brokerId: null, unitId: null, buildingId: null,
+    tags: [
+      tag({ kind: 'CAMPAIGN', campaignId: 'c1', isPrimary: true }),
+      tag({ kind: 'CAMPAIGN', campaignId: 'c3' }),
+      tag({ kind: 'SOURCE', source: 'WEBSITE', isPrimary: true }),
+    ],
+    ...over,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAccess.listProjectScope.mockResolvedValue(undefined);
+    mockPrisma.$transaction.mockImplementation((arg: any) => (typeof arg === 'function' ? arg(mockPrisma) : Promise.all(arg)));
+    service = makeService();
+    mockPrisma.lead.findUnique.mockResolvedValue(leadWith());
+    mockPrisma.lead.update.mockImplementation(async (a: any) => ({ ...leadWith(), ...a.data }));
+    mockPrisma.campaign.count.mockImplementation(async (a: any) => a.where.id.in.length);
+  });
+
+  describe('reading', () => {
+    it('lists the main campaign and source for a lead that has no tag rows yet', async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ tags: [], campaign: { id: 'c1', name: 'Loopnet', channel: 'OTHER' } }));
+      const lead: any = await service.findById('l1');
+      expect(lead.tags).toEqual([
+        expect.objectContaining({ kind: 'SOURCE', source: 'WEBSITE', isPrimary: true }),
+        expect.objectContaining({ kind: 'CAMPAIGN', campaignId: 'c1', isPrimary: true, campaign: expect.objectContaining({ name: 'Loopnet' }) }),
+      ]);
+    });
+
+    it("takes the lead's own columns as the main tags, whatever the rows say", async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({
+        campaignId: 'c3',
+        tags: [tag({ kind: 'CAMPAIGN', campaignId: 'c1', isPrimary: true }), tag({ kind: 'CAMPAIGN', campaignId: 'c3' })],
+      }));
+      const lead: any = await service.findById('l1');
+      const main = lead.tags.filter((t: any) => t.kind === 'CAMPAIGN' && t.isPrimary).map((t: any) => t.campaignId);
+      expect(main).toEqual(['c3']);
+    });
+  });
+
+  describe('setTags', () => {
+    it('replaces the set and mirrors the main ones onto the lead', async () => {
+      await service.setTags('l1', {
+        campaignIds: ['c2', 'c1'], primaryCampaignId: 'c2', sources: ['WEBSITE', 'REFERRAL'],
+      }, 'u1');
+
+      // c3 is gone, c2 and REFERRAL are new; c1 and WEBSITE stay.
+      expect(mockPrisma.leadTag.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['t-c3'] } } });
+      expect(mockPrisma.leadTag.createMany.mock.calls[0][0].data).toEqual([
+        expect.objectContaining({ kind: 'CAMPAIGN', campaignId: 'c2', createdBy: 'u1' }),
+        expect.objectContaining({ kind: 'SOURCE', source: 'REFERRAL', createdBy: 'u1' }),
+      ]);
+      expect(mockPrisma.lead.update).toHaveBeenCalledWith({
+        where: { id: 'l1' }, data: { campaignId: 'c2', source: 'WEBSITE' },
+      });
+    });
+
+    it('only checks campaigns the lead did not already have', async () => {
+      await service.setTags('l1', { campaignIds: ['c1', 'c2'], sources: ['WEBSITE'] });
+      expect(mockPrisma.campaign.count).toHaveBeenCalledWith({ where: { id: { in: ['c2'] }, deletedAt: null } });
+    });
+
+    it('lets a campaign archived after tagging stay on the lead', async () => {
+      await service.setTags('l1', { campaignIds: ['c1'], sources: ['WEBSITE', 'SIGNAGE'] });
+      expect(mockPrisma.campaign.count).not.toHaveBeenCalled();
+    });
+
+    it('refuses a new campaign that is deleted', async () => {
+      mockPrisma.campaign.count.mockResolvedValue(0);
+      await expect(service.setTags('l1', { campaignIds: ['gone'], sources: ['WEBSITE'] }))
+        .rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.lead.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a main campaign that is not in the list', async () => {
+      await expect(service.setTags('l1', { campaignIds: ['c1'], primaryCampaignId: 'c9', sources: ['WEBSITE'] }))
+        .rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('takes the first in the list as main when none is named', async () => {
+      await service.setTags('l1', { campaignIds: ['c3', 'c1'], sources: ['REFERRAL', 'WEBSITE'] });
+      expect(mockPrisma.lead.update).toHaveBeenCalledWith({
+        where: { id: 'l1' }, data: { campaignId: 'c3', source: 'REFERRAL' },
+      });
+    });
+
+    it('clears the main campaign when the last campaign tag goes', async () => {
+      await service.setTags('l1', { campaignIds: [], sources: ['WEBSITE'] });
+      expect(mockPrisma.lead.update).toHaveBeenCalledWith({
+        where: { id: 'l1' }, data: { campaignId: null, source: 'WEBSITE' },
+      });
+    });
+  });
+
+  describe('update — the form edits the MAIN campaign', () => {
+    it('swaps the main campaign and keeps the other tags', async () => {
+      await service.update('l1', { campaignId: 'c2' }, 'u1');
+      const mirror = mockPrisma.lead.update.mock.calls.find((c: any) => 'campaignId' in c[0].data);
+      expect(mirror[0].data).toEqual({ campaignId: 'c2', source: 'WEBSITE' });
+      expect(mockPrisma.leadTag.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['t-c1'] } } });
+    });
+
+    it('touches no tags when the form posts the same campaign back', async () => {
+      await service.update('l1', { campaignId: 'c1', source: 'WEBSITE' as any, name: 'Ann B' });
+      expect(mockPrisma.leadTag.createMany).not.toHaveBeenCalled();
+      expect(mockPrisma.leadTag.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('promotes the next campaign tag when the main one is cleared', async () => {
+      await service.update('l1', { campaignId: null });
+      const mirror = mockPrisma.lead.update.mock.calls.find((c: any) => 'campaignId' in c[0].data);
+      expect(mirror[0].data.campaignId).toBe('c3');
+    });
+
+    it('checks a newly named broker exists', async () => {
+      mockPrisma.broker.findFirst.mockResolvedValue(null);
+      await expect(service.update('l1', { brokerId: 'b-gone' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('bulkTag', () => {
+    beforeEach(() => {
+      mockPrisma.lead.findMany.mockResolvedValue([
+        { id: 'l1', campaignId: 'c1', source: 'WEBSITE' },
+        { id: 'l2', campaignId: null, source: 'REFERRAL' },
+      ]);
+    });
+
+    it('needs something to add', async () => {
+      await expect(service.bulkTag({ leadIds: ['l1'] })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('refuses the whole batch if any lead is outside the viewer’s projects', async () => {
+      mockAccess.listProjectScope.mockResolvedValue(['p1']);
+      mockPrisma.lead.findMany.mockResolvedValue([{ id: 'l1', campaignId: null, source: 'WEBSITE' }]);
+      await expect(service.bulkTag({ leadIds: ['l1', 'l2'], campaignIds: ['c2'] }, { userId: 'u', role: 'SALES' }))
+        .rejects.toBeInstanceOf(NotFoundException);
+      expect(mockPrisma.lead.findMany.mock.calls[0][0].where.projectId).toEqual({ in: ['p1'] });
+      expect(mockPrisma.leadTag.createMany).not.toHaveBeenCalled();
+    });
+
+    it('adds without removing, and gives a lead with no campaign the first one as main', async () => {
+      const res = await service.bulkTag({ leadIds: ['l1', 'l2'], campaignIds: ['c2'], sources: ['SIGNAGE'] });
+      expect(res).toEqual({ updated: 2 });
+
+      const { data, skipDuplicates } = mockPrisma.leadTag.createMany.mock.calls[0][0];
+      expect(skipDuplicates).toBe(true);
+      const c2 = data.filter((r: any) => r.campaignId === 'c2');
+      expect(c2).toEqual([
+        expect.objectContaining({ leadId: 'l1', isPrimary: false }),
+        expect.objectContaining({ leadId: 'l2', isPrimary: true }),
+      ]);
+      expect(mockPrisma.leadTag.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.lead.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['l2'] }, campaignId: null }, data: { campaignId: 'c2' },
+      });
+    });
+  });
+
+  describe('convertToSale', () => {
+    it('credits the sale to the lead’s main campaign and carries the broker', async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ brokerId: 'b1' }));
+      mockPrisma.unit.findUnique.mockResolvedValue({ id: 'u1', building: { projectId: 'p1' } });
+      mockPrisma.unit.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.sale.create.mockResolvedValue({ id: 's1' });
+      await service.convertToSale('l1', 'user', { unitId: 'u1', buyer: 'Ann', salePrice: 100 });
+      expect(mockPrisma.sale.create.mock.calls[0][0].data).toEqual(
+        expect.objectContaining({ campaignId: 'c1', brokerId: 'b1' }),
+      );
+    });
+  });
+
+  describe('convertToLease', () => {
+    const body = { tenantName: 'Ann LLC', monthlyRent: 2000, leaseStart: '2027-01-01', leaseEnd: '2027-12-31' };
+
+    beforeEach(() => {
+      mockPrisma.unit.findFirst.mockResolvedValue({ id: 'u1' });
+      mockLeases.create.mockResolvedValue({ id: 'lease1' });
+    });
+
+    it('needs exactly one of unit or building', async () => {
+      await expect(service.convertToLease('l1', 'user', body)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.convertToLease('l1', 'user', { ...body, unitId: 'u1', buildingId: 'b1' }))
+        .rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('refuses a unit on another project', async () => {
+      mockPrisma.unit.findFirst.mockResolvedValue(null);
+      await expect(service.convertToLease('l1', 'user', { ...body, unitId: 'u9' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockLeases.create).not.toHaveBeenCalled();
+    });
+
+    it('creates the lease through LeasesService with the lead, its campaign and broker', async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ brokerId: 'b1' }));
+      const res: any = await service.convertToLease('l1', 'user', { ...body, unitId: 'u1' });
+
+      expect(mockLeases.create).toHaveBeenCalledWith(expect.objectContaining({
+        unitId: 'u1', buildingId: null, tenantName: 'Ann LLC', monthlyRent: 2000, status: 'DRAFT',
+        leadId: 'l1', campaignId: 'c1', brokerId: 'b1', tenantEmail: 'ann@x.test',
+      }), 'user');
+      expect(mockPrisma.lead.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { status: 'CONVERTED' } });
+      expect(mockPrisma.leadActivity.create.mock.calls[0][0].data.note).toMatch(/draft lease for Ann LLC/);
+      expect(res.lease).toEqual({ id: 'lease1' });
+    });
+
+    it('refuses a lead that is already converted', async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ status: 'CONVERTED' }));
+      await expect(service.convertToLease('l1', 'user', { ...body, unitId: 'u1' })).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

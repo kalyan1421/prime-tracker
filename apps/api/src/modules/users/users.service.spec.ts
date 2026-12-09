@@ -375,3 +375,46 @@ describe('UsersService.setPassword — lifts a login lockout', () => {
     });
   });
 });
+
+describe('UsersService.updateAccessGrants', () => {
+  let service: UsersService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = makeService();
+    mockPrisma.user.update.mockImplementation((a: any) => Promise.resolve({ id: 'u1', ...a.data }));
+  });
+
+  it('stores the grants de-duplicated and audit-logs old and new', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'FINANCE', accessGrants: [] });
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({ id: 'admin', role: 'FOUNDER' });
+
+    await service.updateAccessGrants('u1', ['ADS_CAMPAIGNS_VIEW', 'ADS_CAMPAIGNS_VIEW'], 'admin');
+
+    expect(mockPrisma.user.update.mock.calls[0][0].data).toEqual({ accessGrants: ['ADS_CAMPAIGNS_VIEW'] });
+    expect(mockAudit.log).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'admin',
+      action: 'ACCESS_GRANT_CHANGE',
+      entityId: 'u1',
+      oldValues: { accessGrants: [] },
+      newValues: { accessGrants: ['ADS_CAMPAIGNS_VIEW'] },
+    }));
+  });
+
+  it('clears every grant when given an empty list', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'FINANCE', accessGrants: ['ADS_CAMPAIGNS_MANAGE'] });
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({ id: 'admin', role: 'FOUNDER' });
+
+    await service.updateAccessGrants('u1', [], 'admin');
+
+    expect(mockPrisma.user.update.mock.calls[0][0].data).toEqual({ accessGrants: [] });
+  });
+
+  it('refuses a non-Super-Admin changing a Super Admin', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'SUPER_ADMIN', accessGrants: [] });
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue({ id: 'admin', role: 'FOUNDER' });
+
+    await expect(service.updateAccessGrants('u1', ['ADS_CAMPAIGNS_VIEW'], 'admin')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+});

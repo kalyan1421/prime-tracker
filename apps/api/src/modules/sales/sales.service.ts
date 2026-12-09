@@ -10,6 +10,7 @@ import { apportion } from '../leases/rent-apportionment';
 import { CommissionInstallmentService } from '../../common/utils/commission-installment.service';
 import { HistoricalDeletionService } from '../../common/utils/historical-deletion.service';
 import { AuditService } from '../../common/utils/audit.service';
+import { DealEventService } from '../../common/utils/deal-event.service';
 import type { ProjectIdFilter } from '../../common/access/project-access.service';
 import {
   SALE_STAGE_ORDER,
@@ -143,6 +144,8 @@ export class SalesService {
     private commissionInstallments: CommissionInstallmentService,
     private historicalDeletions: HistoricalDeletionService,
     private audit: AuditService,
+    /** Dated stage history (December plan, phase 3), written after every stage move. */
+    private dealEvents: DealEventService,
   ) {}
 
   /**
@@ -228,13 +231,18 @@ export class SalesService {
 
     // Sales velocity: avg days from creation to close for CLOSED sales
     const closed = sales.filter((s) => s.status === 'CLOSED' && s.closingDate);
-    const avgDaysToClose = closed.length > 0
+    // Velocity only means something for deals that ran through the app: a backfilled sale's
+    // createdAt is the day somebody typed it in, which put closing dates before creation
+    // and produced an "Avg Days to Close" of -1077d.
+    const timed = closed.filter((s) => !(s as any).isHistorical
+      && new Date(s.closingDate!).getTime() >= new Date(s.createdAt).getTime());
+    const avgDaysToClose = timed.length > 0
       ? Math.round(
-          closed.reduce((sum, s) => {
+          timed.reduce((sum, s) => {
             const days = (new Date(s.closingDate!).getTime() - new Date(s.createdAt).getTime())
               / (1000 * 60 * 60 * 24);
             return sum + days;
-          }, 0) / closed.length,
+          }, 0) / timed.length,
         )
       : null;
 
@@ -356,7 +364,11 @@ export class SalesService {
     return { combinedDealRef: ref, sales: created };
   }
 
-  async create(data: Prisma.SaleUncheckedCreateInput, createdById?: string) {
+  async create(
+    data: Prisma.SaleUncheckedCreateInput,
+    createdById?: string,
+    opts?: { skipClosedPaperwork?: boolean },
+  ) {
     // Sprint 1: Sales can attach to either a Unit (typical) or a Building (e.g.
     // Leander Bldg 1 sold as one asset). Exactly one of (unitId, buildingId)
     // must be set, and the chosen asset must live under data.projectId.
@@ -368,6 +380,7 @@ export class SalesService {
     if (unitId && buildingId) {
       throw new BadRequestException('Sale cannot reference both a unit and a building');
     }
+    await this.assertDealCampaign(data as Record<string, any>);
     if (unitId) {
       const unit = await this.prisma.unit.findUnique({
         where: { id: unitId },
@@ -411,7 +424,7 @@ export class SalesService {
       // nothing to attach paperwork TO until the sale is created, so a closed-on-arrival
       // sale with documents outstanding is not a thing that can exist.
       // 'PROSPECT' is the column default, so it is the rung every new sale starts on.
-      const required = requiredDocsForTransition(SALE_STAGE_ORDER[0], 'CLOSED');
+      const required = opts?.skipClosedPaperwork ? [] : requiredDocsForTransition(SALE_STAGE_ORDER[0], 'CLOSED');
       if (required.length > 0) {
         const names = required.map(docCategoryLabel);
         const list = names.length === 1
@@ -434,6 +447,7 @@ export class SalesService {
           brokerId: (data.brokerId as string | undefined) ?? null,
           salePrice: data.salePrice,
           brokerCommissionPct: data.brokerCommissionPct,
+          projectId: data.projectId as string,
         },
         data as Prisma.SaleUncheckedUpdateInput,
       );
@@ -458,6 +472,7 @@ export class SalesService {
         lastActivityAt: new Date(),
       },
     });
+    await this.dealEvents.recordSaleChange(created.id, null, created, createdById);
 
     // R7: mirror a commission stamped at creation into the installment table.
     if (createdClosed) {
@@ -514,6 +529,7 @@ export class SalesService {
       return created.unitId ? this.closeUnitSaleWithin(tx, ctx) : this.closeBuildingSaleWithin(tx, ctx);
     });
     const sale = outcome.sale;
+    await this.dealEvents.recordSaleChange(sale.id, null, sale, createdById);
 
     // After the commit, never inside it — a notification must not go out for a sale that
     // rolled back. A brand-new row cannot lose the optimistic lock, so `applied` is true.
@@ -543,6 +559,20 @@ export class SalesService {
     return sale;
   }
 
+  /**
+   * The campaign a deal is credited to must exist and not be archived (December plan,
+   * phase 2). Checked only when it changes, so a campaign archived after the deal was
+   * credited doesn't block every later edit. An empty string from a cleared form field
+   * means "no campaign".
+   */
+  private async assertDealCampaign(data: Record<string, any>, current?: string | null) {
+    if (data.campaignId === '') data.campaignId = null;
+    const id = data.campaignId;
+    if (typeof id !== 'string' || id === current) return;
+    const found = await this.prisma.campaign.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+    if (!found) throw new BadRequestException('Campaign not found or has been deleted');
+  }
+
   async update(
     id: string,
     data: Prisma.SaleUncheckedUpdateInput,
@@ -553,8 +583,10 @@ export class SalesService {
      * CANCELLED; omitted entirely means DECIDE_LATER, which is the client-locked default.
      */
     cancellation?: SaleCancellationInput,
+    opts?: { skipClosedPaperwork?: boolean },
   ) {
     const sale = await this.findById(id);
+    await this.assertDealCampaign(data as Record<string, any>, sale.campaignId);
     for (const field of ['loiDate', 'contractDate', 'closingDate'] as const) {
       if (typeof data[field] === 'string') (data as any)[field] = new Date(data[field] as unknown as string);
     }
@@ -583,7 +615,10 @@ export class SalesService {
     // request actually changes the status; an edit that leaves the stage alone, a move
     // backwards, and a cancellation are all ungated (see requiredDocsForTransition).
     if (typeof data.status === 'string' && data.status !== sale.status) {
-      await this.assertStageDocumentsAttached(sale, data.status);
+      // "Close without paperwork" waives the documents for the move INTO Closed only.
+      if (!(opts?.skipClosedPaperwork && data.status === 'CLOSED')) {
+        await this.assertStageDocumentsAttached(sale, data.status);
+      }
     }
 
     // Discount-approval gate: COMMITTING a sale with an over-threshold discount requires
@@ -802,6 +837,14 @@ export class SalesService {
         result.brokerId,
         result.brokerCommissionAmt != null ? Number(result.brokerCommissionAmt) : null,
       );
+    }
+
+    // Stage history (phase 3): only when this write moved the sale or touched a stage
+    // date, and only if it applied. The losing side of a CLOSE race changed nothing.
+    const stageTouched = data.status !== undefined
+      || data.loiDate !== undefined || data.contractDate !== undefined || data.closingDate !== undefined;
+    if (applied && stageTouched) {
+      await this.dealEvents.recordSaleChange(id, sale, result, updatedById);
     }
 
     return result;
@@ -1078,17 +1121,10 @@ export class SalesService {
     }
 
     const closingDate = startOfUtcDay(new Date(input.closingDate));
-    const today = startOfUtcDay(new Date());
     if (Number.isNaN(closingDate.getTime())) {
       throw new BadRequestException('Closing date must be a valid date');
     }
-    // The whole point is that this is history — exactly backfillTenancy's guard.
-    if (closingDate > today) {
-      throw new BadRequestException(
-        'This sale has not closed yet. Add it as a normal sale instead — backfill is for '
-        + 'deals that already closed.',
-      );
-    }
+    // A future closing date is allowed and saved as given — the importer only warns.
     const contractDate = input.contractDate ? startOfUtcDay(new Date(input.contractDate)) : null;
 
     let projectId: string;
@@ -1146,7 +1182,7 @@ export class SalesService {
         brokerCommissionAmt = input.commissionInstallments.reduce((sum, c) => sum + c.amount, 0);
       } else {
         const computed = await this.computeBrokerCommission(
-          { brokerId: input.brokerId, salePrice: input.salePrice, brokerCommissionPct: input.brokerCommissionPct ?? null },
+          { brokerId: input.brokerId, salePrice: input.salePrice, brokerCommissionPct: input.brokerCommissionPct ?? null, projectId },
           {},
         );
         brokerCommissionAmt = computed ?? null;
@@ -1199,6 +1235,16 @@ export class SalesService {
             paidAt: p.paidAt ? new Date(p.paidAt) : closingDate,
             status: 'PAID',
             notes: 'Historical — entered during backfill',
+            // The payment itself, as a receipt (phase 3), on the day the records give.
+            receipts: {
+              create: [{
+                saleId: created.id,
+                amount: p.amount,
+                paidAt: p.paidAt ? new Date(p.paidAt) : closingDate,
+                notes: 'Entered from records',
+                recordedById: userId ?? null,
+              }],
+            },
           },
         });
       }
@@ -1290,6 +1336,8 @@ export class SalesService {
     if (unitId) {
       this.bus.emit({ type: 'unit.sold', unitId, saleId: sale.id, projectId });
     }
+
+    await this.dealEvents.recordSaleChange(sale.id, null, sale, userId);
 
     await this.audit.log({
       userId,
@@ -1557,20 +1605,27 @@ export class SalesService {
 
   /**
    * Commission earned by the attributed broker when the sale closes.
-   * Precedence: per-sale % override → broker default % (× salePrice) → broker flat fee.
+   * Precedence: per-sale % override → the broker's rate at this project (phase 6) →
+   * broker default % (× salePrice) → broker flat fee.
    * Returns undefined when there's no broker or nothing to compute.
    */
   private async computeBrokerCommission(
-    sale: { brokerId: string | null; salePrice: any; brokerCommissionPct: any },
+    sale: { brokerId: string | null; salePrice: any; brokerCommissionPct: any; projectId?: string | null },
     data: Prisma.SaleUncheckedUpdateInput,
   ): Promise<number | undefined> {
     const brokerId = (data.brokerId as string | undefined) ?? sale.brokerId ?? undefined;
     if (!brokerId) return undefined;
+    const projectId = (data.projectId as string | undefined) ?? sale.projectId ?? undefined;
     const broker = await this.prisma.broker.findUnique({
       where: { id: brokerId },
-      select: { commissionRate: true, commissionFlat: true },
+      select: {
+        commissionRate: true, commissionFlat: true,
+        // One query, so the rate rides on the broker lookup rather than adding another.
+        projectRates: projectId ? { where: { projectId }, select: { ratePct: true } } : false,
+      },
     });
     if (!broker) return undefined;
+    const defaultRate = (broker as any).projectRates?.[0]?.ratePct ?? broker.commissionRate;
 
     // An explicit null means the per-sale override was CLEARED, which is not the same as
     // omitting it (undefined), where the sale's existing override still stands. Without
@@ -1579,8 +1634,8 @@ export class SalesService {
     // of the documented precedence: per-sale override → broker rate → flat fee.
     const pctCleared = data.brokerCommissionPct === null;
     const pctRaw = pctCleared
-      ? broker.commissionRate
-      : (data.brokerCommissionPct as any) ?? sale.brokerCommissionPct ?? broker.commissionRate;
+      ? defaultRate
+      : (data.brokerCommissionPct as any) ?? sale.brokerCommissionPct ?? defaultRate;
     const priceRaw = (data.salePrice as any) ?? sale.salePrice;
     const salePrice = priceRaw != null ? Number(priceRaw) : null;
 

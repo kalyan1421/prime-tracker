@@ -1,14 +1,13 @@
 import { useState } from 'react';
+import { Chip, Button, Input, Select, SelectItem, Progress, addToast } from '@heroui/react';
+import { LogPaymentModal, PAYMENT_METHOD_LABEL as METHOD_LABEL, type PaymentTarget } from './LogPaymentModal';
+import { FiDollarSign, FiEdit2, FiX } from 'react-icons/fi';
 import {
-  Chip, Button, Input, Select, SelectItem, Progress,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
-} from '@heroui/react';
-import { FiDollarSign, FiEdit2 } from 'react-icons/fi';
-import {
-  useSalePayments, useApplyPaymentTemplate, useAddSalePayment, useLogPayment, useDeleteSalePayment,
-  useUpdateSalePayment,
+  useSalePayments, useApplyPaymentTemplate, useAddSalePayment, useDeleteSalePayment, useClearSalePayments, useSeedEqualPayments,
+  useUpdateSalePayment, useRemoveSaleReceipt,
 } from '../hooks/useApi';
 import { fmt, fmtDate, errMsg } from '../utils/fmt';
+import { useAuthStore } from '../store/authStore';
 import { PermissionGate, AddButton } from './ui';
 import { FormError } from './FormError';
 
@@ -23,12 +22,16 @@ const STATUS_COLOR: Record<string, 'default' | 'primary' | 'warning' | 'success'
 
 const TRIGGERS = ['FIXED_DATE', 'ON_SIGNING', 'ON_MILESTONE', 'ON_HANDOVER'];
 
+
 export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePrice?: number }) {
   const { data, isLoading } = useSalePayments(saleId);
   const applyTemplate = useApplyPaymentTemplate();
   const addPayment = useAddSalePayment();
-  const logPayment = useLogPayment();
   const del = useDeleteSalePayment();
+  const clearAll = useClearSalePayments();
+  const seedEqual = useSeedEqualPayments();
+  const [equalCount, setEqualCount] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
   // Editing an installment instead of deleting and re-adding it. PATCH /sales/payments/:id
   // existed and nothing reached it, so correcting an amount meant removing the row — which
   // takes its logged payments with it.
@@ -66,10 +69,25 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
   const [form, setForm] = useState<Record<string, string>>({ label: '', amount: '', trigger: 'FIXED_DATE', dueDate: '' });
   const [addErr, setAddErr] = useState<string | null>(null);
 
-  const logModal = useDisclosure();
-  const [logTarget, setLogTarget] = useState<any>(null);
-  const [logAmount, setLogAmount] = useState('');
-  const [logErr, setLogErr] = useState<string | null>(null);
+  // Each payment received is its own receipt (December plan, phase 3): the day it arrived,
+  // how, and the bank reference. Part payments used to add into one total with no date
+  // but the last, and the date could not be set to the day the money actually came in.
+  const [logTarget, setLogTarget] = useState<PaymentTarget | null>(null);
+  const openLog = (p: any) => setLogTarget(p);
+
+  const canLog = useAuthStore((st) => st.hasPermission('payment:log'));
+  const removeReceipt = useRemoveSaleReceipt();
+  const [confirmReceipt, setConfirmReceipt] = useState<string | null>(null);
+  const submitRemoveReceipt = async (receiptId: string) => {
+    try {
+      await removeReceipt.mutateAsync({ receiptId, saleId });
+      addToast({ title: 'Payment taken back', color: 'success' });
+    } catch (e) {
+      addToast({ title: errMsg(e, 'Could not take back this payment'), color: 'danger' });
+    } finally {
+      setConfirmReceipt(null);
+    }
+  };
 
   const seed = async (template: string) => {
     if (!salePrice) {
@@ -81,6 +99,33 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
       addToast({ title: `Applied ${template} schedule`, color: 'success' });
     } catch (e) {
       addToast({ title: errMsg(e, 'Failed to apply template'), color: 'danger' });
+    }
+  };
+
+  const submitEqual = async () => {
+    const n = Number(equalCount);
+    if (!Number.isInteger(n) || n < 1 || n > 60) {
+      setAddErr('Enter a whole number of payments from 1 to 60');
+      return;
+    }
+    setAddErr(null);
+    try {
+      await seedEqual.mutateAsync({ saleId, count: n });
+      setEqualCount('');
+      addToast({ title: `Split into ${n} equal payment${n === 1 ? '' : 's'}`, color: 'success' });
+    } catch (e) {
+      setAddErr(errMsg(e, 'Could not split the price'));
+    }
+  };
+
+  const submitClear = async () => {
+    try {
+      const r = await clearAll.mutateAsync({ saleId });
+      addToast({ title: `Cleared ${r?.removed ?? 0} installment${r?.removed === 1 ? '' : 's'}`, color: 'success' });
+    } catch (e) {
+      addToast({ title: errMsg(e, 'Could not clear the schedule'), color: 'danger' });
+    } finally {
+      setConfirmClear(false);
     }
   };
 
@@ -109,24 +154,6 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
     }
   };
 
-  const submitLog = async () => {
-    const amt = Number(logAmount);
-    if (!(amt > 0)) {
-      setLogErr('Enter a positive amount');
-      return;
-    }
-    setLogErr(null);
-    try {
-      await logPayment.mutateAsync({ id: logTarget.id, amount: amt, saleId });
-      addToast({ title: 'Payment logged', color: 'success' });
-      logModal.onClose();
-      setLogAmount('');
-    } catch (e) {
-      setLogErr(errMsg(e, 'Failed to log payment'));
-      addToast({ title: errMsg(e, 'Failed to log payment'), color: 'danger' });
-    }
-  };
-
   const dueLabel = (p: any) => {
     const d = p.effectiveDueDate ?? p.dueDate;
     if (d) return fmtDate(d);
@@ -140,9 +167,20 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-sm font-semibold text-gray-700">Payment schedule</p>
-        <AddButton onPress={() => { setAdding((v) => !v); setAddErr(null); }}>
-          Add installment
-        </AddButton>
+        <div className="flex items-center gap-2">
+          {payments.length > 0 && (confirmClear ? (
+            <>
+              <span className="text-xs text-red-700">Remove all {payments.length}?</span>
+              <Button size="sm" color="danger" onPress={submitClear} isLoading={clearAll.isPending}>Yes, clear</Button>
+              <Button size="sm" variant="light" onPress={() => setConfirmClear(false)}>Keep</Button>
+            </>
+          ) : (
+            <Button size="sm" variant="light" color="danger" onPress={() => setConfirmClear(true)}>Clear schedule</Button>
+          ))}
+          <AddButton onPress={() => { setAdding((v) => !v); setAddErr(null); }}>
+            Add installment
+          </AddButton>
+        </div>
       </div>
 
       {isLoading && <p className="text-sm text-gray-500">Loading…</p>}
@@ -158,6 +196,12 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
             <Button size="sm" variant="flat" color="primary" onPress={() => seed('30-40-30')} isLoading={applyTemplate.isPending}>
               30 / 40 / 30
             </Button>
+          </div>
+          <p className="text-sm text-gray-500">or split the price into equal payments:</p>
+          <div className="flex justify-center items-end gap-2">
+            <Input size="sm" type="number" label="No. of payments" value={equalCount}
+              onChange={(e) => setEqualCount(e.target.value)} className="max-w-[10rem]" />
+            <Button size="sm" variant="flat" color="primary" onPress={submitEqual} isLoading={seedEqual.isPending}>Split</Button>
           </div>
         </div>
       )}
@@ -205,7 +249,7 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
                   {p.status !== 'PAID' && p.status !== 'WAIVED' && (
                     <PermissionGate permission="payment:log">
                       <Button size="sm" variant="light" color="primary" startContent={<FiDollarSign />}
-                        onPress={() => { setLogTarget(p); setLogAmount(String(amount - paid)); setLogErr(null); logModal.onOpen(); }}>
+                        onPress={() => openLog(p)}>
                         Log
                       </Button>
                     </PermissionGate>
@@ -229,6 +273,42 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
                   </PermissionGate>
                   <Button size="sm" variant="light" color="danger" aria-label={`Remove ${p.label}`} onPress={() => del.mutate({ id: p.id, saleId })}>✕</Button>
                 </div>
+                {Array.isArray(p.receipts) && p.receipts.length > 0 && (
+                  <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2" aria-label={`Payments received for ${p.label}`}>
+                    {p.receipts.map((r: any) => (
+                      <li key={r.id} className="flex items-start justify-between gap-2 text-xs">
+                        <div className="min-w-0 text-gray-600">
+                          <span className="font-medium text-gray-800">{fmt(Number(r.amount))}</span>
+                          <span> received {fmtDate(r.paidAt)}</span>
+                          {r.method && <span> · {METHOD_LABEL[r.method] ?? r.method}</span>}
+                          {r.reference && <span> · Ref {r.reference}</span>}
+                          {r.recordedBy?.name && r.source !== 'BACKFILL' && <span className="text-gray-500"> · by {r.recordedBy.name}</span>}
+                          {r.notes && <p className="text-gray-500 break-words">{r.notes}</p>}
+                        </div>
+                        {canLog && (confirmReceipt === r.id ? (
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="text-red-700">Take back?</span>
+                            <Button size="sm" color="danger" variant="flat" className="h-6 min-w-0 px-2"
+                              isLoading={removeReceipt.isPending} onPress={() => submitRemoveReceipt(r.id)}>
+                              Yes
+                            </Button>
+                            <Button size="sm" variant="light" className="h-6 min-w-0 px-2" onPress={() => setConfirmReceipt(null)}>
+                              No
+                            </Button>
+                          </span>
+                        ) : (
+                          <Button
+                            size="sm" variant="light" isIconOnly className="h-6 w-6 min-w-6 shrink-0"
+                            aria-label={`Take back the ${fmt(Number(r.amount))} received ${fmtDate(r.paidAt)}`}
+                            onPress={() => setConfirmReceipt(r.id)}
+                          >
+                            <FiX className="w-3 h-3 text-gray-500" />
+                          </Button>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             );
           })}
@@ -260,33 +340,14 @@ export function SalePaymentPanel({ saleId, salePrice }: { saleId: string; salePr
               {TRIGGERS.map((t) => <SelectItem key={t}>{t}</SelectItem>)}
             </Select>
             {form.trigger === 'FIXED_DATE' && (
-              <Input size="sm" type="date" label="Due date" value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} className="flex-1" />
+              <Input size="sm" type="date" label="Due date (optional)" value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} className="flex-1" />
             )}
             <Button size="sm" color="primary" onPress={submitAdd} isLoading={addPayment.isPending}>Add</Button>
           </div>
         </div>
       )}
 
-      <Modal isOpen={logModal.isOpen} onClose={logModal.onClose} size="sm">
-        <ModalContent>
-          <ModalHeader>Log payment — {logTarget?.label}</ModalHeader>
-          <ModalBody>
-            <FormError message={logErr} />
-            <Input
-              type="number" label="Amount ($)" value={logAmount}
-              onChange={(e) => { setLogAmount(e.target.value); setLogErr(null); }}
-              isInvalid={!!logErr && !(Number(logAmount) > 0)}
-              errorMessage="Enter a positive amount"
-              autoFocus
-            />
-            <p className="text-xs text-gray-500">Partial payments are supported; the installment flips to PAID when fully covered.</p>
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="light" onPress={logModal.onClose}>Cancel</Button>
-            <Button color="primary" onPress={submitLog} isLoading={logPayment.isPending}>Log payment</Button>
-          </ModalFooter>
-        </ModalContent>
-      </Modal>
+      <LogPaymentModal saleId={saleId} target={logTarget} onClose={() => setLogTarget(null)} />
     </div>
   );
 }

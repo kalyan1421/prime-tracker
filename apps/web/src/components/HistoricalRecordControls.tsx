@@ -20,8 +20,9 @@
 
 import { useState } from 'react';
 import {
-  Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Textarea, Tooltip, addToast,
+  Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Textarea, Tooltip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle, FiArchive, FiClock, FiTrash2 } from 'react-icons/fi';
 import {
   useCancelHistoricalDeletion,

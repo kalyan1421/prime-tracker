@@ -4,6 +4,7 @@ import { CacheService } from '../../common/cache/cache.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { Prisma } from '@prisma/client';
+import { projectBudgetFigures } from '../budgets/project-budget';
 
 // Roles on the construction dashboard that may see budget/spend/loan figures.
 // Construction is fully blind to financials (no budget:view); PM + leadership keep them.
@@ -85,6 +86,9 @@ export class DashboardService {
 
     let totalBudget = 0;
     let totalActuals = 0;
+    // Spend on projects marked already built: an expense, not budget (projectBudgetFigures).
+    let totalExpenses = 0;
+    let builtProjectCount = 0;
     let totalInteriorActuals = 0;
     let totalCommitted = 0;
     let totalMonthlyLeaseIncome = 0;
@@ -101,17 +105,21 @@ export class DashboardService {
     const alerts: any[] = [];
 
     for (const p of projects) {
-      const budget = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
-      const actuals = p.actuals
+      const linesTotal = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
+      const constructionActuals = p.actuals
         .filter((a) => a.interiorProjectId === null)
         .reduce((s, a) => s + Number(a.amount), 0);
       const interiorActuals = p.actuals
         .filter((a) => a.interiorProjectId !== null)
         .reduce((s, a) => s + Number(a.amount), 0);
       const committed = p.commitments.reduce((s, c) => s + Number(c.contractAmt), 0);
+      // Approved budget first, and a built project's spend as an expense, as on the project pages.
+      const { budget, budgetActuals: actuals, expenses } = projectBudgetFigures(p, linesTotal, constructionActuals);
 
       totalBudget += budget;
       totalActuals += actuals;
+      totalExpenses += expenses;
+      if (p.alreadyBuilt) builtProjectCount++;
       totalInteriorActuals += interiorActuals;
       totalCommitted += committed;
 
@@ -198,6 +206,10 @@ export class DashboardService {
               buildingId: b.id,
               buildingName: b.name,
               availableCount: availableUnits.length,
+              // Available units with no asking price add nothing to availableValue, so the
+              // total reads as complete when it isn't (UI audit, 8 Dec 2026: 121 available
+              // units, $0 unsold value). Counted so the dashboard can say so.
+              availableUnpricedCount: availableUnits.filter((u) => !(Number(u.askingPrice ?? 0) > 0)).length,
               availableValue,
               underContractCount: contractUnits.length,
               underContractValue: contractValue,
@@ -210,6 +222,7 @@ export class DashboardService {
           projectName: p.name,
           buildings,
           totalAvailableCount: buildings.reduce((s, b) => s + b.availableCount, 0),
+          totalAvailableUnpricedCount: buildings.reduce((s, b) => s + b.availableUnpricedCount, 0),
           totalAvailableValue: buildings.reduce((s, b) => s + b.availableValue, 0),
           totalUnderContractValue: buildings.reduce((s, b) => s + b.underContractValue, 0),
         };
@@ -232,6 +245,9 @@ export class DashboardService {
       activeProjects: projects.filter((p) => p.status === 'ACTIVE').length,
       totalBudget,
       totalActuals,
+      /** Spend on projects marked already built — reported as expenses, never part of totalActuals/budgetVariance. */
+      totalExpenses,
+      builtProjectCount,
       /** Isolated fit-out spend — a separate line, never part of totalActuals/budgetVariance. */
       totalInteriorActuals,
       totalCommitted,
@@ -302,6 +318,7 @@ export class DashboardService {
 
     let totalBudget = 0;
     let totalActuals = 0;
+    let totalExpenses = 0;
     let totalLoanAvailable = 0;
     let overdueMilestoneCount = 0;
     let inProgressMilestoneCount = 0;
@@ -310,11 +327,13 @@ export class DashboardService {
     let totalPendingDrawAmt = 0;
 
     const projectSummaries = projects.map((p) => {
-      const budget = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
-      const actuals = p.actuals.reduce((s, a) => s + Number(a.amount), 0);
+      const linesTotal = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
+      const constructionActuals = p.actuals.reduce((s, a) => s + Number(a.amount), 0);
+      const { budget, budgetActuals: actuals, expenses } = projectBudgetFigures(p, linesTotal, constructionActuals);
 
       totalBudget += budget;
       totalActuals += actuals;
+      totalExpenses += expenses;
 
       const overdue = p.milestones.filter((m) => m.status === 'OVERDUE').length;
       const inProgress = p.milestones.filter((m) => m.status === 'IN_PROGRESS').length;
@@ -342,7 +361,9 @@ export class DashboardService {
         name: p.name,
         phase: p.phase,
         // Budget/spend hidden from roles without budget:view (Construction).
-        ...(canViewFinancials ? { budgetSpentPct, rawBudget: { budget, actuals } } : {}),
+        ...(canViewFinancials
+          ? { budgetSpentPct, rawBudget: { budget, actuals }, alreadyBuilt: p.alreadyBuilt, expenses }
+          : {}),
         milestoneCounts: {
           overdue,
           inProgress,
@@ -381,6 +402,7 @@ export class DashboardService {
         ? {
             totalBudget,
             totalActuals,
+            totalExpenses,
             totalLoanAvailable,
             budgetVariance: totalBudget - totalActuals,
             budgetSpentPct,
@@ -588,6 +610,7 @@ export class DashboardService {
 
     let totalBudget = 0;
     let totalActuals = 0;
+    let totalExpenses = 0;
     let totalInteriorActuals = 0;
     let totalLoanPrincipal = 0;
     let totalMonthlyPayment = 0;
@@ -598,9 +621,11 @@ export class DashboardService {
     const actualsByCategory: Record<string, number> = {};
 
     const projectSummaries = projects.map((p) => {
-      const budget = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
+      const linesTotal = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
       const constructionActuals = p.actuals.filter((a) => a.interiorProjectId === null);
-      const actuals = constructionActuals.reduce((s, a) => s + Number(a.amount), 0);
+      const { budget, budgetActuals: actuals, expenses } = projectBudgetFigures(
+        p, linesTotal, constructionActuals.reduce((s, a) => s + Number(a.amount), 0),
+      );
       const interiorActuals = p.actuals
         .filter((a) => a.interiorProjectId !== null)
         .reduce((s, a) => s + Number(a.amount), 0);
@@ -610,15 +635,17 @@ export class DashboardService {
 
       totalBudget += budget;
       totalActuals += actuals;
+      totalExpenses += expenses;
       totalInteriorActuals += interiorActuals;
 
-      for (const bl of p.budgetLines) {
+      // A built project's lines and spend stay out of the category chart: it has no budget.
+      for (const bl of p.alreadyBuilt ? [] : p.budgetLines) {
         const cat = bl.category;
         budgetByCategory[cat] = (budgetByCategory[cat] || 0) + Number(bl.revisedAmt ?? bl.baselineAmt);
       }
       // Construction rows only: budgetCategoryChart puts these bars next to budget bars,
       // and no BudgetLine category has TI behind it.
-      for (const a of constructionActuals) {
+      for (const a of p.alreadyBuilt ? [] : constructionActuals) {
         const cat = a.category;
         actualsByCategory[cat] = (actualsByCategory[cat] || 0) + Number(a.amount);
       }
@@ -666,6 +693,9 @@ export class DashboardService {
         phase: p.phase,
         budget,
         actuals,
+        alreadyBuilt: p.alreadyBuilt,
+        /** A built project's spend — its expenses; actuals and variance are 0. */
+        expenses,
         /** Isolated fit-out spend — shown alongside, never added into actuals/variance. */
         interiorActuals,
         variance,
@@ -696,6 +726,8 @@ export class DashboardService {
     return {
       totalBudget,
       totalActuals,
+      /** Spend on projects marked already built — expenses, not part of totalActuals. */
+      totalExpenses,
       /** Isolated fit-out spend across the portfolio — a separate line, not part of totalActuals. */
       totalInteriorActuals,
       budgetVariance,

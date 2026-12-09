@@ -15,6 +15,7 @@ import { fmt, fmtDate, errMsg } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { UnitConstructionChecklist } from '../components/UnitConstructionChecklist';
 import { useAuthStore } from '../store/authStore';
+import { builtExpensesNote } from '../utils/budget';
 
 interface OptionLike { value: string; label: string; color?: string | null }
 
@@ -439,7 +440,7 @@ export default function ConstructionDashboardPage() {
             <StatCard
               label="Total Budget Allocated"
               value={fmt(d.totalBudget)}
-              helpText="across active projects"
+              helpText={builtExpensesNote(d.totalExpenses, fmt) ?? 'across active projects'}
               variant="construction"
               colorScheme="brand"
             />
@@ -504,6 +505,9 @@ export default function ConstructionDashboardPage() {
                     <td className="py-2 px-2"><StatusBadge status={p.phase} /></td>
                     {canViewFinancials && (
                     <td className="py-2 px-2">
+                      {p.alreadyBuilt ? (
+                        <div className="text-xs text-gray-500">Expenses {fmt(p.expenses)} · already built</div>
+                      ) : (
                       <div>
                         <div className="text-xs text-gray-500 mb-1">
                           {p.rawBudget
@@ -516,6 +520,7 @@ export default function ConstructionDashboardPage() {
                           color={p.budgetSpentPct > 1 ? 'danger' : p.budgetSpentPct > 0.9 ? 'warning' : 'primary'}
                         />
                       </div>
+                      )}
                     </td>
                     )}
                     <td className="py-2 px-2 text-center">

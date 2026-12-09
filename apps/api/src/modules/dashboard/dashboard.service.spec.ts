@@ -104,6 +104,34 @@ describe('DashboardService — interior/TI spend stays out of construction spend
       // The percentage in the message is construction-only: 120%, not 190%.
       expect(d.alerts.find((a: any) => a.id === 'budget-over-p1').message).toContain('120%');
     });
+
+    it('counts available units that have no asking price', async () => {
+      mockPrisma.project.findMany.mockResolvedValue([
+        {
+          ...PROJECT_WITH_FITOUT,
+          buildings: [{
+            id: 'b1',
+            name: 'Retail',
+            units: [
+              { status: 'AVAILABLE', askingPrice: 250_000, leases: [] },
+              { status: 'AVAILABLE', askingPrice: null, leases: [] },
+              { status: 'AVAILABLE', askingPrice: 0, leases: [] },
+              { status: 'SOLD', askingPrice: null, leases: [] },
+            ],
+          }],
+        },
+      ]);
+
+      const d: any = await service.getFounderDashboard();
+
+      // $250K reads as the value of three available units unless the two unpriced
+      // ones are called out.
+      expect(d.projectedUnsoldValue).toBe(250_000);
+      const [proj] = d.unsoldByProjectBuilding;
+      expect(proj.totalAvailableCount).toBe(3);
+      expect(proj.totalAvailableUnpricedCount).toBe(2);
+      expect(proj.buildings[0].availableUnpricedCount).toBe(2);
+    });
   });
 
   describe('finance dashboard', () => {
@@ -164,6 +192,53 @@ describe('DashboardService — interior/TI spend stays out of construction spend
 // The shared rule (isMultiRoleProjectScoped): ANY scoped role scopes the user. The
 // dashboards judged on the primary role alone, so a FOUNDER who was also a PROJECT_MANAGER
 // got the cached all-projects construction dashboard. Uses the real ProjectAccessService.
+/**
+ * Prime Lewisville-style: built and paid off, so its $544,252 is an expense, not a budget
+ * overrun (client, 8 Dec 2026). Beside it a live project with an approved budget and no
+ * budget lines, which the portfolio totals used to count as $0.
+ */
+const BUILT = {
+  ...PROJECT_WITH_FITOUT,
+  id: 'built', name: 'Built', alreadyBuilt: true, approvedBudget: null,
+  budgetLines: [{ category: 'HARD_COSTS', baselineAmt: 69_000, revisedAmt: null }],
+  actuals: [{ amount: 544_252, category: 'HARD_COSTS', interiorProjectId: null }],
+};
+const LIVE_APPROVED_ONLY = {
+  ...PROJECT_WITH_FITOUT,
+  id: 'live', name: 'Live', alreadyBuilt: false, approvedBudget: '250000.00', budgetLines: [],
+  actuals: [{ amount: 50_000, category: 'SITE_WORK', interiorProjectId: null }],
+};
+
+describe('DashboardService — built projects report expenses; approved budget counts', () => {
+  let service: DashboardService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCache.wrap.mockImplementation((_k: string, _t: number, fn: () => any) => fn());
+    mockPrisma.project.findMany.mockResolvedValue([BUILT, LIVE_APPROVED_ONLY]);
+    service = makeService();
+  });
+
+  it('founder: budget and budget-used leave the built project out; its spend is expenses', async () => {
+    const d: any = await service.getFounderDashboard();
+    expect(d.totalBudget).toBe(250_000);
+    expect(d.totalActuals).toBe(50_000);
+    expect(d.totalExpenses).toBe(544_252);
+    expect(d.builtProjectCount).toBe(1);
+    expect(d.budgetVariance).toBe(200_000);
+    expect((d.alerts ?? []).some((a: any) => a.projectId === 'built')).toBe(false);
+  });
+
+  it('finance: the built project has no budget, no variance and no category bars', async () => {
+    const d: any = await service.getFinanceDashboard();
+    expect(d.totalBudget).toBe(250_000);
+    expect(d.totalExpenses).toBe(544_252);
+    const built = d.projectSummaries.find((p: any) => p.id === 'built');
+    expect(built).toMatchObject({ alreadyBuilt: true, budget: 0, actuals: 0, expenses: 544_252, variance: 0 });
+    expect(d.budgetCategoryChart.find((c: any) => c.category === 'HARD COSTS')).toBeUndefined();
+  });
+});
+
 describe('dashboard scoping for a multi-role user', () => {
   beforeEach(() => jest.clearAllMocks());
 

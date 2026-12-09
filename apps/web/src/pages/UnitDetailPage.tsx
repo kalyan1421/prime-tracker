@@ -2,8 +2,9 @@ import { useParams, useNavigate, useLocation, useSearchParams, Link } from 'reac
 import { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Chip, Button, Avatar, Textarea, Select, SelectItem, Switch, Tooltip, Tabs, Tab,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Input, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiAlertTriangle, FiArrowLeft, FiSend, FiTrash2, FiMessageSquare, FiEdit2, FiTarget, FiMail, FiPhone, FiClock, FiFileText, FiDownload, FiHome, FiAlignLeft, FiCheck, FiX, FiUpload, FiEye, FiExternalLink, FiChevronDown, FiChevronRight, FiDollarSign, FiLogOut, FiRepeat, FiLayers, FiCheckSquare, FiUsers, FiClipboard } from 'react-icons/fi';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -24,11 +25,16 @@ const COMMENT_TYPE_COLORS: Record<string, string> = {
 import { fmt, fmtDate, fmtPct, errMsg } from '../utils/fmt';
 import { StatusBadge, LoadingState, ErrorState, PermissionGate, AddButton } from '../components/ui';
 import { TimeOnMarketBar } from '../components/TimeOnMarketBar';
-import { UnitActivity } from '../components/UnitActivity';
+import { UnitTimeline } from '../components/UnitTimeline';
 import { InteriorPanel } from '../components/InteriorPanel';
 import { SoldUnitPanel } from '../components/SoldUnitPanel';
+import { DealStages } from '../components/DealStages';
 import { EditSaleDetailsModal } from '../components/EditSaleDetailsModal';
 import { SaleGateDocuments } from '../components/SaleGateDocuments';
+import {
+  DealDocumentsPicker, uploadDealDocuments, failedUploadsMessage,
+  SALE_DOC_CATEGORIES, LEASE_DOC_CATEGORIES, type PendingDealDoc,
+} from '../components/DealDocumentsPicker';
 import { LeaseRentSchedule } from '../components/LeaseRentSchedule';
 import { LeaseObligationsPanel } from '../components/LeaseObligationsPanel';
 import { EndTenancyDialog, AssignTenantDialog } from '../components/TenancyTransitionDialogs';
@@ -44,6 +50,7 @@ import { TimelineRecordDelete } from '../components/TimelineRecordDelete';
 import { RentCollectionPanel } from '../components/RentCollectionPanel';
 import { ObligationSummaryCard } from '../components/ObligationSummaryCard';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
+import { DealCampaignSelect } from '../components/DealCampaignSelect';
 import {
   TENANTED_STATUSES, tenancyState, fmtChangeValue, changeDelta, summariseChanges,
 } from '../utils/tenancy';
@@ -62,14 +69,24 @@ function blockerDays(since?: string | null) {
  * One figure in the key-metrics strip. `null` means nobody has recorded it: said in words
  * at body size, not as a headline-sized "—" that reads like a missing number.
  */
-function Metric({ label, value, unit, accent, sub }: { label: string; value: string | null; unit?: string; accent?: string; sub?: string }) {
+/**
+ * `text` is for a name rather than a figure. A figure stays one line at full size; a name
+ * like a buyer's wraps to two smaller lines, because at a quarter of the card it was cut to
+ * a few letters (UI audit, 8 Dec 2026). The full value is in the title either way.
+ */
+function Metric({ label, value, unit, accent, sub, text }: { label: string; value: string | null; unit?: string; accent?: string; sub?: string; text?: boolean }) {
   return (
     <div className="min-w-0 p-4 sm:p-5">
       <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">{label}</p>
       {value === null ? (
         <p className="mt-2.5 text-sm text-gray-500">Not recorded</p>
       ) : (
-        <p className={`mt-1.5 truncate text-xl sm:text-2xl font-bold tabular-nums ${accent ?? 'text-gray-900'}`} title={value}>
+        <p
+          className={`mt-1.5 font-bold ${
+            text ? 'line-clamp-2 break-words text-base sm:text-lg leading-snug' : 'truncate text-xl sm:text-2xl tabular-nums'
+          } ${accent ?? 'text-gray-900'}`}
+          title={value}
+        >
           {value}
           {unit && <span className="text-sm font-medium text-gray-500 ml-1">{unit}</span>}
         </p>
@@ -160,9 +177,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 // Real tabs (design audit, 2026-10-18). The page used to stack eleven sections into one
 // 4,300 px scroll under a jump bar that LOOKED like tabs but only scrolled — and on a sold
 // unit most of those sections were empty. Each tab now holds one job: the unit at a glance,
-// the build, the conversation, the record, the pipeline, the fit-out, the paperwork.
+// the build, the story so far, the pipeline, the fit-out, the paperwork.
 // The tab lives in the URL (?tab=), so a link to "the checklist on Unit 103" still works.
-const UNIT_TABS = ['overview', 'construction', 'activity', 'history', 'leads', 'fitout', 'documents'] as const;
+// Activity and History became one Timeline (December plan, phase 4): the client wanted a
+// unit's whole story — lead, LOI, contract, every payment, site updates — in one thread.
+const UNIT_TABS = ['overview', 'construction', 'timeline', 'leads', 'fitout', 'documents'] as const;
 type UnitTab = (typeof UNIT_TABS)[number];
 
 /**
@@ -174,8 +193,9 @@ const HASH_TO_TAB: Record<string, UnitTab> = {
   'section-overview': 'overview',
   'section-notes': 'overview',
   'construction-checklist': 'construction',
-  'section-activity': 'activity',
-  'section-history': 'history',
+  'section-activity': 'timeline',
+  'section-history': 'timeline',
+  'section-timeline': 'timeline',
   'section-leads': 'leads',
   'section-interior': 'fitout',
   'section-documents': 'documents',
@@ -776,7 +796,13 @@ function UnitRentHistory({
             </button>
             {open && (
               <div className="px-4 pt-3 pb-4 space-y-5">
-                <div className="space-y-2">
+                {/* When the LOI and the lease were signed (December plan, phase 3). A lease
+                    has no LOI stage of its own, so that step is entered here by hand. */}
+                <DealStages
+                  scope="lease" id={l.id} canEdit={canEdit} title="Lease steps"
+                  headingClassName="text-[11px] font-bold uppercase tracking-wide text-gray-500"
+                />
+                <div className="space-y-2 border-t border-gray-100 pt-4">
                   <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
                     Rent schedule — what is owed
                   </p>
@@ -984,6 +1010,17 @@ export default function UnitDetailPage() {
   const [notesDraft, setNotesDraft] = useState('');
   const [leaseModalOpen, setLeaseModalOpen] = useState(false);
   const [leaseIsNew, setLeaseIsNew] = useState(false);
+  // Paperwork picked in Add Lease / Add Sale here, uploaded once the deal exists.
+  const [dealDocs, setDealDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingDealDocs, setUploadingDealDocs] = useState(false);
+  const canUploadDocs = hasPermission('document:upload');
+  /** Upload the held files against the saved deal; returns the names that failed. */
+  const uploadHeldDocs = async (target: Parameters<typeof uploadDealDocuments>[1]) => {
+    if (!dealDocs.length) return [] as string[];
+    setUploadingDealDocs(true);
+    try { return await uploadDealDocuments(dealDocs, target); }
+    finally { setUploadingDealDocs(false); setDealDocs([]); }
+  };
   const [leaseEditId, setLeaseEditId] = useState<string | null>(null);
   // Shared shape — this page used to keep its own six-field copy, so deposit,
   // escalation and rent-per-sqft were shown on the card but not editable here.
@@ -1011,10 +1048,11 @@ export default function UnitDetailPage() {
     resetHistoricalFields();
   };
 
-  const openAddLease = (leaseStatus: string = 'ACTIVE') => {
+  const openAddLease = (leaseStatus: string = 'ACTIVE', brokerId = '') => {
     setLeaseIsNew(true);
+    setDealDocs([]);
     setLeaseEditId(null);
-    setLeaseForm({ ...EMPTY_LEASE, unitId: unitId || '', status: leaseStatus });
+    setLeaseForm({ ...EMPTY_LEASE, unitId: unitId || '', status: leaseStatus, brokerId });
     setLeaseErrors({});
     resetHistoricalFields();
     setLeaseModalOpen(true);
@@ -1096,8 +1134,11 @@ export default function UnitDetailPage() {
     const payload = buildLeasePayload(leaseForm);
     try {
       if (leaseIsNew) {
+        const docCount = dealDocs.length;
         await createLease.mutateAsync({ ...payload, unitId: unitId! });
-        addToast({ title: 'Lease created', color: 'success' });
+        const failed = await uploadHeldDocs({ projectId, unitId });
+        if (failed.length) addToast({ title: failedUploadsMessage('lease', failed), color: 'warning' });
+        else addToast({ title: docCount ? `Lease created with ${docCount} document${docCount === 1 ? '' : 's'}` : 'Lease created', color: 'success' });
       } else {
         await updateLease.mutateAsync({ id: leaseEditId!, data: payload });
         addToast({ title: 'Lease updated', color: 'success' });
@@ -1128,18 +1169,21 @@ export default function UnitDetailPage() {
   const [saleForm, setSaleForm] = useState<Record<string, string>>({
     seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
     secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
-    brokerId: '', notes: '',
+    brokerId: '', campaignId: '', notes: '',
   });
   const createSale = useCreateSale();
   const addSalePayment = useAddSalePayment();
   const { data: brokerList } = useBrokers();
   const brokers: any[] = Array.isArray(brokerList) ? brokerList : [];
 
-  const openAddSale = () => {
+  // Takes a broker only from the ?record=…&broker= link; a button press passes an event,
+  // so anything that is not a string is ignored.
+  const openAddSale = (brokerId?: unknown) => {
+    setDealDocs([]);
     setSaleForm({
       seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
       secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
-      brokerId: '', notes: '',
+      brokerId: typeof brokerId === 'string' ? brokerId : '', campaignId: '', notes: '',
     });
     setSaleModalOpen(true);
   };
@@ -1168,6 +1212,7 @@ export default function UnitDetailPage() {
         contractDate: toDate(saleForm.contractDate),
         closingDate: toDate(saleForm.closingDate),
         brokerId: saleForm.brokerId || undefined,
+        campaignId: saleForm.campaignId || undefined,
         notes: saleForm.notes.trim() || undefined,
       });
 
@@ -1202,8 +1247,13 @@ export default function UnitDetailPage() {
           addToast({ title: errMsg(e, `Sale saved, but the ${p.label} installment did not`), color: 'warning' });
         }
       }
+      const docCount = dealDocs.length;
+      const failedDocs = sale?.id ? await uploadHeldDocs({ saleId: sale.id }) : [];
+      if (failedDocs.length) addToast({ title: failedUploadsMessage('sale', failedDocs), color: 'warning' });
       addToast({
-        title: 'Sale recorded as Under Contract',
+        title: docCount && !failedDocs.length
+          ? `Sale recorded as Under Contract with ${docCount} document${docCount === 1 ? '' : 's'}`
+          : 'Sale recorded as Under Contract',
         description: 'Attach the Deed, NOC and Possession Certificate to this sale in the project\'s '
           + 'Revenue tab, then move it to Closed — that is what marks the unit sold.',
         color: 'success',
@@ -1261,11 +1311,37 @@ export default function UnitDetailPage() {
       : `covering ${fmtMonth(months[0])} – ${fmtMonth(months[months.length - 1])}`;
   }, [editedLeaseLedger]);
 
+  // Deals & Collections links a unit whose status says sold or leased, with no deal behind
+  // it, here with ?record=sale|lease (December plan, phase 5): open that form straight away,
+  // once, then drop the parameter so a reload or the back button does not open it again.
+  // Deals & Collections' "Record the sale" and the broker page's "Tag a deal" link here; the
+  // broker one names the broker so the form starts with them picked.
+  const recordParam = searchParams.get('record');
+  const recordBroker = searchParams.get('broker') ?? '';
+  useEffect(() => {
+    if (!unit || !recordParam) return;
+    if (recordParam === 'sale' && canEditSale) openAddSale(recordBroker);
+    if (recordParam === 'lease' && canEditLease) openAddLease('ACTIVE', recordBroker);
+    setSearchParams((sp) => { sp.delete('record'); sp.delete('broker'); return sp; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unit, recordParam]);
+
   if (isLoading) return <LoadingState />;
   if (error || !unit) return <ErrorState />;
 
   const u = unit as any;
   const activeLease = u.leases?.find((l: any) => !['EXPIRED', 'TERMINATED'].includes(l.status));
+  /**
+   * The campaign the unit's live deal is credited to (December plan, phase 2): the
+   * sale if one is still standing, otherwise the current lease. Shown in the header so
+   * "where did this buyer come from?" is answered on the unit itself.
+   */
+  const wonVia: { name: string; kind: 'sale' | 'lease' } | null = (() => {
+    const sale = (u.sales ?? []).find((s: any) => s.status !== 'CANCELLED');
+    if (sale?.campaign) return { name: sale.campaign.name, kind: 'sale' };
+    if (!sale && activeLease?.campaign) return { name: activeLease.campaign.name, kind: 'lease' };
+    return null;
+  })();
   /**
    * The most recent tenancy that HAS ended. Shown, greyed out, when there is no live
    * lease — "no active lease" on a unit that had a tenant last month is technically
@@ -1436,14 +1512,14 @@ export default function UnitDetailPage() {
     </Section>
   );
 
-  const activitySection = (
-    <div id="section-activity" className="mb-5 sm:mb-6">
+  const timelineSection = (
+    <div id="section-timeline" className="mb-5 sm:mb-6">
       <Section
         icon={<FiClipboard className="w-4 h-4" />}
-        title="Activity"
-        subtitle="Site updates and team comments, newest first"
+        title="Timeline"
+        subtitle="Leads, deal steps, payments, site updates, notes and files, newest first"
       >
-        <UnitActivity unitId={unitId!} projectId={u.building?.project?.id} />
+        <UnitTimeline unitId={unitId!} projectId={u.building?.project?.id} />
       </Section>
     </div>
   );
@@ -1505,6 +1581,16 @@ export default function UnitDetailPage() {
             <div className="flex items-center gap-2 flex-wrap mt-3">
               <StatusBadge status={u.unitType} />
               <StatusBadge status={u.status} />
+              {/* "Leased" alone, on a unit whose lease ran out months ago and was never
+                  closed, read as a live tenancy until you reached the tenant card (audit,
+                  9 Dec 2026). Same rule as that card's "Term ended" chip. */}
+              {tenancy?.key === 'OVERDUE_TO_CLOSE' && (
+                <Tooltip size="sm" content={tenancy.note}>
+                  <span>
+                    <Chip size="sm" variant="flat" color="danger">Term ended {fmtDate(shownLease.leaseEnd)}</Chip>
+                  </span>
+                </Tooltip>
+              )}
               {/* Site Tracker state, surfaced here too. It used to live ONLY on the Site
                   Tracker grid, so opening a unit gave no hint that it was blocked — the one
                   fact anyone arriving at this page most needs to know. */}
@@ -1535,6 +1621,19 @@ export default function UnitDetailPage() {
                 <TimeOnMarketBar availableSince={u.availableSince} />
               )}
               {u.primeOwned && <Chip size="sm" color="success" variant="flat">Prime Owned</Chip>}
+              {wonVia && hasPermission('campaign:view') && (
+                <Tooltip size="sm" content={`The campaign this ${wonVia.kind} is credited to in Campaign ROI`}>
+                  <span>
+                    <Chip
+                      size="sm" color="secondary" variant="flat"
+                      startContent={<FiTarget className="w-3 h-3" />}
+                      classNames={{ content: 'max-w-[14rem] truncate' }}
+                    >
+                      Won via {wonVia.name}
+                    </Chip>
+                  </span>
+                </Tooltip>
+              )}
             </div>
             {/* Site owners — the Site Tracker board has held this since it shipped, but
                 this page never rendered it (a leftover `useAssignableUsers` import was the
@@ -1748,13 +1847,22 @@ export default function UnitDetailPage() {
                 <TenancyBackfillFields state={historical} />
               </div>
             )}
+            {leaseIsNew && !isHistorical && canUploadDocs && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={LEASE_DOC_CATEGORIES}
+                defaultCategory="CONTRACT"
+                isDisabled={createLease.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={closeLeaseModal}>Cancel</Button>
             <Button
               color={isHistorical ? 'warning' : 'primary'}
               onPress={handleSaveLease}
-              isLoading={createLease.isPending || updateLease.isPending || backfillTenancy.isPending}
+              isLoading={createLease.isPending || updateLease.isPending || backfillTenancy.isPending || uploadingDealDocs}
               isDisabled={isHistorical && historical.endsInFuture}
             >
               {isHistorical ? 'Save Rental History' : leaseIsNew ? 'Add Lease' : 'Save Changes'}
@@ -1843,6 +1951,11 @@ export default function UnitDetailPage() {
                   <SelectItem key={b.id} textValue={b.name}>{b.name}</SelectItem>
                 ))}
               </Select>
+              <DealCampaignSelect
+                className="sm:col-span-2"
+                value={saleForm.campaignId}
+                onChange={(campaignId) => setSaleForm((f) => ({ ...f, campaignId }))}
+              />
 
               <Input label="Notes" size="sm" value={saleForm.notes} onChange={setSale('notes')} className="sm:col-span-2" />
             </div>
@@ -1853,10 +1966,19 @@ export default function UnitDetailPage() {
                 due on the dates given. Mark them received there once the money is in.
               </p>
             )}
+            {canUploadDocs && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={SALE_DOC_CATEGORIES}
+                defaultCategory="BOOKING_AGREEMENT"
+                isDisabled={createSale.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onPress={() => setSaleModalOpen(false)}>Cancel</Button>
-            <Button color="primary" onPress={handleSaveSale} isLoading={createSale.isPending}>Add Sale</Button>
+            <Button color="primary" onPress={handleSaveSale} isLoading={createSale.isPending || uploadingDealDocs}>Add Sale</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
@@ -1891,10 +2013,12 @@ export default function UnitDetailPage() {
         });
         // Construction and PMs open on the build; everyone else on the overview.
         const fallback: UnitTab = constructionFirst && visible.includes('construction') ? 'construction' : 'overview';
-        const fromUrl = (searchParams.get('tab') ?? HASH_TO_TAB[location.hash.slice(1)]) as UnitTab | undefined;
+        // ?tab=activity and ?tab=history are links from before the two became the Timeline.
+        const rawTab = searchParams.get('tab');
+        const fromUrl = (rawTab === 'activity' || rawTab === 'history' ? 'timeline' : rawTab ?? HASH_TO_TAB[location.hash.slice(1)]) as UnitTab | undefined;
         const tab: UnitTab = fromUrl && visible.includes(fromUrl) ? fromUrl : fallback;
         const TITLES: Record<UnitTab, string> = {
-          overview: 'Overview', construction: 'Construction', activity: 'Activity', history: 'History',
+          overview: 'Overview', construction: 'Construction', timeline: 'Timeline',
           leads: 'Leads', fitout: 'Fit-out', documents: 'Documents',
         };
         return (
@@ -1921,7 +2045,7 @@ export default function UnitDetailPage() {
                         return (
                           <>
                             <Metric label="Sale Price" value={sp != null ? fmt(sp) : null} accent="text-emerald-700" sub={soldPsf ? `$${soldPsf}/sqft` : undefined} />
-                            <Metric label="Buyer" value={closedSale?.buyer || null} />
+                            <Metric label="Buyer" value={closedSale?.buyer || null} text />
                             <Metric label="Closed" value={closedSale?.closingDate ? fmtDate(closedSale.closingDate) : null} />
                           </>
                         );
@@ -2019,7 +2143,10 @@ export default function UnitDetailPage() {
                               {String(liveSale.status).replace(/_/g, ' ')}
                             </Chip>
                           </div>
-                          <SaleGateDocuments saleId={liveSale.id} />
+                          <DealStages scope="sale" id={liveSale.id} canEdit={canEditSale} />
+                          <div className="mt-4 border-t border-gray-100 pt-4">
+                            <SaleGateDocuments saleId={liveSale.id} />
+                          </div>
                         </div>
                       );
                     })()}
@@ -2455,9 +2582,9 @@ export default function UnitDetailPage() {
                     </div>
                   </>
                 )}
-                {t === 'activity' && activitySection}
-                {t === 'history' && (
+                {t === 'timeline' && (
                   <>
+                    {timelineSection}
                     {/* History — full lease + sale timeline, survives the unit changing status
                         (e.g. a past tenant stays visible after the unit is later sold) — with each
                         lease's rent and deposits inside the same card. */}

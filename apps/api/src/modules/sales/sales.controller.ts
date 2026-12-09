@@ -18,7 +18,9 @@ import { UpdateSaleDto } from './dto/update-sale.dto';
 import { BackfillSaleDto } from './dto/backfill-sale.dto';
 import { SettleSaleCancellationDto } from './dto/sale-cancellation.dto';
 import { TransferSaleUnitDto } from './dto/transfer-sale-unit.dto';
-import { AddSalePaymentDto, ApplyPaymentTemplateDto, LogSalePaymentDto, UpdateSalePaymentDto } from './dto/sale-payment.dto';
+import { AddSalePaymentDto, ApplyPaymentTemplateDto, LogSalePaymentDto, SeedEqualPaymentsDto, UpdateSalePaymentDto } from './dto/sale-payment.dto';
+import { UpdateDealEventDto } from '../../common/dto/deal-event.dto';
+import { DealEventService } from '../../common/utils/deal-event.service';
 import { SaleImportCommitDto } from './dto/sale-import-commit.dto';
 import { UserRole } from '@prisma/client';
 import { SalePaymentsService } from './sale-payments.service';
@@ -40,6 +42,7 @@ export class SalesController {
     private unitTransfers: SaleUnitTransferService,
     private importService: SaleImportService,
     private access: ProjectAccessService,
+    private dealEvents: DealEventService,
   ) {}
 
   /** GET /api/sales/forecast?projectId=:id — probability-weighted pipeline forecast */
@@ -106,8 +109,15 @@ export class SalesController {
   @ApiOperation({ summary: 'Create sale (validates unit belongs to project)' })
   // The user id is threaded through so a sale created already-CLOSED stamps its
   // occupancy event with who did it, exactly as closing one through update() does.
-  create(@Body() body: CreateSaleDto, @CurrentUser('sub') userId: string) {
-    return this.service.create(body as any, userId);
+  async create(@Body() body: CreateSaleDto, @CurrentUser('sub') userId: string) {
+    const { closeWithoutPaperwork, payments, ...saleFields } = body;
+    if (payments?.length) {
+      // Checked before the write so a schedule over the price leaves no sale behind.
+      this.salePayments.assertScheduleFitsPrice(payments, saleFields.salePrice);
+    }
+    const sale = await this.service.create(saleFields as any, userId, { skipClosedPaperwork: closeWithoutPaperwork });
+    if (payments?.length) await this.salePayments.seedCustomInstallments(sale.id, payments, userId);
+    return sale;
   }
 
   /**
@@ -192,6 +202,7 @@ export class SalesController {
       refundPaidAt,
       refundReference,
       cancellationNote,
+      closeWithoutPaperwork,
       ...saleFields
     } = body;
     return this.service.update(id, saleFields as any, userId, {
@@ -201,7 +212,7 @@ export class SalesController {
       refundPaidAt,
       refundReference,
       note: cancellationNote,
-    });
+    }, { skipClosedPaperwork: closeWithoutPaperwork });
   }
 
   /** GET /api/sales/:id/cancellation — what became of the money on a cancelled sale. */
@@ -332,6 +343,20 @@ export class SalesController {
     return this.salePayments.applyTemplate(saleId, body.template);
   }
 
+  @Post(':saleId/payments/equal')
+  @RequirePermissions('sales:edit')
+  @ApiOperation({ summary: 'Split the sale price into N equal, undated installments' })
+  seedEqual(@Param('saleId') saleId: string, @Body() body: SeedEqualPaymentsDto) {
+    return this.salePayments.seedEqualInstallments(saleId, body.count);
+  }
+
+  @Delete(':saleId/payments')
+  @RequirePermissions('sales:edit')
+  @ApiOperation({ summary: 'Clear the whole installment schedule (refused if any money is logged)' })
+  clearPayments(@Param('saleId') saleId: string) {
+    return this.salePayments.clearSchedule(saleId);
+  }
+
   // ':paymentId', not ':id' — this controller maps a bare ':id' to a SALE, so an
   // installment id resolved to nothing and ProjectAccessGuard checked no project.
   @Patch('payments/:paymentId')
@@ -347,8 +372,36 @@ export class SalesController {
   @Post('payments/:paymentId/log')
   @RequirePermissions('payment:log')
   @ApiOperation({ summary: 'Log a (partial) payment against an installment' })
-  logPayment(@Param('paymentId') id: string, @Body() body: LogSalePaymentDto) {
-    return this.salePayments.logPayment(id, body.amount);
+  logPayment(
+    @Param('paymentId') id: string,
+    @Body() body: LogSalePaymentDto,
+    @CurrentUser('sub') userId?: string,
+  ) {
+    return this.salePayments.logPayment(id, body, userId);
+  }
+
+  // Three segments, so it can't collide with DELETE payments/:paymentId.
+  @Delete('payments/receipts/:receiptId')
+  @RequirePermissions('payment:log')
+  @ApiOperation({ summary: 'Take back a payment logged by mistake; the installment is recalculated' })
+  removeReceipt(@Param('receiptId') receiptId: string) {
+    return this.salePayments.removeReceipt(receiptId);
+  }
+
+  // ─────── Stage history (December plan, phase 3) ───────
+
+  @Get(':id/events')
+  @RequirePermissions('sales:view')
+  @ApiOperation({ summary: 'Dated stage history of a sale: LOI signed, under contract, closed, cancelled' })
+  listEvents(@Param('id') id: string) {
+    return this.dealEvents.listForSale(id);
+  }
+
+  @Patch('events/:eventId')
+  @RequirePermissions('sales:edit')
+  @ApiOperation({ summary: "Correct a stage's date or note; the sale's matching date follows" })
+  updateEvent(@Param('eventId') eventId: string, @Body() body: UpdateDealEventDto) {
+    return this.dealEvents.updateEvent(eventId, body, 'sale');
   }
 
   @Delete('payments/:paymentId')

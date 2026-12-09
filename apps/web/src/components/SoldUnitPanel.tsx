@@ -3,6 +3,7 @@ import { FiUser, FiDollarSign, FiCalendar, FiEdit2 } from 'react-icons/fi';
 import { fmt, fmtDate } from '../utils/fmt';
 import { useAuthStore } from '../store/authStore';
 import { SalePaymentPanel } from './SalePaymentPanel';
+import { DealStages } from './DealStages';
 import { SaleGateDocuments } from './SaleGateDocuments';
 import { EditSaleDetailsModal } from './EditSaleDetailsModal';
 import { HistoricalRecordControls } from './HistoricalRecordControls';
@@ -126,7 +127,12 @@ export function SoldUnitPanel({ sale }: SoldUnitPanelProps) {
             both" — and the place somebody looking at a sold unit actually asks whether the
             Deed is on file. No stage move is pending here, so nothing is marked required;
             the header chip reads "No documents uploaded" until one is. */}
+        {/* When each stage happened and who recorded it (December plan, phase 3). */}
         <div className="mt-5 border-t border-gray-100 pt-4">
+          <DealStages scope="sale" id={sale.id} canEdit={canEditSale} />
+        </div>
+
+        <div className="mt-4 border-t border-gray-100 pt-4">
           <SaleGateDocuments saleId={sale.id} />
         </div>
 

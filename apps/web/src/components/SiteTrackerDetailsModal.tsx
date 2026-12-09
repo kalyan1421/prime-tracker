@@ -14,8 +14,9 @@
 import { useState } from 'react';
 import {
   Button, Input, Select, SelectItem, Textarea, Chip,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiEdit2, FiUsers } from 'react-icons/fi';
 import {
   useUpdateSiteTracker, useSetUnitAssignees, useAssignableUsers, useCustomOptions,

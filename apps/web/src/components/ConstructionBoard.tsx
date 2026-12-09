@@ -20,9 +20,10 @@
 
 import { useMemo, useRef, useState } from 'react';
 import {
-  Button, Chip, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  Button, Chip, Input, ModalContent, ModalHeader, ModalBody, ModalFooter,
   Select, SelectItem, Textarea, Tooltip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiPlus, FiCalendar, FiUser, FiLayers, FiTrash2, FiEdit2, FiCamera, FiHome,
   FiChevronDown, FiChevronRight,
@@ -33,7 +34,7 @@ import {
   useBuildings, useUnits, useAssignableUsers, useCustomOptions, usePresignedUpload,
 } from '../hooks/useApi';
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
-import { errMsg, fmtDate } from '../utils/fmt';
+import { errMsg, fmtDate, localToday } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, chipColor } from './ui';
 import { wideSelectProps } from './ui';
 
@@ -583,7 +584,7 @@ function UpdatesDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const [content, setContent] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  const [updateDate, setUpdateDate] = useState(new Date().toISOString().slice(0, 10));
+  const [updateDate, setUpdateDate] = useState(localToday);
   const [uploading, setUploading] = useState(false);
 
   if (!task) return null;

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Select, SelectItem,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Select, SelectItem,
   Textarea, Chip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiCalendar, FiClock, FiInfo, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
 import {
   useVisitSlots, useVisitPolicy, useRequestSiteVisit, useRescheduleSiteVisit,
@@ -258,7 +259,7 @@ export function RequestSiteVisitModal({
               </p>
               <p className="text-xs text-gray-600 mt-1">
                 There is nothing to book against them yet. Pick another host, or ask them to
-                publish their hours on the Site Visits page.
+                publish their hours on the Visit Availability page.
               </p>
             </div>
           )}

@@ -9,6 +9,7 @@ import { fmt, fmtDate } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { SiteVisitAttentionCard } from '../components/SiteVisitAttentionCard';
 import { useAuthStore } from '../store/authStore';
+import { builtExpensesNote } from '../utils/budget';
 
 const PHASE_COLORS: Record<string, string> = {
   PRE_DEVELOPMENT: '#805AD5', PERMITTING: '#DD6B20', CONSTRUCTION: '#3182CE',
@@ -96,7 +97,7 @@ export default function DashboardPage() {
           <StatCard
             label="Total Budget"
             value={fmt(d.totalBudget)}
-            helpText={`${d.activeProjects} active projects`}
+            helpText={builtExpensesNote(d.totalExpenses, fmt) ?? `${d.activeProjects} active projects`}
             colorScheme="brand"
             variant="construction"
           />

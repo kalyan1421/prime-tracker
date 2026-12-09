@@ -1,5 +1,5 @@
 import {
-  IsString, IsOptional,
+  IsBoolean, IsString, IsOptional,
   IsNumber, IsPositive, IsDateString, MaxLength, IsEnum, Min, Max,
 } from 'class-validator';
 import { LostReason, SaleBuyerType } from '@prisma/client';
@@ -13,6 +13,16 @@ import { SaleCancellationFieldsDto } from './sale-cancellation.dto';
 // group that also has to be strippable from the body before it reaches Prisma (none of
 // them is a column on Sale), and the controller does that by name from one place.
 export class UpdateSaleDto extends SaleCancellationFieldsDto {
+  /**
+   * Close without the closing paperwork on file (client decision 2026-10-27: the Closed
+   * paperwork is advisory, not a blocker). Honoured ONLY when the target stage is CLOSED —
+   * LOI Signed and Under Contract still require their own documents. The request body is
+   * recorded by the audit interceptor, so the override is on the record. Not a column on
+   * Sale; the controller strips it before Prisma sees it.
+   */
+  @IsOptional() @IsBoolean()
+  closeWithoutPaperwork?: boolean;
+
   @IsOptional() @IsString() @MaxLength(200)
   buyer?: string;
 
@@ -70,6 +80,13 @@ export class UpdateSaleDto extends SaleCancellationFieldsDto {
   // Broker attribution (internal-only). Commission amount is computed server-side on close.
   @IsOptional() @IsString()
   brokerId?: string;
+
+  /**
+   * The one campaign this sale is credited to (December plan, phase 2). Campaign ROI
+   * reads it. Filled from the lead's main campaign when a lead converts. Null clears it.
+   */
+  @IsOptional() @IsString()
+  campaignId?: string | null;
 
   @IsOptional() @IsNumber() @Min(0) @Max(100)
   brokerCommissionPct?: number;

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   Card, CardBody, Button, Select, SelectItem, Textarea, Chip, Tooltip,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiPhone, FiChevronLeft, FiChevronRight, FiPlus } from 'react-icons/fi';
 import { useLeadCalls, useAddLeadActivity } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

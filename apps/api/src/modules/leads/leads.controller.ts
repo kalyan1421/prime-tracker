@@ -3,8 +3,8 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { LeadsService } from './leads.service';
 import {
-  AddLeadActivityDto, AddLeadInterestDto, ConvertLeadDto, CreateLeadDto, LeadCommentDto, UpdateLeadActivityDto,
-  UpdateLeadDto,
+  AddLeadActivityDto, AddLeadInterestDto, BulkTagLeadsDto, ConvertLeadDto, ConvertLeadToLeaseDto, CreateLeadDto,
+  LeadCommentDto, SetLeadTagsDto, UpdateLeadActivityDto, UpdateLeadDto,
 } from './dto/lead.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ProjectAccessGuard } from '../../common/access/project-access.guard';
@@ -89,14 +89,40 @@ export class LeadsController {
     return this.service.create({ ...body, createdBy: userId });
   }
 
+  // No :id here, so ProjectAccessGuard has nothing to resolve: the service checks every
+  // lead against the viewer's project scope instead.
+  @Post('bulk-tags')
+  @RequirePermissions('lead:edit')
+  @ApiOperation({ summary: 'Add campaigns and/or sources to many leads at once (adds only)' })
+  bulkTag(
+    @Body() body: BulkTagLeadsDto,
+    @CurrentUser('sub') userId?: string,
+    @CurrentUser('role') role?: string,
+    @CurrentUser('roles') roles?: string[],
+  ) {
+    return this.service.bulkTag(body, userId && role ? { userId, role, roles } : undefined);
+  }
+
   @Put(':id')
   @RequirePermissions('lead:edit')
   @ApiOperation({ summary: 'Update a lead' })
   update(
     @Param('id') id: string,
     @Body() body: UpdateLeadDto,
+    @CurrentUser('sub') userId: string,
   ) {
-    return this.service.update(id, body);
+    return this.service.update(id, body, userId);
+  }
+
+  @Put(':id/tags')
+  @RequirePermissions('lead:edit')
+  @ApiOperation({ summary: "Replace a lead's campaign and source tags; the main ones are mirrored onto the lead" })
+  setTags(
+    @Param('id') id: string,
+    @Body() body: SetLeadTagsDto,
+    @CurrentUser('sub') userId: string,
+  ) {
+    return this.service.setTags(id, body, userId);
   }
 
   @Delete(':id')
@@ -218,5 +244,16 @@ export class LeadsController {
     @CurrentUser('sub') userId: string,
   ) {
     return this.service.convertToSale(leadId, userId, body);
+  }
+
+  @Post(':id/convert-lease')
+  @RequirePermissions('lead:convert')
+  @ApiOperation({ summary: 'Convert a lead to a lease (credits the lead\'s main campaign and broker)' })
+  convertToLease(
+    @Param('id') leadId: string,
+    @Body() body: ConvertLeadToLeaseDto,
+    @CurrentUser('sub') userId: string,
+  ) {
+    return this.service.convertToLease(leadId, userId, body);
   }
 }

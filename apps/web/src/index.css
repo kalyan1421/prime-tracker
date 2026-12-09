@@ -77,22 +77,36 @@ body {
   }
 }
 
+/* The dialog body's version of the table shade below: a soft shadow at the top or bottom
+   edge while there is more to scroll that way. The white "local" layers scroll with the
+   content and cover each shadow once its end is reached. Set by AppModal. */
+.modal-scroll-shade {
+  background:
+    linear-gradient(#fff 30%, rgb(255 255 255 / 0)) center top / 100% 40px no-repeat local,
+    linear-gradient(rgb(255 255 255 / 0), #fff 70%) center bottom / 100% 40px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0)) center top / 100% 14px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0)) center bottom / 100% 14px no-repeat scroll;
+}
+
 /* Tables that must scroll horizontally on mobile.
-   Wrap as: <div class="responsive-table-wrap"><table>...</table></div>
-   Negative margin lets the table bleed to screen edges instead of being
-   clamped by the page's gutter, giving a few extra pixels of column room. */
+   Wrap as: <div class="responsive-table-wrap"><table>...</table></div> */
 .responsive-table-wrap {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  /* Scroll shadows: a soft shade at whichever edge has columns hidden past it. On a phone
+     the investors, fit-out and admin tables cut a column at the card edge with nothing to
+     say the table scrolls (audit, 9 Dec 2026). The two white covers move with the content
+     ("local") and hide each shade once you reach that end. */
+  background:
+    linear-gradient(to right, #fff 30%, rgb(255 255 255 / 0)) left center / 40px 100% no-repeat local,
+    linear-gradient(to left, #fff 30%, rgb(255 255 255 / 0)) right center / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.22), rgb(0 0 0 / 0)) left center / 18px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.22), rgb(0 0 0 / 0)) right center / 18px 100% no-repeat scroll;
 }
-@media (max-width: 768px) {
-  .responsive-table-wrap {
-    margin-left: -1rem;
-    margin-right: -1rem;
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
-}
+/* No phone bleed. A -1rem margin used to pull the wrapper out to the card edge, which only
+   fits a card body with 1rem padding. Most tables sit in a p-0 body, so the wrapper ran
+   16px past the card: the card clipped the last column ("$6,000,0") and the scroll
+   shadow with it (audit, 9 Dec 2026). */
 
 /* Horizontal scroll strips (tab bars) hide their scrollbar while staying scrollable. */
 .scrollbar-none {
@@ -117,3 +131,15 @@ body {
 .recharts-legend-item-text {
   color: var(--color-gray-700, #364153) !important;
 }
+
+/* ── Select / dropdown text is never cut off ────────────────────────────────
+   HeroUI sizes a Select's popover to its trigger and truncates both the option
+   title and the selected value. In a narrow field (a table cell, a bulk-fix bar)
+   that turns "RRC Phase 2 - Building 7" into "RRC Phase 2 - Bu…" — and every
+   building looks identical. The popover now grows to fit its longest option (capped
+   to the viewport) and option text wraps instead of clipping. The selected value in
+   the trigger wraps too, so what was picked is always fully readable. */
+[data-slot="listbox"] { min-width: max-content; max-width: min(28rem, calc(100vw - 2rem)); }
+[data-slot="listbox"] [data-slot="title"],
+[data-slot="listbox"] [data-slot="description"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+[data-slot="trigger"] [data-slot="value"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }

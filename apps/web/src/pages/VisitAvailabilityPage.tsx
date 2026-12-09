@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Card, CardBody, CardHeader, Button, Select, SelectItem, Input, Chip, Tooltip,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiCalendar, FiPlus, FiTrash2, FiEdit2, FiSlash, FiClock, FiAlertTriangle } from 'react-icons/fi';
 import {
   useVisitAvailability, useCreateAvailability, useCreateAvailabilityBulk, useUpdateAvailability,

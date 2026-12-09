@@ -1,9 +1,10 @@
 import { Fragment } from 'react';
-import { Avatar, Chip, Tooltip } from '@heroui/react';
+import { Avatar, Checkbox, Chip, Tooltip } from '@heroui/react';
 import { FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiPhoneCall } from 'react-icons/fi';
 import { fmtDate } from '../utils/fmt';
 import { followUpDays, type LeadSort, type LeadSortKey } from '../utils/leadSort';
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
+import { campaignTags, leadSources, mainPlusCount } from '../utils/leadTags';
 
 /**
  * The spreadsheet view, added ALONGSIDE the card list rather than replacing it
@@ -25,6 +26,9 @@ export interface LeadsGridProps {
   /** The page owns sorting (it sorts before paginating); the grid only shows and requests it. */
   sort?: LeadSort;
   onSort?: (key: LeadSortKey) => void;
+  /** Select mode for bulk tagging: when given, each row gets a checkbox and a click picks it. */
+  pickedIds?: Set<string>;
+  onTogglePicked?: (id: string) => void;
 }
 
 const TH = 'px-2 py-1.5 text-left text-[11px] font-semibold text-gray-600 whitespace-nowrap';
@@ -49,7 +53,9 @@ const COLUMNS: { label: string; sortKey?: LeadSortKey; align?: 'right' }[] = [
 
 export function LeadsGrid({
   leads, statusToken, statusLabels, sourceLabels, viaLabels, selectedId, onSelect, sort, onSort,
+  pickedIds, onTogglePicked,
 }: LeadsGridProps) {
+  const picking = !!pickedIds && !!onTogglePicked;
   // Group by project — the client's board is one board per project, and an ungrouped
   // 600-row sheet is the flat-list problem this codebase has already fixed once.
   const groups = leads.reduce((acc: Record<string, any[]>, l: any) => {
@@ -68,6 +74,7 @@ export function LeadsGrid({
       <table className="w-full border-collapse">
         <thead className="bg-gray-50 border-b border-gray-200">
           <tr>
+            {picking && <th className={`${TH} w-8`}><span className="sr-only">Select</span></th>}
             {COLUMNS.map((col) => {
               const active = !!col.sortKey && sort?.key === col.sortKey;
               const right = col.align === 'right' ? 'text-right' : '';
@@ -105,7 +112,7 @@ export function LeadsGrid({
                 className="bg-gray-50/70 border-y border-gray-200 cursor-pointer hover:bg-gray-100"
                 onClick={() => toggle(name, isExpanded(name, true))}
               >
-                <td colSpan={11} className="px-2 py-1.5">
+                <td colSpan={COLUMNS.length + (picking ? 1 : 0)} className="px-2 py-1.5">
                   <span className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-700">
                     {isExpanded(name, true)
                       ? <FiChevronDown className="w-3 h-3" aria-hidden="true" />
@@ -121,12 +128,24 @@ export function LeadsGrid({
                 return (
                   <tr
                     key={lead.id}
-                    onClick={() => onSelect(lead)}
+                    onClick={() => (picking ? onTogglePicked!(lead.id) : onSelect(lead))}
                     className={`border-b border-gray-100 cursor-pointer hover:bg-blue-50/40 ${
-                      selectedId === lead.id ? 'bg-blue-50' : ''
+                      (picking ? pickedIds!.has(lead.id) : selectedId === lead.id) ? 'bg-blue-50' : ''
                     }`}
                   >
-                    <td className={`${TD} font-medium text-gray-900 max-w-[14rem] truncate`}>
+                    {picking && (
+                      <td className={`${TD} w-8`} onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          size="sm"
+                          isSelected={pickedIds!.has(lead.id)}
+                          onValueChange={() => onTogglePicked!(lead.id)}
+                          aria-label={`Select ${lead.name || 'unnamed lead'}`}
+                        />
+                      </td>
+                    )}
+                    {/* Truncated cells carry the full value as a title (UI audit, 8 Dec 2026):
+                        a long name, email or campaign was cut with no way to read it. */}
+                    <td className={`${TD} font-medium text-gray-900 max-w-[14rem] truncate`} title={lead.name || undefined}>
                       {lead.name || <span className="italic text-gray-500 font-normal">Unnamed</span>}
                     </td>
                     <td className={TD}>
@@ -139,7 +158,16 @@ export function LeadsGrid({
                         </Tooltip>
                       ) : <span className="text-gray-500">—</span>}
                     </td>
-                    <td className={TD}>{sourceLabels[lead.source] || lead.source}</td>
+                    {(() => {
+                      // Main source, and how many others the lead is tagged with.
+                      const names = leadSources(lead).map((src) => sourceLabels[src] || src);
+                      const { main, more } = mainPlusCount(names);
+                      return (
+                        <td className={TD} title={more ? names.join(', ') : undefined}>
+                          {main}{more > 0 && <span className="text-gray-500 tabular-nums"> +{more}</span>}
+                        </td>
+                      );
+                    })()}
                     <td className={TD}>
                       {lead.via
                         ? <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-medium">
@@ -158,7 +186,10 @@ export function LeadsGrid({
                         </span>
                       )}
                     </td>
-                    <td className={`${TD} max-w-[12rem] truncate`}>
+                    <td
+                      className={`${TD} max-w-[12rem] truncate`}
+                      title={[lead.phone, lead.email].filter(Boolean).join(' · ') || undefined}
+                    >
                       {lead.phone || lead.email || <span className="text-gray-500">—</span>}
                     </td>
                     <td className={TD}>
@@ -167,16 +198,28 @@ export function LeadsGrid({
                         {statusLabels[lead.status] || String(lead.status).replace('_', ' ')}
                       </span>
                     </td>
-                    <td className={TD}>
+                    <td
+                      className={`${TD} max-w-[12rem] truncate`}
+                      title={lead.unit ? `Unit ${lead.unit.unitNumber}` : lead.building?.name || undefined}
+                    >
                       {lead.unit ? `Unit ${lead.unit.unitNumber}`
                         : lead.building ? lead.building.name
                         : <span className="text-gray-500">—</span>}
                     </td>
-                    <td className={`${TD} max-w-[10rem] truncate`}>
-                      {lead.campaign
-                        ? <Chip size="sm" variant="flat" color="warning">{lead.campaign.name}</Chip>
-                        : <span className="text-gray-500">—</span>}
-                    </td>
+                    {(() => {
+                      const names = campaignTags(lead).map((tg) => tg.campaign?.name).filter(Boolean) as string[];
+                      const { main, more } = mainPlusCount(names);
+                      return (
+                        <td className={`${TD} max-w-[12rem]`} title={names.join(', ') || undefined}>
+                          {main ? (
+                            <span className="inline-flex items-center gap-1 max-w-full">
+                              <Chip size="sm" variant="flat" color="warning" classNames={{ base: 'max-w-[9rem]', content: 'truncate' }}>{main}</Chip>
+                              {more > 0 && <span className="text-[11px] text-gray-600 tabular-nums">+{more}</span>}
+                            </span>
+                          ) : <span className="text-gray-500">—</span>}
+                        </td>
+                      );
+                    })()}
                     <td className={`${TD} text-right`}>
                       {lead.callCount > 0 ? (
                         <Tooltip content={lead.lastCall

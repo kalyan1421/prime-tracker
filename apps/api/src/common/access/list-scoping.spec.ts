@@ -72,8 +72,8 @@ const optionalProjectIdRoutes: Array<{
   const kpi = { getLatest: fn(null), getHistory: fn() };
 
   const d = new DocumentsController(docs as any, {} as any, {} as any, access);
-  const s = new SalesController(sales as any, forecast as any, {} as any, {} as any, {} as any, access);
-  const l = new LeasesController(leases as any, {} as any, {} as any, {} as any, {} as any, access);
+  const s = new SalesController(sales as any, forecast as any, {} as any, {} as any, {} as any, access, {} as any);
+  const l = new LeasesController(leases as any, {} as any, {} as any, {} as any, {} as any, access, {} as any);
   const c = new ContractsController(contracts as any, access);
   const lo = new LoansController(loans as any, {} as any, access);
   const br = new BudgetRevisionController(revisions as any, access);
@@ -137,7 +137,7 @@ describe.each(optionalProjectIdRoutes)('$route', ({ call, received }) => {
 describe('cross-project endpoints', () => {
   it('GET /sales/receivables — scoped to member projects', async () => {
     const salePayments = { receivables: fn() };
-    const s = new SalesController({} as any, {} as any, salePayments as any, {} as any, {} as any, access);
+    const s = new SalesController({} as any, {} as any, salePayments as any, {} as any, {} as any, access, {} as any);
     await s.receivables(PM);
     expect(salePayments.receivables).toHaveBeenCalledWith(4, MEMBER);
     await s.receivables(FINANCE, '8');

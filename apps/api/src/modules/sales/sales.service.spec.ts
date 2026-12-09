@@ -109,6 +109,9 @@ const mockAudit = { log: jest.fn().mockResolvedValue(undefined) };
 // leases spec: the delete-gate tests below assert against mockPrisma.historicalRecordDeletion.
 const mockHistoricalDeletions = new HistoricalDeletionService(mockPrisma as any);
 
+// Stage history (phase 3) is covered by deal-event.service.spec; here it only has to exist.
+const mockDealEvents = { recordSaleChange: jest.fn() };
+
 function makeService() {
   return new SalesService(
     mockPrisma as any,
@@ -119,6 +122,7 @@ function makeService() {
     mockCommissionInstallments as any,
     mockHistoricalDeletions as any,
     mockAudit as any,
+    mockDealEvents as any,
   );
 }
 
@@ -450,6 +454,23 @@ describe('SalesService — stage document gate (S6/D1)', () => {
     expect(mockPrisma.sale.updateMany).not.toHaveBeenCalled();
   });
 
+  it('closes WITHOUT the paperwork when the user confirmed (advisory gate, 2026-10-27)', async () => {
+    saleIn('UNDER_CONTRACT');
+    attached(); // nothing on file
+
+    await service.update('s1', { status: 'CLOSED' } as any, undefined, undefined, { skipClosedPaperwork: true });
+    expect(mockPrisma.sale.updateMany).toHaveBeenCalled();
+  });
+
+  it('the paperwork waiver covers Closed only — Under Contract still needs its Booking Agreement', async () => {
+    saleIn('LOI_SIGNED');
+    attached();
+
+    await expect(
+      service.update('s1', { status: 'UNDER_CONTRACT' } as any, undefined, undefined, { skipClosedPaperwork: true }),
+    ).rejects.toThrow(/cannot move to Under Contract/);
+  });
+
   it('allows Closed once all three closing documents are attached', async () => {
     saleIn('UNDER_CONTRACT');
     attached('DEED', 'NOC', 'POSSESSION_CERTIFICATE');
@@ -575,6 +596,15 @@ describe('SalesService.create — a sale born CLOSED (2026-08-25)', () => {
     expect(mockPrisma.sale.create).not.toHaveBeenCalled();
   });
 
+  it('can be created already closed when the paperwork is waived', async () => {
+    const created: any = await service.create(
+      { projectId: 'pr1', unitId: 'u1', buyer: 'B', salePrice: 100, status: 'CLOSED' } as any,
+      undefined,
+      { skipClosedPaperwork: true },
+    );
+    expect(created.status).toBe('CLOSED');
+  });
+
   it('says how to actually get there', async () => {
     await expect(
       service.create({ projectId: 'pr1', unitId: 'u1', buyer: 'B', salePrice: 100, status: 'CLOSED' } as any),
@@ -668,6 +698,31 @@ describe('SalesService — broker commission on close', () => {
 
     expect(mockPrisma.sale.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 30000 }) }),
+    );
+  });
+
+  it("uses the broker's rate at this property before their default rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale());
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.broker.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ projectRates: { where: { projectId: 'pr1' }, select: { ratePct: true } } }),
+    }));
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 30000 }) }),
+    );
+  });
+
+  it("lets the sale's own % win over the broker's property rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale({ brokerCommissionPct: 1 }));
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 10000 }) }),
     );
   });
 
@@ -1748,12 +1803,12 @@ describe('SalesService.backfillSale', () => {
     mockLeases.endTenancyWithin.mockResolvedValue({});
   });
 
-  it('refuses a closing date in the future', async () => {
+  it('saves a future closing date as given', async () => {
     const future = new Date();
     future.setFullYear(future.getFullYear() + 1);
-    await expect(
-      service.backfillSale({ ...PAST_SALE, closingDate: future.toISOString() } as any, 'user-1'),
-    ).rejects.toThrow(/has not closed yet/);
+    await service.backfillSale({ ...PAST_SALE, closingDate: future.toISOString() } as any, 'user-1');
+    const data = mockPrisma.sale.create.mock.calls[0][0].data;
+    expect(data.closingDate.toISOString().slice(0, 10)).toBe(future.toISOString().slice(0, 10));
   });
 
   // Unlike a lease, a sale carries no date range, so there is no exclusion constraint in

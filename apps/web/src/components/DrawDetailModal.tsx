@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Button, Chip, Tabs, Tab, Textarea, Input, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiSend, FiCheckCircle, FiXCircle, FiArrowRight, FiCornerUpLeft } from 'react-icons/fi';
 import { DrawApprovalStepper, type DrawApprovalStep } from './DrawApprovalStepper';
 import { DocumentChecklist, type DrawDocType, type ChecklistItem, type AttachedDocument } from './DocumentChecklist';

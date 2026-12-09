@@ -21,15 +21,28 @@ import { ConstructionTemplateEditor } from '../components/ConstructionTemplateEd
 import { InteriorPanel } from '../components/InteriorPanel';
 
 // Unit status palette — re-uses the dashboard's status semantics so users only learn one.
+// One shade stronger than before, and every tile now carries its status word: the grid
+// read status from pale colour alone, against a tiny legend (UI audit, 8 Dec 2026).
 const STATUS_FILL: Record<string, string> = {
-  AVAILABLE:           'bg-emerald-100 text-emerald-700 hover:bg-emerald-200',
-  UNDER_CONTRACT:      'bg-indigo-100 text-indigo-700 hover:bg-indigo-200',
-  LEASED:              'bg-blue-100 text-blue-700 hover:bg-blue-200',
-  LEASE_PENDING:       'bg-sky-100 text-sky-700 hover:bg-sky-200',
-  SOLD:                'bg-violet-100 text-violet-700 hover:bg-violet-200',
-  OCCUPIED:            'bg-amber-100 text-amber-700 hover:bg-amber-200',
-  UNDER_CONSTRUCTION:  'bg-orange-100 text-orange-700 hover:bg-orange-200',
+  AVAILABLE:           'bg-emerald-200 text-emerald-900 hover:bg-emerald-300',
+  UNDER_CONTRACT:      'bg-indigo-200 text-indigo-900 hover:bg-indigo-300',
+  LEASED:              'bg-blue-200 text-blue-900 hover:bg-blue-300',
+  LEASE_PENDING:       'bg-sky-200 text-sky-900 hover:bg-sky-300',
+  SOLD:                'bg-violet-200 text-violet-900 hover:bg-violet-300',
+  OCCUPIED:            'bg-amber-200 text-amber-900 hover:bg-amber-300',
+  UNDER_CONSTRUCTION:  'bg-orange-200 text-orange-900 hover:bg-orange-300',
 };
+
+const STATUS_WORD: Record<string, string> = {
+  AVAILABLE: 'Available',
+  UNDER_CONTRACT: 'Under contract',
+  LEASED: 'Leased',
+  LEASE_PENDING: 'Lease pending',
+  SOLD: 'Sold',
+  OCCUPIED: 'Occupied',
+  UNDER_CONSTRUCTION: 'Under construction',
+};
+const statusWord = (s: string) => STATUS_WORD[s] ?? s.replace(/_/g, ' ').toLowerCase();
 
 /**
  * Document categories offered on a building.
@@ -143,9 +156,23 @@ export default function BuildingDetailPage() {
   const occupancyPct = totalUnits > 0 ? Math.round((occupied / totalUnits) * 100) : 0;
   const sold = byStatus.SOLD ?? 0;
   const available = byStatus.AVAILABLE ?? 0;
+  // Every status gets a count, so the line adds up to the total. Listing only sold, leased
+  // and available read "0 sold · 8 leased · 5 available" for 17 units (audit, 9 Dec 2026).
+  const otherStatuses = Object.entries(byStatus)
+    .filter(([s]) => !['SOLD', 'LEASED', 'OCCUPIED', 'AVAILABLE'].includes(s))
+    .map(([s, n]) => `${n} ${s.toLowerCase().replace(/_/g, ' ')}`);
+  const unitsHelp = [`${sold} sold`, `${occupied} leased`, `${available} available`, ...otherStatuses].join(' · ');
 
   const activeLeases = leases.filter((l: any) => l.status === 'ACTIVE');
   const monthlyRent = activeLeases.reduce((s: number, l: any) => s + Number(l.monthlyRent ?? 0), 0);
+  // "5 active leases" beside "8 leased" was unexplained (audit, 9 Dec 2026): unit status is
+  // set by hand, and three units were marked Leased with no lease on record. Say so.
+  const unitsWithLease = new Set(activeLeases.map((l: any) => l.unitId).filter(Boolean));
+  // A whole-building lease has no unitId and covers its units, so the count means nothing then.
+  const leasedNoLease = activeLeases.some((l: any) => !l.unitId) ? 0 : units.filter((u: any) =>
+    (u.status === 'LEASED' || u.status === 'OCCUPIED') && !unitsWithLease.has(u.id)).length;
+  const leaseHelp = `${activeLeases.length} active lease${activeLeases.length === 1 ? '' : 's'}`
+    + (leasedNoLease ? ` · ${leasedNoLease} leased unit${leasedNoLease === 1 ? ' has' : 's have'} none` : '');
 
   const loanBalance = loans.reduce((s: number, l: any) => s + Number(l.currentBalance ?? l.principalAmt ?? 0), 0);
 
@@ -207,10 +234,10 @@ export default function BuildingDetailPage() {
           simply because useLeases/useLoans never fire, not because there's nothing
           there. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Units" value={`${occupied + sold}/${totalUnits}`} helpText={`${sold} sold · ${occupied} leased · ${available} available`} />
+        <StatCard label="Units" value={`${occupied + sold}/${totalUnits}`} helpText={unitsHelp} />
         <StatCard label="Occupancy" value={`${occupancyPct}%`} colorScheme={occupancyPct >= 80 ? 'success' : occupancyPct >= 50 ? 'warning' : 'danger'} />
         {canViewLeases && (
-          <StatCard label="Monthly rent" value={fmtMoney(monthlyRent)} helpText={`${activeLeases.length} active lease${activeLeases.length === 1 ? '' : 's'}`} />
+          <StatCard label="Monthly rent" value={fmtMoney(monthlyRent)} helpText={leaseHelp} />
         )}
         {canViewLoans && (
           <StatCard label="Loan balance" value={loanBalance > 0 ? fmtMoney(loanBalance) : '—'} helpText={`${loans.length} loan${loans.length === 1 ? '' : 's'}`} />
@@ -295,11 +322,12 @@ export default function BuildingDetailPage() {
                 </Button>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-gray-500">
-              {['AVAILABLE', 'LEASED', 'SOLD', 'OCCUPIED', 'UNDER_CONSTRUCTION'].map((s) => (
+            {/* Only the statuses this building's units are actually in. */}
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-gray-600">
+              {Object.keys(STATUS_FILL).filter((s) => units.some((u: any) => u.status === s)).map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
-                  <span className={`inline-block w-2 h-2 rounded-sm ${STATUS_FILL[s]?.split(' ')[0] ?? 'bg-gray-200'}`} />
-                  {s.replace('_', ' ').toLowerCase()}
+                  <span className={`inline-block w-2.5 h-2.5 rounded-sm ${STATUS_FILL[s].split(' ')[0]}`} aria-hidden />
+                  {statusWord(s)}
                 </span>
               ))}
             </div>
@@ -316,17 +344,18 @@ export default function BuildingDetailPage() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
                 {units.map((u: any) => {
-                  const klass = STATUS_FILL[u.status] ?? 'bg-gray-100 text-gray-700';
+                  const klass = STATUS_FILL[u.status] ?? 'bg-gray-200 text-gray-900';
                   return (
-                    <Tooltip key={u.id} content={`Unit ${u.unitNumber} · ${u.status.replace('_', ' ')}${u.sqft ? ` · ${u.sqft} sqft` : ''}`}>
+                    <Tooltip key={u.id} content={`Unit ${u.unitNumber} · ${statusWord(u.status)}${u.sqft ? ` · ${u.sqft} sqft` : ''}`}>
                       <Link
                         to={`/projects/${projectId}/units/${u.id}`}
-                        className={`block aspect-square rounded text-[11px] font-medium flex items-center justify-center transition-colors ${klass}`}
-                        aria-label={`Unit ${u.unitNumber}, ${u.status}`}
+                        className={`flex min-w-0 flex-col items-center justify-center rounded px-1 py-2 text-center transition-colors ${klass}`}
+                        aria-label={`Unit ${u.unitNumber}, ${statusWord(u.status)}`}
                       >
-                        {u.unitNumber}
+                        <span className="text-xs font-semibold tabular-nums">{u.unitNumber}</span>
+                        <span className="w-full truncate text-[11px] leading-tight">{statusWord(u.status)}</span>
                       </Link>
                     </Tooltip>
                   );

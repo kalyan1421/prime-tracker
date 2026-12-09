@@ -5,6 +5,7 @@ import { SalePaymentsService } from './sale-payments.service';
 const mockPrisma: any = {
   sale: { findFirst: jest.fn() },
   salePayment: {
+    deleteMany: jest.fn(),
     findMany: jest.fn(),
     findFirst: jest.fn(),
     findUnique: jest.fn(),
@@ -13,6 +14,14 @@ const mockPrisma: any = {
     updateMany: jest.fn(),
     delete: jest.fn(),
     count: jest.fn(),
+    aggregate: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
+  },
+  salePaymentReceipt: {
+    create: jest.fn(),
+    findFirst: jest.fn(),
+    findUnique: jest.fn(),
+    delete: jest.fn(),
     aggregate: jest.fn(),
   },
   // Supports both the array form (templates) and the callback form (logPayment).
@@ -33,6 +42,74 @@ describe('SalePaymentsService', () => {
     service = makeService();
   });
 
+  describe('seedEqualInstallments', () => {
+    beforeEach(() => {
+      mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 1000 });
+      mockPrisma.salePayment.count.mockResolvedValue(0);
+      mockPrisma.salePayment.create.mockImplementation((a: any) => Promise.resolve(a.data));
+    });
+
+    it('splits the price into N undated parts that sum to it exactly', async () => {
+      mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 100 });
+      const rows: any[] = await service.seedEqualInstallments('s1', 3);
+      expect(rows.map((r) => r.amount)).toEqual([33.33, 33.33, 33.34]);
+      expect(rows.reduce((s, r) => s + r.amount, 0)).toBeCloseTo(100, 2);
+      expect(rows.every((r) => r.trigger === 'FIXED_DATE' && r.dueDate === undefined)).toBe(true);
+    });
+
+    it('refuses a count outside 1-60, a missing price, and an existing schedule', async () => {
+      await expect(service.seedEqualInstallments('s1', 0)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.seedEqualInstallments('s1', 61)).rejects.toBeInstanceOf(BadRequestException);
+      mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: null });
+      await expect(service.seedEqualInstallments('s1', 2)).rejects.toBeInstanceOf(BadRequestException);
+      mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 1000 });
+      mockPrisma.salePayment.count.mockResolvedValue(2);
+      await expect(service.seedEqualInstallments('s1', 2)).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('seedCustomInstallments — partial schedule', () => {
+    beforeEach(() => {
+      mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 1000 });
+      mockPrisma.salePayment.count.mockResolvedValue(0);
+      mockPrisma.salePayment.create.mockImplementation((a: any) => Promise.resolve(a.data));
+    });
+
+    it('keeps the uncovered remainder as a pending, undated Balance installment', async () => {
+      const rows: any[] = await service.seedCustomInstallments('s1', [{ label: 'First', amount: 400, received: true }]);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toEqual(expect.objectContaining({ amount: 400, paidAmount: 400, status: 'PAID' }));
+      expect(rows[1]).toEqual(expect.objectContaining({ label: 'Balance', amount: 600, dueDate: null }));
+      expect(rows[1].status).toBeUndefined(); // column default SCHEDULED
+    });
+
+    it('adds no Balance row when the schedule covers the price', async () => {
+      const rows: any[] = await service.seedCustomInstallments('s1', [{ label: 'All', amount: 1000 }]);
+      expect(rows).toHaveLength(1);
+    });
+
+    it('refuses a schedule over the price, but not one under it', () => {
+      expect(() => service.assertScheduleFitsPrice([{ amount: 1001 }], 1000)).toThrow(/more than the sale price/);
+      expect(() => service.assertScheduleFitsPrice([{ amount: 400 }], 1000)).not.toThrow();
+    });
+  });
+
+  describe('clearSchedule', () => {
+    beforeEach(() => mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 1000 }));
+
+    it('removes every installment when nothing has been collected', async () => {
+      mockPrisma.salePayment.count.mockResolvedValue(0);
+      mockPrisma.salePayment.deleteMany.mockResolvedValue({ count: 3 });
+      await expect(service.clearSchedule('s1')).resolves.toEqual({ removed: 3 });
+    });
+
+    it('refuses once money is logged against any installment', async () => {
+      mockPrisma.salePayment.count.mockResolvedValue(1);
+      await expect(service.clearSchedule('s1')).rejects.toThrow(/money logged/);
+      expect(mockPrisma.salePayment.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('addPayment', () => {
     it('throws when the sale does not exist', async () => {
       mockPrisma.sale.findFirst.mockResolvedValue(null);
@@ -48,11 +125,14 @@ describe('SalePaymentsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('requires a dueDate for FIXED_DATE installments', async () => {
+    it('accepts a FIXED_DATE installment with no dueDate (stored undated)', async () => {
       mockPrisma.sale.findFirst.mockResolvedValue({ id: 's1', salePrice: 1000 });
-      await expect(
-        service.addPayment('s1', { label: 'Slab', amount: 100, trigger: 'FIXED_DATE' }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      mockPrisma.salePayment.findFirst.mockResolvedValue(null);
+      mockPrisma.salePayment.create.mockResolvedValue({ id: 'p1' });
+      await service.addPayment('s1', { label: 'Slab', amount: 100, trigger: 'FIXED_DATE' });
+      expect(mockPrisma.salePayment.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ dueDate: null }) }),
+      );
     });
 
     it('computes amount from percentOfPrice when no explicit amount is given', async () => {
@@ -98,7 +178,7 @@ describe('SalePaymentsService', () => {
         .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 0, status: 'DUE' })
         .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 400, status: 'PARTIALLY_PAID', paidAt: null });
       mockPrisma.salePayment.updateMany.mockResolvedValue({ count: 1 });
-      const res: any = await service.logPayment('p1', 400);
+      const res: any = await service.logPayment('p1', { amount: 400 });
       expect(res.status).toBe('PARTIALLY_PAID');
       expect(Number(res.paidAmount)).toBe(400);
       expect(res.paidAt).toBeNull();
@@ -113,26 +193,91 @@ describe('SalePaymentsService', () => {
         .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 600, status: 'PARTIALLY_PAID' })
         .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 1000, status: 'PAID', paidAt: new Date() });
       mockPrisma.salePayment.updateMany.mockResolvedValue({ count: 1 });
-      const res: any = await service.logPayment('p1', 400);
+      const res: any = await service.logPayment('p1', { amount: 400 });
       expect(res.status).toBe('PAID');
       expect(Number(res.paidAmount)).toBe(1000);
       expect(res.paidAt).toBeInstanceOf(Date);
     });
 
     it('rejects a non-positive payment', async () => {
-      await expect(service.logPayment('p1', 0)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.logPayment('p1', { amount: 0 })).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('rejects overpayment beyond the outstanding balance', async () => {
       mockPrisma.salePayment.findUnique.mockResolvedValue({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 800, status: 'PARTIALLY_PAID' });
-      await expect(service.logPayment('p1', 500)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.logPayment('p1', { amount: 500 })).rejects.toBeInstanceOf(BadRequestException);
       expect(mockPrisma.salePayment.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects logging against an already-settled (PAID) installment', async () => {
       mockPrisma.salePayment.findUnique.mockResolvedValue({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 1000, status: 'PAID' });
-      await expect(service.logPayment('p1', 100)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.logPayment('p1', { amount: 100 })).rejects.toBeInstanceOf(BadRequestException);
       expect(mockPrisma.salePayment.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('payment receipts (phase 3)', () => {
+    it('records a back-dated receipt with method and reference, and dates the settlement from it', async () => {
+      mockPrisma.salePayment.findUnique
+        .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 600, status: 'PARTIALLY_PAID' })
+        .mockResolvedValueOnce({ id: 'p1', saleId: 's1', amount: 1000, paidAmount: 1000, status: 'PAID' });
+      mockPrisma.salePayment.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.salePaymentReceipt.findFirst.mockResolvedValue({ paidAt: new Date('2026-11-02T12:00:00.000Z') });
+
+      await service.logPayment('p1', { amount: 400, paidAt: '2026-11-02', method: 'WIRE', reference: ' FT123 ' }, 'u1');
+
+      expect(mockPrisma.salePaymentReceipt.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          salePaymentId: 'p1', saleId: 's1', amount: 400, method: 'WIRE', reference: 'FT123', recordedById: 'u1',
+          paidAt: new Date('2026-11-02T12:00:00.000Z'),
+        }),
+      });
+      expect(mockPrisma.salePayment.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'PAID', paidAt: new Date('2026-11-02T12:00:00.000Z') }),
+      }));
+    });
+
+    it('refuses a payment dated in the future', async () => {
+      const next = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+      await expect(service.logPayment('p1', { amount: 100, paidAt: next })).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.salePaymentReceipt.create).not.toHaveBeenCalled();
+    });
+
+    it('rebuilds the installment from the receipts left when one is taken back', async () => {
+      mockPrisma.salePaymentReceipt.findUnique.mockResolvedValue({ id: 'r2', salePaymentId: 'p1', sale: { status: 'UNDER_CONTRACT' } });
+      mockPrisma.salePayment.findUniqueOrThrow.mockResolvedValue({
+        id: 'p1', amount: 1000, status: 'PAID', dueDate: new Date('2030-01-01'), effectiveDueDate: null,
+      });
+      mockPrisma.salePaymentReceipt.aggregate.mockResolvedValue({ _sum: { amount: 600 } });
+
+      await service.removeReceipt('r2');
+
+      expect(mockPrisma.salePaymentReceipt.delete).toHaveBeenCalledWith({ where: { id: 'r2' } });
+      expect(mockPrisma.salePayment.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: expect.objectContaining({ status: 'PARTIALLY_PAID', paidAt: null }),
+      });
+      expect(Number(mockPrisma.salePayment.update.mock.calls[0][0].data.paidAmount)).toBe(600);
+    });
+
+    it('marks an emptied installment overdue when its due date has passed', async () => {
+      mockPrisma.salePaymentReceipt.findUnique.mockResolvedValue({ id: 'r1', salePaymentId: 'p1', sale: { status: 'CLOSED' } });
+      mockPrisma.salePayment.findUniqueOrThrow.mockResolvedValue({
+        id: 'p1', amount: 1000, status: 'PAID', dueDate: new Date('2026-01-01'), effectiveDueDate: null,
+      });
+      mockPrisma.salePaymentReceipt.aggregate.mockResolvedValue({ _sum: { amount: null } });
+
+      await service.removeReceipt('r1');
+
+      expect(mockPrisma.salePayment.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'OVERDUE', paidAt: null }),
+      }));
+    });
+
+    it('will not take back money on a cancelled sale: the refund record settled against it', async () => {
+      mockPrisma.salePaymentReceipt.findUnique.mockResolvedValue({ id: 'r1', salePaymentId: 'p1', sale: { status: 'CANCELLED' } });
+      await expect(service.removeReceipt('r1')).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.salePaymentReceipt.delete).not.toHaveBeenCalled();
     });
   });
 
@@ -255,7 +400,7 @@ describe('SalePaymentsService', () => {
         id: 'p1', saleId: 's1', amount: 1000, paidAmount: 0, status: 'CANCELLED',
       });
 
-      await expect(service.logPayment('p1', 100)).rejects.toThrow(/cancelled with its sale/);
+      await expect(service.logPayment('p1', { amount: 100 })).rejects.toThrow(/cancelled with its sale/);
       expect(mockPrisma.salePayment.updateMany).not.toHaveBeenCalled();
     });
   });

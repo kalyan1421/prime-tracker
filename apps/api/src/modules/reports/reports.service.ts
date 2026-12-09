@@ -4,6 +4,7 @@ import { EncryptionService } from '../../common/encryption/encryption.service';
 import { UnitStatusEventService } from '../../common/utils/unit-status-event.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { fitOutBudget, lineValue } from '../interior/interior-budget';
+import { projectBudgetFigures } from '../budgets/project-budget';
 
 /** Same shape LeadsService/DashboardService thread through for project scoping. */
 type Viewer = { userId: string; role: string; roles?: string[] } | undefined;
@@ -21,7 +22,7 @@ const INTERIOR_PHASES = [
 
 /** Where an interior project's committed value came from — so Finance can judge the number. */
 // SCOPE_ITEMS is the draft estimate's live total (scope items ARE the estimate lines).
-type CommitmentBasis = 'LOCKED_ESTIMATE' | 'PER_SQFT' | 'CONTRACT_VALUE' | 'SCOPE_ITEMS' | 'NONE';
+type CommitmentBasis = 'TOTAL_BUDGET' | 'LOCKED_ESTIMATE' | 'PER_SQFT' | 'CONTRACT_VALUE' | 'SCOPE_ITEMS' | 'NONE';
 
 @Injectable()
 export class ReportsService {
@@ -75,17 +76,21 @@ export class ReportsService {
     });
 
     let totalInvestment = 0;
+    let totalBudget = 0;
     let totalActuals = 0;
+    let totalExpenses = 0;
     let totalInteriorActuals = 0;
     let totalCommitted = 0;
     let closedSalesRevenue = 0;
     let annualRentRevenue = 0;
 
     const projectRows = projects.map((p) => {
-      const budget = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
-      const actuals = p.actuals
+      const linesTotal = p.budgetLines.reduce((s, b) => s + Number(b.revisedAmt ?? b.baselineAmt), 0);
+      const constructionActuals = p.actuals
         .filter((a) => a.interiorProjectId === null)
         .reduce((s, a) => s + Number(a.amount), 0);
+      // Approved budget first; a built project's spend is an expense (projectBudgetFigures).
+      const { budget, budgetActuals: actuals, expenses } = projectBudgetFigures(p, linesTotal, constructionActuals);
       const interiorActuals = p.actuals
         .filter((a) => a.interiorProjectId !== null)
         .reduce((s, a) => s + Number(a.amount), 0);
@@ -102,8 +107,11 @@ export class ReportsService {
       const monthlyRent = activeLeases.reduce((s, l) => s + Number(l.monthlyRent), 0);
       const occupancy = totalUnits > 0 ? ((soldUnits + leasedUnits) / totalUnits) * 100 : 0;
 
-      totalInvestment += budget;
+      // Investment: what a project is budgeted to cost, or for a built one what it did cost.
+      totalInvestment += budget + expenses;
+      totalBudget += budget;
       totalActuals += actuals;
+      totalExpenses += expenses;
       totalInteriorActuals += interiorActuals;
       totalCommitted += committed;
       closedSalesRevenue += salesRev;
@@ -116,6 +124,9 @@ export class ReportsService {
         phase: p.phase,
         budget,
         actuals,
+        alreadyBuilt: p.alreadyBuilt,
+        /** A built project's spend — its expenses. Its budget, actuals and variance are 0. */
+        expenses,
         /** Isolated TI spend — shown alongside, never added into `actuals` or `variance`. */
         interiorActuals,
         variance: budget - actuals,
@@ -128,6 +139,11 @@ export class ReportsService {
     });
 
     const totalRevenue = closedSalesRevenue + annualRentRevenue;
+    // Total Investment is each project's budget (approved budget first, then lines), or a
+    // built project's spend. It used to add budget lines only, so a project with an
+    // approved budget and no lines counted as $0 and ROI read 22269.4% (second screen
+    // audit, 9 Dec 2026).
+    //
     // ROI is measured against Total Investment (the budget figure), not Total Actuals —
     // they're two different denominators shown as separate KPI cards on the same screen,
     // and computing ROI against actuals while labeling the card "vs investment" produced
@@ -146,7 +162,11 @@ export class ReportsService {
     return {
       kpis: {
         totalInvestment,
+        /** Budgets of projects not marked built — pairs with totalActuals. */
+        totalBudget,
         totalActuals,
+        /** Spend on projects marked already built — part of totalInvestment, not totalActuals. */
+        totalExpenses,
         /** Isolated TI spend across the portfolio — a separate line, not part of totalActuals. */
         totalInteriorActuals,
         totalCommitted,
@@ -881,6 +901,7 @@ export class ReportsService {
     ratePerSqft: unknown;
     area: unknown;
     contractValue: unknown;
+    totalBudget?: unknown;
     scopeItems: Array<{ total: unknown; quantity?: unknown; unitPrice?: unknown }>;
     budgetSnapshot?: Array<{ amount: unknown }>;
     changeOrders?: Array<{ amount: unknown }>;
@@ -892,6 +913,7 @@ export class ReportsService {
       status: ip.status, estimateStatus: ip.estimateStatus, revised,
       estimateTotal: ip.scopeItems.reduce((t, l) => t + lineValue(l), 0),
       contractType: ip.contractType, ratePerSqft: ip.ratePerSqft, area: ip.area, contractValue: ip.contractValue,
+      totalBudget: ip.totalBudget,
     });
     return { committed: amount, basis: basis === 'ESTIMATE' ? 'SCOPE_ITEMS' : basis };
   }

@@ -13,14 +13,15 @@
  * fills in a form only to be refused.
  */
 import { Fragment, useMemo, useState } from 'react';
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Button, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiCheck, FiChevronDown, FiChevronRight, FiPlus, FiRotateCcw, FiTrash2, FiX } from 'react-icons/fi';
 import {
   useAddInteriorInvoice, useCreateInteriorChangeOrder, useCreateInteriorPurchaseOrder, useDecideInteriorChangeOrder,
   useInteriorCostCodes, useInteriorCostingSettings, useInteriorPurchaseOrderAction, useUpdateInteriorInvoice,
   useVendors, useVoidInteriorInvoice,
 } from '../hooks/useApi';
-import { errMsg } from '../utils/fmt';
+import { errMsg, localToday } from '../utils/fmt';
 import {
   CO_REASONS, CostCodeSelect, Note, PayerTag, PayerToggle, SectionCard, StatusTag, Tag, TD, TH, NUM,
   codeLabel, fmtDay, money, roleList, type CostCode, type Payer,
@@ -541,7 +542,7 @@ function NewPurchaseOrder({ costing, onClose, varianceBy }: { costing: any; onCl
 
 // ───────────────────────────── bills ─────────────────────────────
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localToday();
 
 /** `presetPoId` opens the form on that PO; the page remounts this panel (key) to apply a new one. */
 export function InteriorBillsPanel({ costing, presetPoId }: { costing: any; presetPoId?: string | null }) {

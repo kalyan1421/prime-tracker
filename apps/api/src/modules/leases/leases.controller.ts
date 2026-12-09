@@ -21,6 +21,8 @@ import { EndDealTenancyDto } from './dto/end-deal-tenancy.dto';
 import { CreateDealLeaseDto } from './dto/create-deal-lease.dto';
 import { AssignTenantDto } from './dto/assign-tenant.dto';
 import { BackfillTenancyDto } from './dto/backfill-tenancy.dto';
+import { CreateLeaseEventDto, UpdateDealEventDto } from '../../common/dto/deal-event.dto';
+import { DealEventService } from '../../common/utils/deal-event.service';
 import { RequestHistoricalDeletionDto } from '../../common/dto/historical-deletion.dto';
 import { ProjectAccessService, ScopedUser } from '../../common/access/project-access.service';
 import { LeaseRentPeriodService } from './lease-rent-period.service';
@@ -79,6 +81,7 @@ export class LeasesController {
     private rentInvoices: LeaseRentInvoiceService,
     private importService: LeaseImportService,
     private access: ProjectAccessService,
+    private dealEvents: DealEventService,
   ) {}
 
   // projectId is optional here and the guard passes a request that names no project, so
@@ -382,6 +385,36 @@ export class LeasesController {
   @ApiOperation({ summary: 'Create a deposit / TI allowance / other obligation on a lease' })
   createObligation(@Param('id') id: string, @Body() body: CreateLeaseObligationDto) {
     return this.obligations.create({ leaseId: id, ...body });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Stage history (December plan, phase 3): LOI and signing as dated steps.
+  // ───────────────────────────────────────────────────────────────────────────
+
+  @Get(':id/events')
+  @RequirePermissions('lease:view')
+  @ApiOperation({ summary: 'Dated steps of a lease: LOI signed, lease signed' })
+  listEvents(@Param('id') id: string) { return this.dealEvents.listForLease(id); }
+
+  @Post(':id/events')
+  @RequirePermissions('lease:edit')
+  @ApiOperation({ summary: 'Enter a step by hand: the LOI, or a signing date the system missed' })
+  addEvent(@Param('id') id: string, @Body() body: CreateLeaseEventDto, @CurrentUser('sub') userId?: string) {
+    return this.dealEvents.addLeaseEvent(id, body, userId);
+  }
+
+  @Patch('events/:eventId')
+  @RequirePermissions('lease:edit')
+  @ApiOperation({ summary: "Correct a lease step's date or note" })
+  updateEvent(@Param('eventId') eventId: string, @Body() body: UpdateDealEventDto) {
+    return this.dealEvents.updateEvent(eventId, body, 'lease');
+  }
+
+  @Delete('events/:eventId')
+  @RequirePermissions('lease:edit')
+  @ApiOperation({ summary: 'Remove a lease step that was entered by hand' })
+  removeEvent(@Param('eventId') eventId: string) {
+    return this.dealEvents.removeEvent(eventId, 'lease');
   }
 
   @Post()

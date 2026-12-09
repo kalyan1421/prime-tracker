@@ -12,7 +12,7 @@ import * as QRCode from 'qrcode';
 // practice — without weakening the code itself (still a fresh 6-digit guess).
 authenticator.options = { window: 1 };
 import * as bcrypt from 'bcrypt';
-import { ROLE_PERMISSIONS, UserRole } from '@prime-tracker/shared';
+import { ROLE_PERMISSIONS, UserRole, effectivePermissions } from '@prime-tracker/shared';
 import { createHash, randomBytes } from 'crypto';
 
 export interface GoogleProfile {
@@ -194,7 +194,7 @@ export class AuthService {
     });
 
     const effectiveRoles = (user.roles?.length ? user.roles : [user.role]) as UserRole[];
-    const permissions = [...new Set(effectiveRoles.flatMap((r) => ROLE_PERMISSIONS[r] ?? []))];
+    const permissions = effectivePermissions(effectiveRoles, user.accessGrants);
     const tokens = await this.generateTokens(user.id, user.email, user.role as UserRole, false);
 
     return {
@@ -323,7 +323,7 @@ export class AuthService {
     });
 
     const effectiveRoles2 = (user.roles?.length ? user.roles : [user.role]) as UserRole[];
-    const permissions2 = [...new Set(effectiveRoles2.flatMap((r) => ROLE_PERMISSIONS[r] ?? []))];
+    const permissions2 = effectivePermissions(effectiveRoles2, user.accessGrants);
     const tokens2 = await this.generateTokens(user.id, user.email, user.role as UserRole, false);
 
     return {
