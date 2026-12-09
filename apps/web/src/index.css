@@ -140,6 +140,20 @@ body {
    to the viewport) and option text wraps instead of clipping. The selected value in
    the trigger wraps too, so what was picked is always fully readable. */
 [data-slot="listbox"] { min-width: max-content; max-width: min(28rem, calc(100vw - 2rem)); }
+/* The rule above was only half the fix (found 9 Dec 2026 on the lead Attribution
+   picker, where every "… Meta Ad Campaign" read the same). HeroUI's Select writes the
+   trigger's width onto the popover as an INLINE style, and the popover's content box
+   clips, so the wider listbox was cut off at the trigger's edge with no ellipsis.
+   min-width beats an inline width, so the popover now grows to its content and keeps
+   the trigger width as its floor. Option labels are capped below so the content, and
+   therefore the popover, stays within 28rem; longer labels wrap. */
+[data-slot="popover"]:has([data-slot="listboxWrapper"]) { min-width: max-content; }
+/* HeroUI 2.4 marks an option's label with data-label, not data-slot="title", so the
+   wrap rule has to name both. */
+[data-slot="listbox"] [data-label],
 [data-slot="listbox"] [data-slot="title"],
-[data-slot="listbox"] [data-slot="description"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+[data-slot="listbox"] [data-slot="description"] {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+  max-width: min(26rem, calc(100vw - 4rem));
+}
 [data-slot="trigger"] [data-slot="value"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }

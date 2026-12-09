@@ -213,7 +213,10 @@ export function LeadsGrid({
                         <td className={`${TD} max-w-[12rem]`} title={names.join(', ') || undefined}>
                           {main ? (
                             <span className="inline-flex items-center gap-1 max-w-full">
-                              <Chip size="sm" variant="flat" color="warning" classNames={{ base: 'max-w-[9rem]', content: 'truncate' }}>{main}</Chip>
+                              {/* min-w-0: HeroUI's chip base is min-w-min, and a min-width beats
+                                  max-width, so without it the 9rem cap did nothing and long
+                                  names ran into the Calls column. */}
+                              <Chip size="sm" variant="flat" color="warning" classNames={{ base: 'max-w-[9rem] min-w-0', content: 'truncate' }}>{main}</Chip>
                               {more > 0 && <span className="text-[11px] text-gray-600 tabular-nums">+{more}</span>}
                             </span>
                           ) : <span className="text-gray-500">—</span>}
