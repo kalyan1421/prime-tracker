@@ -124,9 +124,11 @@ export default function CampaignsPage() {
 
       {/* Performance table */}
       <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Campaign performance</p>
-          <p className="text-xs text-gray-500 ml-2">Click a campaign to see every lead it brought in</p>
+        {/* The hint wraps under the title on a phone; beside it, it squeezed the title onto
+            two lines (second audit, 9 Dec 2026). */}
+        <CardHeader className="pb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p className="font-semibold text-sm text-gray-700 whitespace-nowrap">Campaign performance</p>
+          <p className="text-xs text-gray-500">Click a campaign to see every lead it brought in</p>
         </CardHeader>
         <CardBody className="pt-0 responsive-table-wrap">
           {perf.length === 0 ? (

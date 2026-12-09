@@ -328,9 +328,13 @@ export default function ProjectDetailPage() {
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   {/* Slice 2: project health ring next to title */}
+                  {/* Phone: the 56px ring, not the 96px one. On a phone the header used to fill
+                      about three-quarters of the first screen on every tab (second audit,
+                      9 Dec 2026). */}
                   {health && (
                     <div className="shrink-0">
-                      <HealthScoreRing score={health.score} size="lg" breakdown={healthBreakdown} />
+                      <span className="sm:hidden"><HealthScoreRing score={health.score} size="md" breakdown={healthBreakdown} /></span>
+                      <span className="hidden sm:block"><HealthScoreRing score={health.score} size="lg" breakdown={healthBreakdown} /></span>
                     </div>
                   )}
                   <div className="min-w-0">
@@ -344,22 +348,32 @@ export default function ProjectDetailPage() {
                       )}
                       {p.acreage && <span className="text-sm text-gray-500">{p.acreage} acres</span>}
                     </div>
+                    {/* Phone: the chips sit under the name, beside the ring, not on a row of their own. */}
+                    <div className="sm:hidden flex items-center gap-2 flex-wrap mt-1.5">
+                      <StatusBadge status={p.status} />
+                      <StatusBadge status={p.phase} />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="hidden sm:flex items-center gap-2 flex-wrap">
                   <StatusBadge status={p.status} />
                   <StatusBadge status={p.phase} />
                 </div>
               </div>
 
-              <div className="mt-3 max-w-full sm:max-w-[400px]">
+              {/* Not on a phone: the phase chip above already names the phase. */}
+              <div className="hidden sm:block mt-3 max-w-full sm:max-w-[400px]">
                 <PhaseProgress current={p.phase} />
               </div>
             </div>
 
             {/* Right zone — budget / units / leases / loans + inline phase update.
                 Hairline divider: horizontal on mobile, vertical on desktop. */}
-            <div className="w-full lg:w-[440px] lg:shrink-0 border-t lg:border-t-0 lg:border-l border-gray-100">
+            {/* On a phone the budget and units summary shows on Overview only; every other
+                tab opened under it, a screen and a half down. */}
+            <div className={`w-full lg:w-[440px] lg:shrink-0 border-t lg:border-t-0 lg:border-l border-gray-100 ${
+              activeTab === 'overview' ? '' : 'hidden sm:block'
+            }`}>
               <ProjectHealthHeader project={p} />
             </div>
           </div>

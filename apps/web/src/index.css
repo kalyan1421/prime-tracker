@@ -77,6 +77,17 @@ body {
   }
 }
 
+/* The dialog body's version of the table shade below: a soft shadow at the top or bottom
+   edge while there is more to scroll that way. The white "local" layers scroll with the
+   content and cover each shadow once its end is reached. Set by AppModal. */
+.modal-scroll-shade {
+  background:
+    linear-gradient(#fff 30%, rgb(255 255 255 / 0)) center top / 100% 40px no-repeat local,
+    linear-gradient(rgb(255 255 255 / 0), #fff 70%) center bottom / 100% 40px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0)) center top / 100% 14px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0)) center bottom / 100% 14px no-repeat scroll;
+}
+
 /* Tables that must scroll horizontally on mobile.
    Wrap as: <div class="responsive-table-wrap"><table>...</table></div> */
 .responsive-table-wrap {

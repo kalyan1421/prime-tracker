@@ -182,13 +182,15 @@ export default function UpdatesPage() {
 
                 {tab === 'updates' && (<>
                 {/* Filter bar */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:flex gap-3 mb-5">
+                {/* Two to a row on a phone: one per row stacked four full-width dropdowns above the
+                    list (second audit, 9 Dec 2026). Search keeps the whole row. */}
+                <div className="grid grid-cols-2 xl:flex gap-3 mb-5">
                     <Input
                         placeholder="Search updates…"
                         startContent={<FiSearch className="text-gray-400" />}
                         value={search}
                         onValueChange={setSearch}
-                        className="w-full sm:w-56"
+                        className="col-span-2 sm:col-span-1 w-full sm:w-56"
                         size="sm"
                         id="update-search"
                     />
@@ -239,9 +241,11 @@ export default function UpdatesPage() {
                         size="sm"
                         id="filter-update-filed"
                     >
-                        <SelectItem key="board">On the board</SelectItem>
+                        {/* "On the board" didn't say which board: this page is the board. Say
+                            what the choice is about, filing on a unit. */}
+                        <SelectItem key="board">Not filed on units</SelectItem>
                         <SelectItem key="only">Filed on units</SelectItem>
-                        <SelectItem key="include">Both</SelectItem>
+                        <SelectItem key="include">All updates</SelectItem>
                     </Select>
                     {(filterProject || filterStatus || filterPriority || search || filedView) && (
                         <Button
@@ -1371,6 +1375,50 @@ function PostFormModal({
                         />
                     </div>
 
+                    {/* Right under status and due date, above the switches: with it last, it sat
+                        below the fold of a dialog that scrolls inside (second audit, 9 Dec 2026),
+                        and filing an update on its unit starts here. */}
+                    {/* One "optional" note for the row: three "(optional)" labels at a third of
+                        the dialog each ran into their dropdown arrows (UI audit, 8 Dec 2026). */}
+                    <div role="group" aria-labelledby="update-form-where">
+                    <p id="update-form-where" className="mb-1.5 text-xs text-gray-500">Where is this? (optional)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <Select
+                            label="Project"
+                            selectedKeys={form.projectId ? [form.projectId] : []}
+                            onSelectionChange={(keys) => {
+                                const v = Array.from(keys)[0] as string ?? '';
+                                setForm((f) => ({ ...f, projectId: v, buildingId: '', unitId: '' }));
+                            }}
+                            id="update-form-project"
+                        >
+                            {(projects as any[]).map((p: any) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
+                        </Select>
+                        <Select
+                            label="Building"
+                            selectedKeys={form.buildingId ? [form.buildingId] : []}
+                            onSelectionChange={(keys) => {
+                                const v = Array.from(keys)[0] as string ?? '';
+                                setForm((f) => ({ ...f, buildingId: v, unitId: '' }));
+                            }}
+                            isDisabled={!form.projectId}
+                            id="update-form-building"
+                        >
+                            {(buildings as any[]).map((b: any) => <SelectItem key={b.id}>{b.name}</SelectItem>)}
+                        </Select>
+                        <Select
+                            label="Unit"
+                            selectedKeys={form.unitId ? [form.unitId] : []}
+                            onSelectionChange={(keys) => setForm((f) => ({ ...f, unitId: Array.from(keys)[0] as string ?? '' }))}
+                            isDisabled={!form.projectId}
+                            id="update-form-unit"
+                        >
+                            {filteredUnits.map((u: any) => <SelectItem key={u.id}>Unit {u.unitNumber}</SelectItem>)}
+                        </Select>
+                    </div>
+                    </div>
+
+
                     {canPin && (
                         <div className="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
                             <div>
@@ -1411,46 +1459,6 @@ function PostFormModal({
                                 Leadership Only — hides this update from everyone except Super Admin, Founder, Executive, and anyone you tag on it
                             </span>
                         </Switch>
-                    </div>
-
-                    {/* One "optional" note for the row: three "(optional)" labels at a third of
-                        the dialog each ran into their dropdown arrows (UI audit, 8 Dec 2026). */}
-                    <div role="group" aria-labelledby="update-form-where">
-                    <p id="update-form-where" className="mb-1.5 text-xs text-gray-500">Where is this? (optional)</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <Select
-                            label="Project"
-                            selectedKeys={form.projectId ? [form.projectId] : []}
-                            onSelectionChange={(keys) => {
-                                const v = Array.from(keys)[0] as string ?? '';
-                                setForm((f) => ({ ...f, projectId: v, buildingId: '', unitId: '' }));
-                            }}
-                            id="update-form-project"
-                        >
-                            {(projects as any[]).map((p: any) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
-                        </Select>
-                        <Select
-                            label="Building"
-                            selectedKeys={form.buildingId ? [form.buildingId] : []}
-                            onSelectionChange={(keys) => {
-                                const v = Array.from(keys)[0] as string ?? '';
-                                setForm((f) => ({ ...f, buildingId: v, unitId: '' }));
-                            }}
-                            isDisabled={!form.projectId}
-                            id="update-form-building"
-                        >
-                            {(buildings as any[]).map((b: any) => <SelectItem key={b.id}>{b.name}</SelectItem>)}
-                        </Select>
-                        <Select
-                            label="Unit"
-                            selectedKeys={form.unitId ? [form.unitId] : []}
-                            onSelectionChange={(keys) => setForm((f) => ({ ...f, unitId: Array.from(keys)[0] as string ?? '' }))}
-                            isDisabled={!form.projectId}
-                            id="update-form-unit"
-                        >
-                            {filteredUnits.map((u: any) => <SelectItem key={u.id}>Unit {u.unitNumber}</SelectItem>)}
-                        </Select>
-                    </div>
                     </div>
 
                     <Select
