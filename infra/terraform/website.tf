@@ -235,6 +235,9 @@ locals {
   #   unpacks into blob URLs. Both found in the report-only review (16 Nov 2026,
   #   PrimeDevelopers-web docs/csp-rollout.md) — enforcing without them blanks
   #   the maps and the 3D viewers.
+  # - www.instagram.com (frames): the About section's video can be an Instagram reel or
+  #   post, embedded as https://www.instagram.com/<reel|p|tv>/<id>/embed/
+  #   (PrimeDevelopers-web apps/web/src/lib/video.js). It answers 200 there, no redirect.
   # No analytics: Google Analytics / Firebase were removed from the site on 16 Nov 2026
   # (its privacy policy says it runs none), and their hosts with them.
 
@@ -247,7 +250,7 @@ locals {
     "font-src 'self' data:",
     "connect-src 'self' https://cdn.jsdelivr.net blob:",
     "media-src 'self' blob:",
-    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.google.com/maps",
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.google.com/maps https://www.instagram.com",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
