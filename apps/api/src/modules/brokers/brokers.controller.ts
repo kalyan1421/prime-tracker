@@ -1,14 +1,19 @@
 import {
-  Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards, UseInterceptors, HttpCode, HttpStatus,
+  Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards, UseInterceptors, HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BrokersService } from './brokers.service';
+import { BrokerDealsService } from './broker-deals.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { ProjectAccessGuard } from '../../common/access/project-access.guard';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { RequirePermissions, CurrentUser } from '../../common/decorators/index';
-import { CreateBrokerDto, UpdateBrokerDto, AddCommissionInstallmentDto, MarkInstallmentPaidDto } from './dto/create-broker.dto';
+import type { ScopedUser } from '../../common/access/project-access.service';
+import {
+  CreateBrokerDto, UpdateBrokerDto, AddCommissionInstallmentDto, MarkInstallmentPaidDto,
+  SetBrokerRateDto, TagBrokerDealsDto, SetDealCommissionDto,
+} from './dto/create-broker.dto';
 
 /**
  * Brokers themselves are portfolio-wide records with no project of their own, but almost
@@ -29,7 +34,7 @@ import { CreateBrokerDto, UpdateBrokerDto, AddCommissionInstallmentDto, MarkInst
 @UseInterceptors(AuditInterceptor)
 @Controller('brokers')
 export class BrokersController {
-  constructor(private service: BrokersService) {}
+  constructor(private service: BrokersService, private deals: BrokerDealsService) {}
 
   @Get('report')
   @RequirePermissions('broker:view')
@@ -102,6 +107,65 @@ export class BrokersController {
     @CurrentUser('roles') roles: string[],
   ) {
     return this.service.getLeasesByBroker(id, { userId, role, roles });
+  }
+
+  // ─────── Broker deals (December plan, phase 6) ───────
+
+  @Get(':id/deals')
+  @RequirePermissions('broker:view')
+  @ApiOperation({ summary: "A broker's sales and leases with commission paid and owed, rates per property, and leads" })
+  brokerDeals(@Param('id') id: string, @CurrentUser() user: ScopedUser) {
+    return this.deals.deals(id, { userId: user.sub, role: user.role, roles: user.roles });
+  }
+
+  // ":projectId" is resolved by ProjectAccessGuard, so a scoped role sets rates only on its own projects.
+  @Put(':id/rates/:projectId')
+  @RequirePermissions('broker:edit')
+  @ApiOperation({ summary: "Set the broker's commission rate at one project" })
+  setRate(@Param('id') id: string, @Param('projectId') projectId: string, @Body() body: SetBrokerRateDto) {
+    return this.deals.setRate(id, projectId, body);
+  }
+
+  @Delete(':id/rates/:projectId')
+  @RequirePermissions('broker:edit')
+  @ApiOperation({ summary: "Remove the broker's rate at one project; the default rate applies again" })
+  removeRate(@Param('id') id: string, @Param('projectId') projectId: string) {
+    return this.deals.removeRate(id, projectId);
+  }
+
+  // body.projectId and body.buildingId are resolved by the guard; the service checks every
+  // unit sits in that project.
+  @Post(':id/tag')
+  @RequirePermissions('broker:edit')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Credit the broker with the sale or lease on chosen units, or a whole building' })
+  tag(
+    @Param('id') id: string,
+    @Body() body: TagBrokerDealsDto,
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('permissions') permissions: string[],
+  ) {
+    return this.deals.tag(id, body, { userId, permissions: permissions ?? [] });
+  }
+
+  @Patch(':id/sales/:saleId/commission')
+  @RequirePermissions('broker:edit')
+  @ApiOperation({ summary: "Set the commission % on one of the broker's sales" })
+  setSaleCommission(
+    @Param('id') id: string, @Param('saleId') saleId: string, @Body() body: SetDealCommissionDto,
+    @CurrentUser('sub') userId: string, @CurrentUser('permissions') permissions: string[],
+  ) {
+    return this.deals.setDealCommission(id, 'SALE', saleId, body, { userId, permissions: permissions ?? [] });
+  }
+
+  @Patch(':id/leases/:leaseId/commission')
+  @RequirePermissions('broker:edit')
+  @ApiOperation({ summary: "Set the commission % on one of the broker's leases" })
+  setLeaseCommission(
+    @Param('id') id: string, @Param('leaseId') leaseId: string, @Body() body: SetDealCommissionDto,
+    @CurrentUser('sub') userId: string, @CurrentUser('permissions') permissions: string[],
+  ) {
+    return this.deals.setDealCommission(id, 'LEASE', leaseId, body, { userId, permissions: permissions ?? [] });
   }
 
   @Patch('leases/:leaseId/mark-commission-paid')

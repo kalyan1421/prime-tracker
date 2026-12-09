@@ -32,10 +32,12 @@ const queryClient = new QueryClient({
   // A unit's timeline is merged server-side from about a dozen tables (leads, visits, deal
   // stages, receipts, rent, commissions, site updates, notes, Updates posts, files), so no
   // single mutation knows it touched it. Any successful change marks it stale instead; only
-  // a timeline on screen refetches, so this costs one request at most.
+  // a timeline on screen refetches, so this costs one request at most. Deals & Collections
+  // (phase 5) is the same kind of read: sale receipts, rent, deposits and deal changes.
   mutationCache: new MutationCache({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['unit-timeline'] });
+      queryClient.invalidateQueries({ queryKey: ['collections'] });
     },
   }),
 });

@@ -8,6 +8,7 @@ import {
 import { useAuthStore } from '../store/authStore';
 import { fmt as fmtMoney } from '../utils/fmt';
 import { groupByCombinedDeal } from '../utils/tenancy';
+import { effectiveBudget } from '../utils/budget';
 
 const PHASES = [
   { key: 'PRE_DEVELOPMENT', label: 'Pre-Dev' },
@@ -51,8 +52,9 @@ export function ProjectHealthHeader({ project }: { project: any }) {
   const { data: leases } = useLeases(canViewLeases ? project.id : '');
   const { data: loans } = useLoans(canViewLoans ? project.id : '');
 
+  const approvedBudget = project?.approvedBudget;
   const summary = useMemo(() => {
-    const budget = Number((fin as any)?.budgetTotal ?? 0);
+    const budget = effectiveBudget(approvedBudget, (fin as any)?.budgetTotal);
     const actual = Number((fin as any)?.actualTotal ?? 0);
     const remaining = budget - actual;
     const usedPct = budget > 0 ? Math.min(actual / budget, 1) : 0;
@@ -82,7 +84,7 @@ export function ProjectHealthHeader({ project }: { project: any }) {
       unitTotal, sold, leased, available,
       activeLeases, monthlyRent, loanTotal,
     };
-  }, [fin, units, leases, loans]);
+  }, [approvedBudget, fin, units, leases, loans]);
 
   return (
     <div className="flex h-full flex-col">

@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { CommissionInstallmentService } from '../../common/utils/commission-installment.service';
 import { CreateBrokerDto, UpdateBrokerDto } from './dto/create-broker.dto';
+import { DEAL_ON_LIVE_PLACE } from './live-place';
 
 /** The signed-in caller, for the member filtering the broker-wide reads need. */
 export type BrokerViewer = { userId: string; role: string; roles?: string[] };
@@ -187,12 +188,12 @@ export class BrokersService {
       this.prisma.broker.findMany({ where: { deletedAt: null }, orderBy: { name: 'asc' } }),
       this.prisma.lead.groupBy({
         by: ['brokerId'],
-        where: { brokerId: { not: null }, ...saleScope },
+        where: { brokerId: { not: null }, project: { deletedAt: null }, ...saleScope },
         _count: true,
       }),
       this.prisma.sale.groupBy({
         by: ['brokerId'],
-        where: { brokerId: { not: null }, status: 'CLOSED', deletedAt: null, ...saleScope },
+        where: { brokerId: { not: null }, status: 'CLOSED', deletedAt: null, AND: [DEAL_ON_LIVE_PLACE], ...saleScope },
         _count: true,
         _sum: { salePrice: true, brokerCommissionAmt: true },
       }),
@@ -204,7 +205,7 @@ export class BrokersService {
         where: {
           saleId: { not: null },
           paidAt: { not: null },
-          sale: { status: 'CLOSED', deletedAt: null, ...saleScope },
+          sale: { status: 'CLOSED', deletedAt: null, AND: [DEAL_ON_LIVE_PLACE], ...saleScope },
         },
         _sum: { amount: true },
       }),
@@ -215,6 +216,7 @@ export class BrokersService {
           brokerId: { not: null },
           status: { in: ['UNDER_CONTRACT', 'LOI_SIGNED'] },
           deletedAt: null,
+          AND: [DEAL_ON_LIVE_PLACE],
           ...saleScope,
         },
         _sum: { salePrice: true },
@@ -242,6 +244,7 @@ export class BrokersService {
           brokerId: { not: null },
           brokerCommissionAmt: { not: null },
           deletedAt: null,
+          AND: [DEAL_ON_LIVE_PLACE],
           ...leaseScope,
         },
         _count: true,
@@ -253,7 +256,7 @@ export class BrokersService {
         where: {
           leaseId: { not: null },
           paidAt: { not: null },
-          lease: { deletedAt: null, ...leaseScope },
+          lease: { deletedAt: null, AND: [DEAL_ON_LIVE_PLACE], ...leaseScope },
         },
         _sum: { amount: true },
       }),

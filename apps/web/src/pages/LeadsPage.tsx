@@ -886,7 +886,8 @@ function LeadFormModal({
               <div className="sm:col-span-2">
                 <Select
                   size="sm"
-                  label="Project *"
+                  label="Project"
+                  isRequired
                   selectedKeys={form.projectId ? new Set([form.projectId]) : new Set()}
                   onSelectionChange={(keys) => set('projectId', Array.from(keys)[0] as string)}
                 >
@@ -896,13 +897,14 @@ function LeadFormModal({
                 </Select>
               </div>
             )}
-            <Input size="sm" label="Name *" value={form.name} onChange={(e) => set('name', e.target.value)} isRequired />
+            <Input size="sm" label="Name" value={form.name} onChange={(e) => set('name', e.target.value)} isRequired />
             <Input size="sm" label="Email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} />
-            <Input size="sm" label="Phone *" value={form.phone} onChange={(e) => set('phone', e.target.value)} isRequired />
+            <Input size="sm" label="Phone" value={form.phone} onChange={(e) => set('phone', e.target.value)} isRequired />
             <Input size="sm" label="Budget ($)" type="number" min={0} value={form.budget} onChange={(e) => set('budget', e.target.value)} />
             <Select
               size="sm"
-              label={`${otherSourceCount ? 'Main source' : 'Source'}${campaignSelected ? '' : ' *'}`}
+              label={otherSourceCount ? 'Main source' : 'Source'}
+              isRequired={!campaignSelected}
               selectedKeys={new Set([form.source])}
               onSelectionChange={(keys) => set('source', Array.from(keys)[0] as string)}
             >
@@ -1310,7 +1312,7 @@ export default function LeadsPage() {
       {/* ── List column ──────────────────────────────────────────────── */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
           <div className="flex items-center gap-2.5">
             <FiTarget className="text-xl text-blue-600" />
             <h1 className="text-lg font-semibold text-gray-900">Leads</h1>
@@ -1324,7 +1326,7 @@ export default function LeadsPage() {
               </Tooltip>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {canTag && view !== 'calendar' && (
               <Button
                 size="sm" variant={selecting ? 'solid' : 'flat'}

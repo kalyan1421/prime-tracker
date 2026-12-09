@@ -163,6 +163,7 @@ function MilestonePhotoStrip({ milestoneId }: { milestoneId: string }) {
   );
 }
 import { fmt, fmtPct, fmtDate, errMsg, fmtAxisMoney } from '../utils/fmt';
+import { effectiveBudget } from '../utils/budget';
 import { groupByCombinedDeal, groupUnitsByCombinedDeal, groupSalesByCombinedDeal } from '../utils/tenancy';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
 import { FormError } from '../components/FormError';
@@ -1086,7 +1087,7 @@ function OverviewTab({ project: p }: { project: any }) {
   // shown anywhere on Overview before.
   const { data: finSummary } = useFinancialSummary(hasPermission('budget:view') ? p.id : '');
   const fin = (finSummary as any) || { budgetTotal: 0, actualTotal: 0, committedTotal: 0 };
-  const totalBudget = Number(fin.budgetTotal || 0);
+  const totalBudget = effectiveBudget(p.approvedBudget, fin.budgetTotal);
   const totalActuals = Number(fin.actualTotal || 0);
   const totalCommitted = Number(fin.committedTotal || 0);
   const budgetRemaining = totalBudget - totalActuals;
@@ -8153,7 +8154,7 @@ function VendorsTab({ projectId }: { projectId: string }) {
         <StatCard label="Original Value" value={fmt(s?.totalOriginal || 0)} />
         <StatCard label="Current (w/ COs)" value={fmt(s?.totalCurrent || 0)} variant="construction" />
         <StatCard label="Paid to Date" value={fmt(s?.totalPaid || 0)} variant="revenue" />
-        <StatCard label="% Complete" value={fmtPct(s?.pctComplete || 0)} variant="neutral" />
+        <StatCard label="% Complete" value={`${Number(s?.pctComplete || 0).toFixed(1)}%`} variant="neutral" />
       </div>
 
       <Card shadow="sm">
@@ -8441,6 +8442,13 @@ function VendorsTab({ projectId }: { projectId: string }) {
 // the asset), Project is the widest scope in this app's document hierarchy — there's
 // no category a project-level document couldn't legitimately be filed under, so this
 // carries the full enum rather than picking a subset that can drift again.
+// Chips and the upload picker showed the raw enum ("BOOKING_AGREEMENT"). LOI and NOC are
+// acronyms and stay in capitals.
+const docCategoryLabel = (c: string) =>
+  c === 'ALL' ? 'All'
+  : c === 'LOI' || c === 'NOC' ? c
+  : c.split('_').map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
+
 const DOC_CATEGORIES = [
   'GENERAL', 'PERMIT', 'CONTRACT', 'FINANCIAL', 'DRAWING', 'PHOTO', 'LEGAL',
   'BROCHURE', 'LOI', 'DEED', 'BOOKING_AGREEMENT', 'RECEIPT', 'NOC',
@@ -8564,7 +8572,7 @@ function DocumentsTab({ projectId }: { projectId: string }) {
               onClick={() => setFilterCat(cat)}
               className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${filterCat === cat ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
             >
-              {cat}
+              {docCategoryLabel(cat)}
             </button>
           ))}
         </div>
@@ -8670,7 +8678,7 @@ function DocumentsTab({ projectId }: { projectId: string }) {
               description="Leave blank to keep the original file name. The file extension is preserved."
             />
             <Select label="Category" selectedKeys={[uploadCategory]} onSelectionChange={(k) => setUploadCategory(Array.from(k)[0] as string)}>
-              {DOC_CATEGORIES.map((c) => <SelectItem key={c}>{c}</SelectItem>)}
+              {DOC_CATEGORIES.map((c) => <SelectItem key={c} textValue={docCategoryLabel(c)}>{docCategoryLabel(c)}</SelectItem>)}
             </Select>
           </ModalBody>
           <ModalFooter>

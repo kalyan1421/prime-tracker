@@ -128,7 +128,7 @@ export default function CampaignsPage() {
           <p className="font-semibold text-sm text-gray-700">Campaign performance</p>
           <p className="text-xs text-gray-500 ml-2">Click a campaign to see every lead it brought in</p>
         </CardHeader>
-        <CardBody className="pt-0 overflow-x-auto">
+        <CardBody className="pt-0 responsive-table-wrap">
           {perf.length === 0 ? (
             <EmptyState
               title="No campaigns yet"

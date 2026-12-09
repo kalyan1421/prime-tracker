@@ -274,6 +274,7 @@ model Project {
   members          ProjectMember[]
   clients          Client[]
   campaignProjects CampaignProject[]
+  brokerRates      BrokerProjectRate[]
   dailyLogs        DailyLog[]
   slipProposals    MilestoneSlipProposal[]
   // Optional tag only — see UpdateBoardPost. Does not scope who can see the board.
@@ -3846,9 +3847,35 @@ model Broker {
   sales                  Sale[]
   leases                 Lease[]
   commissionInstallments CommissionInstallment[]
+  projectRates           BrokerProjectRate[]
 
   @@index([isActive, deletedAt])
   @@map("brokers")
+}
+
+// ============================================================================
+// A broker's commission rate at one property (December plan, phase 6).
+//
+// From the 8 Dec meeting: the same broker can earn 3% on one property and 5% on another.
+// The rate sits between the deal's own % and the broker's default in the commission
+// precedence: deal % → this rate for the deal's project → broker default % → flat fee.
+// It is a percentage only; a flat fee stays on the broker.
+// ============================================================================
+
+model BrokerProjectRate {
+  id        String   @id @default(cuid())
+  brokerId  String
+  broker    Broker   @relation(fields: [brokerId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ratePct   Decimal  @db.Decimal(5, 2)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([brokerId, projectId])
+  @@index([projectId])
+  @@map("broker_project_rates")
 }
 
 // ============================================================================

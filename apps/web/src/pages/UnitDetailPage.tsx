@@ -1048,11 +1048,11 @@ export default function UnitDetailPage() {
     resetHistoricalFields();
   };
 
-  const openAddLease = (leaseStatus: string = 'ACTIVE') => {
+  const openAddLease = (leaseStatus: string = 'ACTIVE', brokerId = '') => {
     setLeaseIsNew(true);
     setDealDocs([]);
     setLeaseEditId(null);
-    setLeaseForm({ ...EMPTY_LEASE, unitId: unitId || '', status: leaseStatus });
+    setLeaseForm({ ...EMPTY_LEASE, unitId: unitId || '', status: leaseStatus, brokerId });
     setLeaseErrors({});
     resetHistoricalFields();
     setLeaseModalOpen(true);
@@ -1176,12 +1176,14 @@ export default function UnitDetailPage() {
   const { data: brokerList } = useBrokers();
   const brokers: any[] = Array.isArray(brokerList) ? brokerList : [];
 
-  const openAddSale = () => {
+  // Takes a broker only from the ?record=…&broker= link; a button press passes an event,
+  // so anything that is not a string is ignored.
+  const openAddSale = (brokerId?: unknown) => {
     setDealDocs([]);
     setSaleForm({
       seller: '', buyer: '', salePrice: '', depositAmt: '', depositDate: '',
       secondPaymentAmt: '', secondPaymentDate: '', contractDate: '', closingDate: '',
-      brokerId: '', campaignId: '', notes: '',
+      brokerId: typeof brokerId === 'string' ? brokerId : '', campaignId: '', notes: '',
     });
     setSaleModalOpen(true);
   };
@@ -1308,6 +1310,21 @@ export default function UnitDetailPage() {
       ? `covering ${fmtMonth(months[0])}`
       : `covering ${fmtMonth(months[0])} – ${fmtMonth(months[months.length - 1])}`;
   }, [editedLeaseLedger]);
+
+  // Deals & Collections links a unit whose status says sold or leased, with no deal behind
+  // it, here with ?record=sale|lease (December plan, phase 5): open that form straight away,
+  // once, then drop the parameter so a reload or the back button does not open it again.
+  // Deals & Collections' "Record the sale" and the broker page's "Tag a deal" link here; the
+  // broker one names the broker so the form starts with them picked.
+  const recordParam = searchParams.get('record');
+  const recordBroker = searchParams.get('broker') ?? '';
+  useEffect(() => {
+    if (!unit || !recordParam) return;
+    if (recordParam === 'sale' && canEditSale) openAddSale(recordBroker);
+    if (recordParam === 'lease' && canEditLease) openAddLease('ACTIVE', recordBroker);
+    setSearchParams((sp) => { sp.delete('record'); sp.delete('broker'); return sp; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unit, recordParam]);
 
   if (isLoading) return <LoadingState />;
   if (error || !unit) return <ErrorState />;

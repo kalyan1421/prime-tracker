@@ -18,6 +18,7 @@ import { HealthScoreRing } from '../components/HealthScoreRing';
 import { fmt } from '../utils/fmt';
 import { StatusBadge, PhaseProgress, ErrorState } from '../components/ui';
 import { PhaseChip } from '../components/PhaseChip';
+import { effectiveBudget } from '../utils/budget';
 import { useAuthStore } from '../store/authStore';
 
 const PHASES = ['PRE_DEVELOPMENT', 'PERMITTING', 'CONSTRUCTION', 'LEASE_UP', 'STABILIZED', 'SOLD_REFI'];
@@ -194,7 +195,7 @@ function ProjectCard({
         </div>
 
         {canViewFinancials && (
-          <BudgetHealthBar budget={p.budgetTotal ?? 0} actuals={p.actualsTotal ?? 0} projectId={p.id} canEdit={canEdit} />
+          <BudgetHealthBar budget={effectiveBudget(p.approvedBudget, p.budgetTotal)} actuals={p.actualsTotal ?? 0} projectId={p.id} canEdit={canEdit} />
         )}
 
         {/* The four numbers that answer "how is this project doing" without opening it.
@@ -241,7 +242,8 @@ function ProjectRow({ p, onEdit, onDelete, onRestore, onHardDelete, canEdit, can
 }) {
   const navigate = useNavigate();
   const archived = !!p.deletedAt;
-  const pct = p.budgetTotal ? Math.min(((p.actualsTotal ?? 0) / p.budgetTotal) * 100, 100) : 0;
+  const budget = effectiveBudget(p.approvedBudget, p.budgetTotal);
+  const pct = budget ? Math.min(((p.actualsTotal ?? 0) / budget) * 100, 100) : 0;
   const pctColor = pct >= 100 ? 'text-red-700' : pct >= 80 ? 'text-amber-700' : 'text-green-700';
   return (
     <tr
@@ -270,8 +272,8 @@ function ProjectRow({ p, onEdit, onDelete, onRestore, onHardDelete, canEdit, can
       </td>
       {canViewFinancials && (
         <td className="py-3 px-4 text-right tabular-nums">
-          <p className="text-gray-800">{fmt(p.budgetTotal ?? 0)}</p>
-          {p.budgetTotal > 0 && (
+          <p className="text-gray-800">{fmt(budget)}</p>
+          {budget > 0 && (
             <p className={`text-[11px] font-medium ${pctColor}`}>{pct.toFixed(0)}% spent</p>
           )}
         </td>

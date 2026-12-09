@@ -37,8 +37,19 @@ export function ScrollableTabStrip({ children, activeKey, className = '' }: {
   }, [measure]);
 
   useEffect(() => {
-    const active = ref.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const el = ref.current;
+    const active = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (el && active) {
+      // Leave room for the arrow and its fade at each end. scrollIntoView('nearest') put
+      // the tab flush with the edge, under the arrow, so a phone read "Budge" and
+      // "Revenu" (audit, 9 Dec 2026). Setting scrollLeft also keeps the page itself
+      // from scrolling, which scrollIntoView can do.
+      const pad = 44;
+      const box = el.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.left < box.left + pad) el.scrollLeft += tab.left - box.left - pad;
+      else if (tab.right > box.right - pad) el.scrollLeft += tab.right - box.right + pad;
+    }
     measure();
   }, [activeKey, measure]);
 

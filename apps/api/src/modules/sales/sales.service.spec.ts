@@ -701,6 +701,31 @@ describe('SalesService — broker commission on close', () => {
     );
   });
 
+  it("uses the broker's rate at this property before their default rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale());
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.broker.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ projectRates: { where: { projectId: 'pr1' }, select: { ratePct: true } } }),
+    }));
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 30000 }) }),
+    );
+  });
+
+  it("lets the sale's own % win over the broker's property rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale({ brokerCommissionPct: 1 }));
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 10000 }) }),
+    );
+  });
+
   it('falls back to a flat fee when no percentage is set', async () => {
     mockPrisma.sale.findUnique.mockResolvedValue(brokerSale());
     mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: null, commissionFlat: 5000 });

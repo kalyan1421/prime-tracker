@@ -28,6 +28,8 @@ const BASE_NAV_ITEMS = [
   { label: 'Updates', icon: FiRss, path: '/updates', permission: 'updateBoard:view' },
   { label: 'Site Tracker', icon: FiColumns, path: '/site-tracker', permission: 'siteTracker:view' },
   { label: 'Inventory', icon: FiPackage, path: '/inventory' },
+  // December plan, phase 5: every sale and lease by month, with what was paid and when.
+  { label: 'Deals & Collections', icon: FiDollarSign, path: '/collections', anyPermission: ['sales:view', 'lease:view', 'financial:view'] },
   { label: 'Fit-Out & Payments', icon: FiGrid, path: '/interior', permission: 'interior:view' },
   { label: 'Cash Flow', icon: FiTrendingUp, path: '/cashflow', permission: 'financial:view' },
   { label: 'Leads', icon: FiTarget, path: '/leads', permission: 'lead:view' },

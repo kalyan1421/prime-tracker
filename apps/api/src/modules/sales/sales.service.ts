@@ -447,6 +447,7 @@ export class SalesService {
           brokerId: (data.brokerId as string | undefined) ?? null,
           salePrice: data.salePrice,
           brokerCommissionPct: data.brokerCommissionPct,
+          projectId: data.projectId as string,
         },
         data as Prisma.SaleUncheckedUpdateInput,
       );
@@ -1181,7 +1182,7 @@ export class SalesService {
         brokerCommissionAmt = input.commissionInstallments.reduce((sum, c) => sum + c.amount, 0);
       } else {
         const computed = await this.computeBrokerCommission(
-          { brokerId: input.brokerId, salePrice: input.salePrice, brokerCommissionPct: input.brokerCommissionPct ?? null },
+          { brokerId: input.brokerId, salePrice: input.salePrice, brokerCommissionPct: input.brokerCommissionPct ?? null, projectId },
           {},
         );
         brokerCommissionAmt = computed ?? null;
@@ -1604,20 +1605,27 @@ export class SalesService {
 
   /**
    * Commission earned by the attributed broker when the sale closes.
-   * Precedence: per-sale % override → broker default % (× salePrice) → broker flat fee.
+   * Precedence: per-sale % override → the broker's rate at this project (phase 6) →
+   * broker default % (× salePrice) → broker flat fee.
    * Returns undefined when there's no broker or nothing to compute.
    */
   private async computeBrokerCommission(
-    sale: { brokerId: string | null; salePrice: any; brokerCommissionPct: any },
+    sale: { brokerId: string | null; salePrice: any; brokerCommissionPct: any; projectId?: string | null },
     data: Prisma.SaleUncheckedUpdateInput,
   ): Promise<number | undefined> {
     const brokerId = (data.brokerId as string | undefined) ?? sale.brokerId ?? undefined;
     if (!brokerId) return undefined;
+    const projectId = (data.projectId as string | undefined) ?? sale.projectId ?? undefined;
     const broker = await this.prisma.broker.findUnique({
       where: { id: brokerId },
-      select: { commissionRate: true, commissionFlat: true },
+      select: {
+        commissionRate: true, commissionFlat: true,
+        // One query, so the rate rides on the broker lookup rather than adding another.
+        projectRates: projectId ? { where: { projectId }, select: { ratePct: true } } : false,
+      },
     });
     if (!broker) return undefined;
+    const defaultRate = (broker as any).projectRates?.[0]?.ratePct ?? broker.commissionRate;
 
     // An explicit null means the per-sale override was CLEARED, which is not the same as
     // omitting it (undefined), where the sale's existing override still stands. Without
@@ -1626,8 +1634,8 @@ export class SalesService {
     // of the documented precedence: per-sale override → broker rate → flat fee.
     const pctCleared = data.brokerCommissionPct === null;
     const pctRaw = pctCleared
-      ? broker.commissionRate
-      : (data.brokerCommissionPct as any) ?? sale.brokerCommissionPct ?? broker.commissionRate;
+      ? defaultRate
+      : (data.brokerCommissionPct as any) ?? sale.brokerCommissionPct ?? defaultRate;
     const priceRaw = (data.salePrice as any) ?? sale.salePrice;
     const salePrice = priceRaw != null ? Number(priceRaw) : null;
 

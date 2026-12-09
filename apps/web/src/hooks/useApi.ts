@@ -3916,6 +3916,123 @@ export function useMarkBrokerCommissionPaid() {
   });
 }
 
+// ---- Broker deals (December plan, phase 6) ----
+// What an expanded broker row shows: every sale and lease credited to them with its commission
+// paid and owed, their rate at each property, and the leads they brought.
+
+export type BrokerRateSource = 'DEAL' | 'PROPERTY' | 'BROKER' | null;
+
+export interface BrokerDeal {
+  key: string;
+  kind: 'SALE' | 'LEASE';
+  id: string;
+  project: { id: string; name: string };
+  building: { id: string; name: string } | null;
+  unit: { id: string; unitNumber: string } | null;
+  combinedDealRef: string | null;
+  party: string;
+  status: string;
+  value: number | null;
+  termMonths: number | null;
+  date: string | null;
+  pct: number | null;
+  pctSource: BrokerRateSource;
+  basis: string | null;
+  commission: number | null;
+  earned: boolean;
+  estimate: number | null;
+  paid: number;
+  owed: number;
+  installments: { id: string; sequence: number; amount: number; paidAt: string | null; notes: string | null }[];
+}
+
+export interface BrokerDealsData {
+  broker: { id: string; name: string; company: string | null; commissionRate: number | null; commissionFlat: number | null };
+  totals: { deals: number; closedValue: number; earned: number; paid: number; owed: number; missingCommission: number; leads: number };
+  rates: { projectId: string; projectName: string; ratePct: number; notes: string | null }[];
+  deals: BrokerDeal[];
+  leads: { id: string; name: string; status: string; createdAt: string; project: { id: string; name: string }; unit: { id: string; unitNumber: string } | null }[];
+}
+
+export interface BrokerTagResult {
+  linked: string[];
+  already: string[];
+  conflicts: { label: string; dealId: string; broker: string }[];
+  missing: { label: string; unitId: string | null; buildingId: string | null }[];
+}
+
+export function useBrokerDeals(brokerId?: string) {
+  return useQuery<BrokerDealsData>({
+    queryKey: ['brokers', 'deals', brokerId],
+    queryFn: () => api.get(`/brokers/${brokerId}/deals`).then((r) => r.data),
+    enabled: !!brokerId,
+  });
+}
+
+export function useSetBrokerRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ brokerId, projectId, ratePct, notes }: { brokerId: string; projectId: string; ratePct: number; notes?: string }) =>
+      api.put(`/brokers/${brokerId}/rates/${projectId}`, { ratePct, notes }).then((r) => r.data),
+    onSuccess: () => invalidateBrokers(qc),
+  });
+}
+
+export function useRemoveBrokerRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ brokerId, projectId }: { brokerId: string; projectId: string }) =>
+      api.delete(`/brokers/${brokerId}/rates/${projectId}`).then((r) => r.data),
+    onSuccess: () => invalidateBrokers(qc),
+  });
+}
+
+export function useTagBrokerDeals() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ brokerId, ...body }: {
+      brokerId: string; projectId: string; kind: 'SALE' | 'LEASE'; unitIds?: string[]; buildingId?: string; replace?: boolean;
+    }) => api.post<BrokerTagResult>(`/brokers/${brokerId}/tag`, body).then((r) => r.data),
+    onSuccess: () => {
+      invalidateBrokers(qc);
+      qc.invalidateQueries({ queryKey: ['sales'] });
+      qc.invalidateQueries({ queryKey: ['leases'] });
+      qc.invalidateQueries({ queryKey: ['unit'] });
+    },
+  });
+}
+
+export function useSetBrokerDealCommission() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ brokerId, kind, dealId, pct, basis }: { brokerId: string; kind: 'SALE' | 'LEASE'; dealId: string; pct: number; basis?: string }) =>
+      api.patch(`/brokers/${brokerId}/${kind === 'SALE' ? 'sales' : 'leases'}/${dealId}/commission`, { pct, basis }).then((r) => r.data),
+    onSuccess: () => {
+      invalidateBrokers(qc);
+      qc.invalidateQueries({ queryKey: ['sales'] });
+      qc.invalidateQueries({ queryKey: ['leases'] });
+    },
+  });
+}
+
+export function useAddCommissionInstallment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ kind, dealId, amount, paidAt, notes }: { kind: 'SALE' | 'LEASE'; dealId: string; amount: number; paidAt?: string; notes?: string }) =>
+      api.post(`/brokers/${kind === 'SALE' ? 'sales' : 'leases'}/${dealId}/commission-installments`, { amount, paidAt, notes }).then((r) => r.data),
+    onSuccess: () => invalidateBrokers(qc),
+  });
+}
+
+export function useMarkCommissionInstallmentPaid() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ installmentId, paidAt }: { installmentId: string; paidAt: string }) =>
+      api.patch(`/brokers/commission-installments/${installmentId}/mark-paid`, { paidAt }).then((r) => r.data),
+    onSuccess: () => invalidateBrokers(qc),
+  });
+}
+
 // ============================================================================
 // Multi-unit interest / per-unit waitlist (Phase 4)
 // ============================================================================
@@ -4589,5 +4706,125 @@ export function useCreateAvailabilityBulk() {
       qc.invalidateQueries({ queryKey: ['visit-availability'] });
       qc.invalidateQueries({ queryKey: ['visit-slots'] });
     },
+  });
+}
+
+// ---- Deals & Collections (December plan, phase 5) ----
+// One row per sale or lease (a multi-unit deal is one row), one column per month. Read-only:
+// payments are written through the sale payment log and the rent ledger, so the global
+// MutationCache in main.tsx refreshes this feed after any of them.
+
+export type CollectionItemState = 'PAID' | 'PARTIAL' | 'DUE' | 'OVERDUE' | 'SCHEDULED' | 'WAIVED' | 'FREE' | 'UNBILLED';
+export type CollectionRowState = 'OVERDUE' | 'DUE' | 'PAID_UP' | 'FULLY_PAID' | 'NO_SCHEDULE' | 'ENDED';
+
+export interface CollectionItem {
+  id: string;
+  source: 'INSTALLMENT' | 'RENT' | 'OBLIGATION';
+  dealId: string;
+  unitLabel: string | null;
+  label: string;
+  month: string | null;
+  dueDate: string | null;
+  amount: number;
+  paid: number;
+  paidAt: string | null;
+  method: string | null;
+  reference: string | null;
+  state: CollectionItemState;
+  projected: boolean;
+  outgoing?: boolean;
+  receipts?: { amount: number; paidAt: string; method: string | null; reference: string | null }[];
+}
+
+export interface CollectionRow {
+  key: string;
+  kind: 'SALE' | 'LEASE';
+  dealIds: string[];
+  combinedDealRef: string | null;
+  project: { id: string; name: string };
+  building: { id: string; name: string } | null;
+  units: { id: string; unitNumber: string; unitType: string; sqft: number | null }[];
+  wholeBuilding: boolean;
+  party: string;
+  dealStatus: string;
+  price: number | null;
+  paidToDate: number;
+  balance: number;
+  /** Sales: the part of the price no installment covers yet. */
+  unscheduled: number;
+  overdue: number;
+  overdueSince: string | null;
+  dueNow: number;
+  nextDue: string | null;
+  paidCount: number;
+  count: number;
+  lastPaidAt: string | null;
+  paidThrough: string | null;
+  deposit: { amount: number; paid: number | null; state: 'PAID' | 'PARTIAL' | 'OPEN' | 'WAIVED' | 'UNTRACKED' } | null;
+  prepaid: number | null;
+  collectedThisMonth: number;
+  state: CollectionRowState;
+  dates: { closing: string | null; leaseEnd: string | null; endedOn: string | null };
+  months: Record<string, CollectionItem[]>;
+  undated: CollectionItem[];
+  earlier: { count: number; open: number };
+}
+
+export interface MissingRecord {
+  unitId: string;
+  unitNumber: string;
+  unitType: string;
+  sqft: number | null;
+  status: string;
+  need: 'SALE' | 'LEASE';
+  building: { id: string; name: string };
+  project: { id: string; name: string };
+}
+
+export interface CollectionsFeed {
+  today: string;
+  months: string[];
+  rows: CollectionRow[];
+  missing: MissingRecord[];
+  canSeeSales: boolean;
+  canSeeLeases: boolean;
+  totals: { overdue: number; dueNow: number; collectedThisMonth: number; deals: number; missing: number };
+}
+
+export interface CollectionDeal {
+  row: CollectionRow;
+  sales: {
+    id: string; buyer: string | null; status: string; salePrice: number | null; depositAmt: number | null;
+    loiDate: string | null; contractDate: string | null; closingDate: string | null; expectedCloseDate: string | null;
+    broker: { id: string; name: string } | null; campaign: { id: string; name: string } | null;
+    brokerCommissionPct: number | null; brokerCommissionAmt: number | null;
+    unit: { id: string; unitNumber: string; status: string } | null;
+  }[];
+  leases: {
+    id: string; tenantName: string; tenantBrand: string | null; status: string; monthlyRent: number;
+    leaseStart: string | null; rentStartDate: string | null; leaseEnd: string | null; terminationDate: string | null;
+    rentDueDay: number | null; escalationPct: number | null; escalationFreq: number | null;
+    securityDeposit: number | null; tiAllowance: number | null;
+    broker: { id: string; name: string } | null; campaign: { id: string; name: string } | null;
+    unit: { id: string; unitNumber: string; status: string } | null;
+  }[];
+}
+
+export function useCollections(params: { from?: string; to?: string; projectId?: string; buildingId?: string; kind?: string }) {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v));
+  return useQuery<CollectionsFeed>({
+    queryKey: ['collections', clean],
+    queryFn: () => api.get('/collections', { params: clean }).then((r) => r.data),
+    // Moving the month window keeps the sheet on screen instead of flashing a spinner.
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useCollectionDeal(kind?: 'SALE' | 'LEASE', ids?: string[]) {
+  const key = ids?.join(',') ?? '';
+  return useQuery<CollectionDeal>({
+    queryKey: ['collections', 'deal', kind, key],
+    queryFn: () => api.get('/collections/deal', { params: { kind, ids: key } }).then((r) => r.data),
+    enabled: !!kind && key.length > 0,
   });
 }

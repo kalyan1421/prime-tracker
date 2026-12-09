@@ -622,7 +622,7 @@ const PropertyBlock = memo(function PropertyBlock({
       {open && (
         <div className="flex overflow-hidden rounded-md border border-gray-200 bg-white">
           <div className={`w-1.5 shrink-0 ${color.stripe}`} aria-hidden />
-          <div className="min-w-0 flex-1 overflow-x-auto">
+          <div className="responsive-table-wrap min-w-0 flex-1">
             <table className="w-full min-w-[1440px] border-collapse">
               <thead>
                 <tr>

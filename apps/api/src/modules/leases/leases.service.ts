@@ -1691,17 +1691,30 @@ export class LeasesService {
       termMonths: number | null;
       brokerCommissionPct: any;
       brokerCommissionBasis: string | null;
+      unitId?: string | null;
+      buildingId?: string | null;
     },
     data: Record<string, any>,
   ): Promise<number | undefined> {
     const brokerId = (data.brokerId as string | undefined) ?? lease.brokerId ?? undefined;
     if (!brokerId) return undefined;
 
+    // The broker's rate at this lease's project (phase 6). A lease names its unit or its
+    // building, not its project, so the rate is matched through them.
+    const unitId = (data.unitId as string | undefined) ?? lease.unitId ?? undefined;
+    const buildingId = (data.buildingId as string | undefined) ?? lease.buildingId ?? undefined;
+    const place = unitId
+      ? { buildings: { some: { units: { some: { id: unitId } } } } }
+      : buildingId ? { buildings: { some: { id: buildingId } } } : null;
     const broker = await this.prisma.broker.findUnique({
       where: { id: brokerId },
-      select: { commissionRate: true, commissionFlat: true },
+      select: {
+        commissionRate: true, commissionFlat: true,
+        projectRates: place ? { where: { project: place }, select: { ratePct: true }, take: 1 } : false,
+      },
     });
     if (!broker) return undefined;
+    const defaultRate = (broker as any).projectRates?.[0]?.ratePct ?? broker.commissionRate;
 
     const basis =
       (data.brokerCommissionBasis as string | undefined) ?? lease.brokerCommissionBasis ?? null;
@@ -1713,8 +1726,8 @@ export class LeasesService {
 
     const pctCleared = data.brokerCommissionPct === null;
     const pctRaw = pctCleared
-      ? broker.commissionRate
-      : data.brokerCommissionPct ?? lease.brokerCommissionPct ?? broker.commissionRate;
+      ? defaultRate
+      : data.brokerCommissionPct ?? lease.brokerCommissionPct ?? defaultRate;
     if (pctRaw == null) {
       // A percentage basis with no percentage anywhere. Fall back to the flat fee if the
       // broker has one, rather than returning nothing at all.
@@ -2152,6 +2165,8 @@ export class LeasesService {
           termMonths: (data.termMonths as number) ?? null,
           brokerCommissionPct: data.brokerCommissionPct ?? null,
           brokerCommissionBasis: (data.brokerCommissionBasis as string) ?? null,
+          unitId: (data.unitId as string) ?? null,
+          buildingId: (data.buildingId as string) ?? null,
         },
         data as Record<string, any>,
       );

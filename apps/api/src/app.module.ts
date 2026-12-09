@@ -21,6 +21,7 @@ import { LeasesModule } from './modules/leases/leases.module';
 import { MilestonesModule } from './modules/milestones/milestones.module';
 import { CommitmentsModule } from './modules/commitments/commitments.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { CollectionsModule } from './modules/collections/collections.module';
 import { KpiModule } from './modules/kpi/kpi.module';
 import { QuickbooksModule } from './modules/quickbooks/quickbooks.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -80,6 +81,7 @@ import { WebsiteSyncModule } from './modules/website-sync/website-sync.module';
     MilestonesModule,
     CommitmentsModule,
     SalesModule,
+    CollectionsModule,
     KpiModule,
     QuickbooksModule,
     AuditModule,
