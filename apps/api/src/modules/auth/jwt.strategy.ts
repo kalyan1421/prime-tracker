@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ROLE_PERMISSIONS, UserRole } from '@prime-tracker/shared';
+import { UserRole, effectivePermissions } from '@prime-tracker/shared';
 
 interface JwtPayload {
   sub: string;
@@ -60,7 +60,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       email: user.email,
       role: user.role,
       roles,
-      permissions: [...new Set(roles.flatMap((r) => ROLE_PERMISSIONS[r] ?? []))],
+      // Roles' permissions plus any per-person grants (User.accessGrants), re-read on every
+      // request so an admin's change applies at once rather than at the next sign-in.
+      permissions: effectivePermissions(roles, user.accessGrants),
+      accessGrants: user.accessGrants ?? [],
       // Sign-in method, re-read each request so linking Google or setting a password
       // is reflected without a re-login. Booleans only — never the hash.
       hasPassword: !!user.passwordHash,

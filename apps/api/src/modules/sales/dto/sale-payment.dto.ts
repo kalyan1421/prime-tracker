@@ -68,9 +68,26 @@ export class ApplyPaymentTemplateDto {
   template!: keyof typeof PAYMENT_TEMPLATES;
 }
 
+export const PAYMENT_METHODS = ['WIRE', 'ACH', 'CHECK', 'CASH', 'CARD', 'OTHER'] as const;
+
+/** One payment received against an installment (a receipt, December plan phase 3). */
 export class LogSalePaymentDto {
   @IsNumber(MONEY) @IsPositive()
   amount!: number;
+
+  /** The day the money arrived. Omitted means today; the service refuses a future date. */
+  @IsOptional() @IsDateString()
+  paidAt?: string;
+
+  @IsOptional() @IsIn(PAYMENT_METHODS as unknown as string[])
+  method?: string;
+
+  /** Check number or wire / ACH reference. */
+  @IsOptional() @IsString() @MaxLength(120)
+  reference?: string;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  notes?: string;
 }
 
 export class SeedEqualPaymentsDto {

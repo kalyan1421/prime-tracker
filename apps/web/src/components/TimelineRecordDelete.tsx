@@ -20,8 +20,9 @@
 
 import { useState } from 'react';
 import {
-  Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip, addToast,
+  Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiTrash2 } from 'react-icons/fi';
 import { useDeleteLease, useDeleteSale } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';

@@ -45,8 +45,10 @@ export class VarianceAlertCron {
     // filter alone doesn't catch it, so an archived project kept getting checked daily
     // and could still fire budget.varianceExceeded notifications for a project nobody
     // is looking at any more.
+    // A project marked already built has no budget (client, 8 Dec 2026): its spend is an
+    // expense, so there is no variance to alert on.
     const projects = await this.prisma.project.findMany({
-      where: { status: { not: 'CANCELLED' }, deletedAt: null },
+      where: { status: { not: 'CANCELLED' }, deletedAt: null, alreadyBuilt: false },
       select: { id: true },
     });
 

@@ -8,7 +8,7 @@ import {
   FiTrendingUp, FiTrendingDown, FiDollarSign, FiActivity, FiDownloadCloud,
 } from 'react-icons/fi';
 import { useCashflowPortfolio } from '../hooks/useApi';
-import { fmt } from '../utils/fmt';
+import { fmt, fmtAxisMoney } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState } from '../components/ui';
 
 // ── horizon options ──────────────────────────────────────────────────────────
@@ -35,7 +35,6 @@ const fmtMonth = (m: string) => {
   const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${names[parseInt(mm, 10) - 1]} ${y.slice(2)}`;
 };
-const kAxis = (v: number) => `$${Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`;
 
 function ChartTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
@@ -152,7 +151,7 @@ export default function CashflowPage() {
                 <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} tickFormatter={kAxis} />
+                  <YAxis tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} tickFormatter={fmtAxisMoney} width={64} />
                   <RechartsTooltip content={<ChartTooltip />} />
                   <Legend iconType="square" iconSize={10} wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
                   <Bar dataKey="inflow" name="Inflow" fill={INFLOW_COLOR} radius={[4, 4, 0, 0]} maxBarSize={34} />
@@ -177,7 +176,7 @@ export default function CashflowPage() {
                   <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} tickFormatter={kAxis} />
+                    <YAxis tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} tickFormatter={fmtAxisMoney} width={64} />
                     <RechartsTooltip formatter={(v: any, n: any) => [fmt(Number(v)), n]} />
                     <Legend iconType="square" iconSize={10} wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
                     {activeCats.map((c) => (

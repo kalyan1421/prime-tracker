@@ -1,5 +1,5 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsEnum } from 'class-validator';
-import { UserRole } from '@prime-tracker/shared';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsEnum, IsIn } from 'class-validator';
+import { UserRole, ACCESS_GRANT_KEYS } from '@prime-tracker/shared';
 
 /**
  * The three authorization writes on a user: primary role, role set, active status.
@@ -23,4 +23,10 @@ export class UpdateUserRolesDto {
 export class UpdateUserStatusDto {
   @IsBoolean()
   isActive!: boolean;
+}
+
+/** The full set of per-person grants for a user (ACCESS_GRANTS keys). Empty clears them. */
+export class UpdateAccessGrantsDto {
+  @IsArray() @IsIn(ACCESS_GRANT_KEYS, { each: true })
+  grants!: string[];
 }

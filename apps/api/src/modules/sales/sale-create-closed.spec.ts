@@ -44,6 +44,7 @@ function makeService() {
   const commission = { syncStampedAmount: jest.fn() };
   const service = new SalesService(
     prisma, bus as any, statusEvents as any, leases as any, {} as any, commission as any, {} as any, {} as any,
+    { recordSaleChange: jest.fn() } as any,
   );
   return { service, prisma, tx, bus, statusEvents };
 }

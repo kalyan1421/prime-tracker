@@ -140,6 +140,14 @@ export class CreateLeaseDto {
   @IsOptional() @IsString()
   brokerId?: string;
 
+  /** The one campaign this lease is credited to (December plan, phase 2). */
+  @IsOptional() @IsString()
+  campaignId?: string;
+
+  /** The lead this lease came from. Set by convert-lead-to-lease, or picked on the form. */
+  @IsOptional() @IsString()
+  leadId?: string;
+
   /** Per-lease override of Broker.commissionRate. */
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100)
   brokerCommissionPct?: number;
@@ -278,6 +286,10 @@ export class UpdateLeaseDto {
   /** Broker who brought the tenant. Internal-only; brokers have no login. */
   @IsOptional() @IsString()
   brokerId?: string;
+
+  /** See CreateLeaseDto.campaignId. Null clears it. */
+  @IsOptional() @IsString()
+  campaignId?: string | null;
 
   /** Per-lease override of Broker.commissionRate. */
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100)

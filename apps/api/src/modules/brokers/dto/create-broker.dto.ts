@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsEmail, IsNumber, Min, Max, IsBoolean, MaxLength, IsPositive, IsDateString } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsEmail, IsNumber, Min, Max, IsBoolean, MaxLength, IsPositive, IsDateString, IsIn, IsArray, ArrayMaxSize } from 'class-validator';
 
 export class CreateBrokerDto {
   @IsString() @IsNotEmpty() @MaxLength(200)
@@ -68,4 +68,40 @@ export class AddCommissionInstallmentDto {
 export class MarkInstallmentPaidDto {
   @IsOptional() @IsDateString()
   paidAt?: string;
+}
+
+/** Body for PUT /brokers/:id/rates/:projectId — the broker's commission rate at one project. */
+export class SetBrokerRateDto {
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 }) @Min(0) @Max(100)
+  ratePct!: number;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  notes?: string;
+}
+
+/** Body for POST /brokers/:id/tag — credit the broker with the deals on units or a building. */
+export class TagBrokerDealsDto {
+  @IsString() @IsNotEmpty()
+  projectId!: string;
+
+  @IsIn(['SALE', 'LEASE'])
+  kind!: 'SALE' | 'LEASE';
+
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true })
+  unitIds?: string[];
+
+  @IsOptional() @IsString()
+  buildingId?: string;
+
+  @IsOptional() @IsBoolean()
+  replace?: boolean;
+}
+
+/** Body for PATCH /brokers/:id/{sales|leases}/:dealId/commission — the deal's own %. */
+export class SetDealCommissionDto {
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 }) @Min(0) @Max(100)
+  pct!: number;
+
+  @IsOptional() @IsIn(['FIRST_MONTH_RENT', 'TOTAL_TERM_RENT'])
+  basis?: string;
 }

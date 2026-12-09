@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Textarea, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Textarea, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiCheckCircle, FiUserX } from 'react-icons/fi';
 import { useRecordVisitOutcome } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

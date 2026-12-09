@@ -16,6 +16,7 @@ import { ListProjectsDto } from './dto/list-projects.dto';
 import { AddMemberDto } from './dto/add-member.dto';
 import { AddMembersBulkDto } from './dto/add-members-bulk.dto';
 import { SetApprovedBudgetDto } from './dto/approved-budget.dto';
+import { SetAlreadyBuiltDto } from './dto/already-built.dto';
 import { clampLimit } from '../../common/pagination/pagination.dto';
 
 @ApiTags('Projects')
@@ -150,6 +151,15 @@ export class ProjectsController {
   @ApiOperation({ summary: 'Set or clear the project approved budget (control total)' })
   setApprovedBudget(@Param('id') id: string, @Body() body: SetApprovedBudgetDto) {
     return this.projectsService.setApprovedBudget(id, body.approvedBudget ?? null);
+  }
+
+  // Whether the project is already built (its spend is an expense, not budget) is an
+  // accounting call, so it sits with the approved budget under budget:edit.
+  @Put(':id/already-built')
+  @RequirePermissions('budget:edit')
+  @ApiOperation({ summary: 'Mark a project as already built, or not: a built project reports its spend as Expenses' })
+  setAlreadyBuilt(@Param('id') id: string, @Body() body: SetAlreadyBuiltDto) {
+    return this.projectsService.setAlreadyBuilt(id, body.alreadyBuilt);
   }
 
   @Delete(':id')

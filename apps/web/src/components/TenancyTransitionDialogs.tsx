@@ -19,12 +19,13 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Button, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  Button, Input, ModalContent, ModalHeader, ModalBody, ModalFooter,
   Select, SelectItem, Textarea, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle, FiArrowRight, FiLogOut, FiRepeat } from 'react-icons/fi';
 import { useDealPreview, useEndDealTenancy, useEndTenancy, useAssignTenant, useLeases } from '../hooks/useApi';
-import { errMsg, fmtDate } from '../utils/fmt';
+import { errMsg, fmtDate, localToday } from '../utils/fmt';
 
 // Values must match TERMINATION_REASONS in leases.service.ts. Ordered by how often
 // Prime will reach for them, not alphabetically.
@@ -57,7 +58,7 @@ const ASSIGNMENT_REASONS = [
   { key: 'OTHER', label: 'Other' },
 ];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localToday();
 
 interface LeaseLike {
   id: string;

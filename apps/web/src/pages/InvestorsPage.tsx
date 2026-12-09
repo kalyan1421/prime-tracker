@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card, CardBody, CardHeader, Button,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Input, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiPlus } from 'react-icons/fi';
 import { useInvestors, useInvestorSummary, useCreateInvestor } from '../hooks/useApi';
 import { fmt, fmtDate, errMsg } from '../utils/fmt';

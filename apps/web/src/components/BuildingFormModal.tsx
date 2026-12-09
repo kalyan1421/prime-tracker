@@ -11,9 +11,10 @@
  */
 import React, { useEffect, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Button, Input, Select, SelectItem, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiPlus } from 'react-icons/fi';
 import {
   useCreateBuilding, useUpdateBuilding, usePresignedUpload, useCustomOptions,

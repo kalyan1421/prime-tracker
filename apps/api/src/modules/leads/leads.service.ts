@@ -7,7 +7,36 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { resolveMentions } from '../comments/mentions';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
-import { LeadSource, LeadActivityType, Prisma } from '@prisma/client';
+import { LeasesService } from '../leases/leases.service';
+import { DealEventService } from '../../common/utils/deal-event.service';
+import { LeadSource, LeadActivityType, LeadTagKind, Prisma } from '@prisma/client';
+
+/** A lead's full set of tags: every campaign and source, with the main one of each. */
+export type LeadTagSet = {
+  campaignIds: string[];
+  primaryCampaignId?: string | null;
+  sources: LeadSource[];
+  primarySource?: LeadSource;
+};
+
+/**
+ * Tags as every lead read returns them: main first, then in the order they were added.
+ * The campaign is selected with its deletedAt so the panel can mark one that has since
+ * been archived instead of silently dropping it.
+ */
+const TAGS_INCLUDE = {
+  orderBy: [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }],
+  include: { campaign: { select: { id: true, name: true, channel: true, deletedAt: true } } },
+};
+
+type TagRow = {
+  id?: string;
+  kind: LeadTagKind;
+  campaignId: string | null;
+  source: LeadSource | null;
+  isPrimary: boolean;
+  campaign?: { id: string; name: string; channel: string; deletedAt?: Date | null } | null;
+};
 
 @Injectable()
 export class LeadsService {
@@ -17,7 +46,214 @@ export class LeadsService {
     private prisma: PrismaService,
     private access: ProjectAccessService,
     private notifications: NotificationsService,
+    private leases: LeasesService,
+    private dealEvents: DealEventService,
   ) {}
+
+  // ─────── Campaign and source tags (December plan, phase 2) ───────
+  //
+  // A lead can carry several campaigns and several sources. One of each is the MAIN one,
+  // and the main one is mirrored into Lead.campaignId / Lead.source, which every existing
+  // report and filter reads. So the invariant is: Lead.campaignId is the main CAMPAIGN tag
+  // (or null when there are none), and Lead.source is the main SOURCE tag.
+  //
+  // Leads written by paths that predate tags (or that don't write them, like an import)
+  // have the columns but no rows. Reads therefore merge the columns in (withTagView), and
+  // the first write through here creates the missing rows.
+
+  /**
+   * Make the tag list agree with the lead's main campaign and source: present, first, and
+   * the only ones marked main. Pure, so a lead that has no tag rows yet still reads right.
+   */
+  private withTagView<T extends {
+    campaignId?: string | null;
+    source?: LeadSource;
+    campaign?: { id: string; name: string; channel: string } | null;
+    tags?: TagRow[];
+  }>(lead: T): T & { tags: TagRow[] } {
+    const rows = (lead.tags ?? []).map((t) => ({
+      ...t,
+      isPrimary: t.kind === LeadTagKind.CAMPAIGN
+        ? t.campaignId === (lead.campaignId ?? null)
+        : t.source === lead.source,
+    }));
+    const out: TagRow[] = [];
+    if (lead.source !== undefined && !rows.some((t) => t.source === lead.source)) {
+      out.push({ kind: LeadTagKind.SOURCE, campaignId: null, source: lead.source, isPrimary: true });
+    }
+    if (lead.campaignId && !rows.some((t) => t.campaignId === lead.campaignId)) {
+      out.push({
+        kind: LeadTagKind.CAMPAIGN, campaignId: lead.campaignId, source: null, isPrimary: true,
+        campaign: lead.campaign ?? null,
+      });
+    }
+    // Main first within each kind; otherwise keep the stored order.
+    const sorted = [...out, ...rows].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+    return { ...lead, tags: sorted };
+  }
+
+  /** The lead's tags as a set, with the lead's own columns taken as the main ones. */
+  private async readTagSet(
+    db: Prisma.TransactionClient | PrismaService, leadId: string,
+  ): Promise<Required<LeadTagSet>> {
+    const lead = await db.lead.findUnique({
+      where: { id: leadId },
+      select: { campaignId: true, source: true, tags: { orderBy: TAGS_INCLUDE.orderBy } },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+    const campaignIds = lead.tags.filter((t) => t.campaignId).map((t) => t.campaignId!);
+    if (lead.campaignId && !campaignIds.includes(lead.campaignId)) campaignIds.unshift(lead.campaignId);
+    const sources = lead.tags.filter((t) => t.source).map((t) => t.source!);
+    if (!sources.includes(lead.source)) sources.unshift(lead.source);
+    return { campaignIds, primaryCampaignId: lead.campaignId, sources, primarySource: lead.source };
+  }
+
+  /**
+   * Replace a lead's tags with `next`, and mirror the main ones onto the lead. Only
+   * campaigns the lead didn't already carry are checked as live: a campaign archived after
+   * it was tagged must not make every later edit of the lead fail.
+   */
+  private async writeTagSet(
+    tx: Prisma.TransactionClient, leadId: string, next: LeadTagSet, userId?: string,
+  ) {
+    const campaignIds = [...new Set(next.campaignIds)];
+    const sources = [...new Set(next.sources)];
+    if (sources.length === 0) throw new BadRequestException('A lead needs at least one source');
+    const primaryCampaignId = campaignIds.length === 0 ? null : (next.primaryCampaignId ?? campaignIds[0]);
+    if (primaryCampaignId && !campaignIds.includes(primaryCampaignId)) {
+      throw new BadRequestException("The main campaign must be one of the lead's campaigns");
+    }
+    const primarySource = next.primarySource ?? sources[0];
+    if (!sources.includes(primarySource)) {
+      throw new BadRequestException("The main source must be one of the lead's sources");
+    }
+
+    const lead = await tx.lead.findUnique({
+      where: { id: leadId },
+      select: { campaignId: true, tags: { select: { id: true, kind: true, campaignId: true, source: true } } },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+
+    const known = new Set(lead.tags.filter((t) => t.campaignId).map((t) => t.campaignId!));
+    if (lead.campaignId) known.add(lead.campaignId);
+    const fresh = campaignIds.filter((id) => !known.has(id));
+    if (fresh.length) {
+      const live = await tx.campaign.count({ where: { id: { in: fresh }, deletedAt: null } });
+      if (live !== fresh.length) throw new BadRequestException('Campaign not found or has been deleted');
+    }
+
+    const keepC = new Set(campaignIds);
+    const keepS = new Set<LeadSource>(sources);
+    const stale = lead.tags.filter((t) =>
+      t.kind === LeadTagKind.CAMPAIGN ? !keepC.has(t.campaignId!) : !keepS.has(t.source!));
+    if (stale.length) await tx.leadTag.deleteMany({ where: { id: { in: stale.map((t) => t.id) } } });
+
+    const haveC = new Set(lead.tags.filter((t) => t.campaignId).map((t) => t.campaignId!));
+    const haveS = new Set(lead.tags.filter((t) => t.source).map((t) => t.source!));
+    const createdBy = userId ?? null;
+    const rows: Prisma.LeadTagCreateManyInput[] = [
+      ...campaignIds.filter((id) => !haveC.has(id)).map((campaignId) => ({
+        leadId, kind: LeadTagKind.CAMPAIGN, campaignId, isPrimary: false, createdBy,
+      })),
+      ...sources.filter((s) => !haveS.has(s)).map((source) => ({
+        leadId, kind: LeadTagKind.SOURCE, source, isPrimary: false, createdBy,
+      })),
+    ];
+    if (rows.length) await tx.leadTag.createMany({ data: rows });
+
+    await tx.leadTag.updateMany({ where: { leadId }, data: { isPrimary: false } });
+    await tx.leadTag.updateMany({
+      where: {
+        leadId,
+        OR: [{ source: primarySource }, ...(primaryCampaignId ? [{ campaignId: primaryCampaignId }] : [])],
+      },
+      data: { isPrimary: true },
+    });
+    await tx.lead.update({ where: { id: leadId }, data: { campaignId: primaryCampaignId, source: primarySource } });
+  }
+
+  /** PUT /leads/:id/tags — replace the whole set. */
+  async setTags(leadId: string, next: LeadTagSet, userId?: string) {
+    await this.findById(leadId);
+    await this.prisma.$transaction((tx) => this.writeTagSet(tx, leadId, next, userId));
+    return this.findById(leadId);
+  }
+
+  /**
+   * POST /leads/bulk-tags — add tags to many leads. Adds only: nothing is removed and a
+   * lead's main tags stay main. A lead with no campaign yet takes the first one given as
+   * its main, so a freshly tagged batch shows up under that campaign straight away.
+   *
+   * There's no :id for ProjectAccessGuard to resolve, so the viewer's project scope is
+   * applied here: every lead must be inside it, or nothing is written.
+   */
+  async bulkTag(
+    input: { leadIds: string[]; campaignIds?: string[]; sources?: LeadSource[] },
+    viewer?: { userId: string; role: string; roles?: string[] },
+  ) {
+    const campaignIds = [...new Set(input.campaignIds ?? [])];
+    const sources = [...new Set(input.sources ?? [])];
+    if (campaignIds.length === 0 && sources.length === 0) {
+      throw new BadRequestException('Pick at least one campaign or source to add');
+    }
+    const leadIds = [...new Set(input.leadIds)];
+    const scopeIds = await this.access.listProjectScope(viewer);
+    const leads = await this.prisma.lead.findMany({
+      where: {
+        id: { in: leadIds },
+        project: { deletedAt: null },
+        ...(scopeIds ? { projectId: { in: scopeIds } } : {}),
+      },
+      select: { id: true, campaignId: true, source: true },
+    });
+    if (leads.length !== leadIds.length) {
+      throw new NotFoundException('Some of these leads were not found, or are on projects you are not on');
+    }
+    if (campaignIds.length) {
+      const live = await this.prisma.campaign.count({ where: { id: { in: campaignIds }, deletedAt: null } });
+      if (live !== campaignIds.length) throw new BadRequestException('Campaign not found or has been deleted');
+    }
+
+    const createdBy = viewer?.userId ?? null;
+    const seen = new Set<string>();
+    const rows: Prisma.LeadTagCreateManyInput[] = [];
+    const push = (r: Prisma.LeadTagCreateManyInput) => {
+      const key = `${r.leadId}|${r.campaignId ?? ''}|${r.source ?? ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push(r);
+    };
+    for (const l of leads) {
+      // The lead's current main tags first, so a lead that predates tags gets its rows
+      // (marked main) before anything is added next to them.
+      push({ leadId: l.id, kind: LeadTagKind.SOURCE, source: l.source, isPrimary: true, createdBy });
+      if (l.campaignId) push({ leadId: l.id, kind: LeadTagKind.CAMPAIGN, campaignId: l.campaignId, isPrimary: true, createdBy });
+      campaignIds.forEach((campaignId, i) => push({
+        leadId: l.id, kind: LeadTagKind.CAMPAIGN, campaignId,
+        isPrimary: !l.campaignId && i === 0, createdBy,
+      }));
+      for (const source of sources) push({ leadId: l.id, kind: LeadTagKind.SOURCE, source, isPrimary: false, createdBy });
+    }
+
+    const noCampaign = leads.filter((l) => !l.campaignId).map((l) => l.id);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.leadTag.createMany({ data: rows, skipDuplicates: true });
+      if (campaignIds.length && noCampaign.length) {
+        await tx.lead.updateMany({
+          where: { id: { in: noCampaign }, campaignId: null },
+          data: { campaignId: campaignIds[0] },
+        });
+      }
+    });
+    return { updated: leads.length };
+  }
+
+  /** A broker named on a lead must exist and not be archived. */
+  private async assertBroker(brokerId?: string | null) {
+    if (!brokerId) return;
+    const broker = await this.prisma.broker.findFirst({ where: { id: brokerId, deletedAt: null }, select: { id: true } });
+    if (!broker) throw new BadRequestException('Broker not found or has been archived');
+  }
 
   /**
    * followUpDate arrives as a string from the API and must reach Prisma as a Date (or an
@@ -77,7 +313,10 @@ export class LeadsService {
     else if (assignedTo) where.assignedTo = assignedTo;
     if (unitId) where.unitId = unitId;
     if (buildingId) where.buildingId = buildingId;
-    if (campaignId) where.campaignId = campaignId;
+    // Campaign and source match a lead's MAIN value or any of its tags. The column half
+    // keeps leads that have no tag rows yet (see withTagView) in the result.
+    const and: Prisma.LeadWhereInput[] = [];
+    if (campaignId) and.push({ OR: [{ campaignId }, { tags: { some: { campaignId } } }] });
     if (brokerId) where.brokerId = brokerId;
     // `source` was accepted by the web hook's param type and then silently DROPPED here,
     // so filtering by source returned every lead instead of none of the wrong ones. A
@@ -88,8 +327,9 @@ export class LeadsService {
       if (!(source in LeadSource)) {
         throw new BadRequestException(`Unknown lead source "${source}"`);
       }
-      where.source = source as LeadSource;
+      and.push({ OR: [{ source: source as LeadSource }, { tags: { some: { source: source as LeadSource } } }] });
     }
+    if (and.length) where.AND = and;
     if (via) where.via = via;
     if (followUpBefore) {
       const bound = new Date(followUpBefore);
@@ -115,6 +355,8 @@ export class LeadsService {
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
         campaign: { select: { id: true, name: true, channel: true } },
+        tags: TAGS_INCLUDE,
+        broker: { select: { id: true, name: true } },
         assignedUser: { select: { id: true, name: true, avatarUrl: true } },
         createdByUser: { select: { id: true, name: true } },
         _count: { select: { activities: true } },
@@ -126,7 +368,7 @@ export class LeadsService {
       orderBy: { updatedAt: 'desc' },
     });
 
-    return this.withCallSummary(leads);
+    return this.withCallSummary(leads.map((l) => this.withTagView(l)));
   }
 
   /**
@@ -177,6 +419,11 @@ export class LeadsService {
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
         campaign: { select: { id: true, name: true, channel: true } },
+        tags: TAGS_INCLUDE,
+        broker: { select: { id: true, name: true } },
+        // What this lead turned into, for the "Won via" side of the thread.
+        leases: { select: { id: true, tenantName: true, status: true, unitId: true, buildingId: true } },
+        convertedToSale: { select: { id: true, status: true, unitId: true, buildingId: true } },
         assignedUser: { select: { id: true, name: true, avatarUrl: true } },
         createdByUser: { select: { id: true, name: true } },
         activities: {
@@ -190,7 +437,7 @@ export class LeadsService {
       },
     });
     if (!lead) throw new NotFoundException('Lead not found');
-    return lead;
+    return this.withTagView(lead);
   }
 
   // ─────── Multi-unit interest / per-unit waitlist ───────
@@ -295,8 +542,10 @@ export class LeadsService {
     // breaks silently the moment anything tightens. See normalizeFollowUpDate below.
     followUpDate?: string | null;
     via?: string | null;
+    brokerId?: string;
   }) {
     const { budget, unitId, buildingId, campaignId, followUpDate, ...rest } = data;
+    await this.assertBroker(data.brokerId);
     if (unitId && buildingId) {
       throw new BadRequestException('A lead can attach to either a unit or a building, not both');
     }
@@ -341,18 +590,30 @@ export class LeadsService {
         budget: budget !== undefined ? budget : undefined,
         followUpDate: this.normalizeFollowUpDate(followUpDate) ?? null,
         status: data.status ?? 'NEW',
+        // The main source and campaign as tag rows from the start, so nothing has to
+        // backfill them later.
+        tags: {
+          create: [
+            { kind: LeadTagKind.SOURCE, source: data.source, isPrimary: true, createdBy: data.createdBy },
+            ...(resolvedCampaignId
+              ? [{ kind: LeadTagKind.CAMPAIGN, campaignId: resolvedCampaignId, isPrimary: true, createdBy: data.createdBy }]
+              : []),
+          ],
+        },
       },
       include: {
         project: { select: { id: true, name: true } },
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
         campaign: { select: { id: true, name: true, channel: true } },
+        tags: TAGS_INCLUDE,
+        broker: { select: { id: true, name: true } },
         assignedUser: { select: { id: true, name: true } },
         createdByUser: { select: { id: true, name: true } },
       },
     });
     await this.mirrorPrimaryUnitAsInterest(created.id, created.unitId);
-    return created;
+    return this.withTagView(created);
   }
 
   async update(id: string, data: {
@@ -372,9 +633,18 @@ export class LeadsService {
     campaignId?: string | null;
     followUpDate?: string | null;
     via?: string | null;
-  }) {
+    brokerId?: string | null;
+  }, userId?: string) {
     const existing = await this.findById(id);
-    const { budget, unitId, buildingId, followUpDate, ...rest } = data;
+    const { budget, unitId, buildingId, followUpDate, campaignId, source, ...rest } = data;
+    if (data.brokerId && data.brokerId !== existing.brokerId) await this.assertBroker(data.brokerId);
+
+    // The form's single Campaign and Source fields edit the MAIN tag. Changing one swaps
+    // the main tag for the new value and leaves the lead's other tags alone; clearing the
+    // campaign promotes the next campaign tag, if there is one. Sent unchanged (the form
+    // always posts both), they touch nothing.
+    const campaignChanged = campaignId !== undefined && (campaignId || null) !== (existing.campaignId ?? null);
+    const sourceChanged = source !== undefined && source !== existing.source;
 
     // A lead attaches to a unit XOR a building, so SETTING one implicitly clears the
     // other — moving a lead from a building to a unit is a switch, not an error.
@@ -408,30 +678,49 @@ export class LeadsService {
       });
       if (!building) throw new BadRequestException('Building does not belong to this lead\'s project');
     }
-    const updated = await this.prisma.lead.update({
-      where: { id },
-      data: {
-        ...rest,
-        ...(nextUnitId !== undefined ? { unitId: nextUnitId } : {}),
-        ...(nextBuildingId !== undefined ? { buildingId: nextBuildingId } : {}),
-        budget: budget !== undefined ? budget : undefined,
-        // Spread conditionally: an absent key must leave the stored date untouched, while
-        // an explicit null clears it. Assigning `undefined` unconditionally would be fine
-        // for Prisma but hides the distinction from anyone reading this.
-        ...(followUpDate !== undefined
-          ? { followUpDate: this.normalizeFollowUpDate(followUpDate) }
-          : {}),
-      },
-      include: {
-        project: { select: { id: true, name: true } },
-        unit: { select: { id: true, unitNumber: true, buildingId: true } },
-        building: { select: { id: true, name: true } },
-        assignedUser: { select: { id: true, name: true } },
-        createdByUser: { select: { id: true, name: true } },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (campaignChanged || sourceChanged) {
+        const set = await this.readTagSet(tx, id);
+        if (campaignChanged) {
+          const others = set.campaignIds.filter((c) => c !== existing.campaignId && c !== campaignId);
+          set.campaignIds = campaignId ? [campaignId, ...others] : others;
+          set.primaryCampaignId = campaignId || others[0] || null;
+        }
+        if (sourceChanged) {
+          const others = set.sources.filter((s) => s !== existing.source && s !== source);
+          set.sources = [source!, ...others];
+          set.primarySource = source!;
+        }
+        await this.writeTagSet(tx, id, set, userId);
+      }
+      return tx.lead.update({
+        where: { id },
+        data: {
+          ...rest,
+          ...(nextUnitId !== undefined ? { unitId: nextUnitId } : {}),
+          ...(nextBuildingId !== undefined ? { buildingId: nextBuildingId } : {}),
+          budget: budget !== undefined ? budget : undefined,
+          // Spread conditionally: an absent key must leave the stored date untouched, while
+          // an explicit null clears it. Assigning `undefined` unconditionally would be fine
+          // for Prisma but hides the distinction from anyone reading this.
+          ...(followUpDate !== undefined
+            ? { followUpDate: this.normalizeFollowUpDate(followUpDate) }
+            : {}),
+        },
+        include: {
+          project: { select: { id: true, name: true } },
+          unit: { select: { id: true, unitNumber: true, buildingId: true } },
+          building: { select: { id: true, name: true } },
+          campaign: { select: { id: true, name: true, channel: true } },
+          tags: TAGS_INCLUDE,
+          broker: { select: { id: true, name: true } },
+          assignedUser: { select: { id: true, name: true } },
+          createdByUser: { select: { id: true, name: true } },
+        },
+      });
     });
     await this.mirrorPrimaryUnitAsInterest(id, updated.unitId);
-    return updated;
+    return this.withTagView(updated);
   }
 
   async delete(id: string) {
@@ -821,6 +1110,10 @@ export class LeadsService {
           closingDate: saleData.closingDate ? new Date(saleData.closingDate) : undefined,
           status: 'UNDER_CONTRACT',
           lastActivityAt: new Date(),
+          // The deal is credited to the lead's main campaign, and its broker carries over.
+          // Both stay editable on the sale.
+          campaignId: lead.campaignId ?? null,
+          brokerId: lead.brokerId ?? null,
         },
       });
 
@@ -842,7 +1135,77 @@ export class LeadsService {
 
       return created;
     });
+    // The sale starts life under contract: that is its first dated step (phase 3).
+    await this.dealEvents.recordSaleChange(sale.id, null, sale, userId);
 
     return { lead: await this.findById(leadId), sale };
+  }
+
+  // ---- Convert to Lease ----
+
+  /**
+   * A lead could only become a sale, so a tenant a campaign or broker brought in was never
+   * credited to it. The lease is created through LeasesService.create, so every lease rule
+   * (unit or building, overlap, term from the dates, commission on ACTIVE) applies as if it
+   * had been entered on the Leases tab; it records the lead, the lead's main campaign and
+   * its broker.
+   */
+  async convertToLease(leadId: string, userId: string, data: {
+    unitId?: string;
+    buildingId?: string;
+    tenantName: string;
+    monthlyRent: number;
+    leaseStart: string;
+    leaseEnd: string;
+    status?: 'DRAFT' | 'ACTIVE';
+  }) {
+    const lead = await this.findById(leadId);
+    if (lead.status === 'CONVERTED') throw new BadRequestException('Lead is already converted');
+    if (!!data.unitId === !!data.buildingId) {
+      throw new BadRequestException('Pick either a unit or a building for the lease');
+    }
+    if (data.unitId) {
+      const unit = await this.prisma.unit.findFirst({
+        where: { id: data.unitId, deletedAt: null, building: { projectId: lead.projectId } },
+        select: { id: true },
+      });
+      if (!unit) throw new BadRequestException("Unit does not belong to this lead's project");
+    } else {
+      const building = await this.prisma.building.findFirst({
+        where: { id: data.buildingId, deletedAt: null, projectId: lead.projectId },
+        select: { id: true },
+      });
+      if (!building) throw new BadRequestException("Building does not belong to this lead's project");
+    }
+
+    const lease = await this.leases.create({
+      unitId: data.unitId ?? null,
+      buildingId: data.buildingId ?? null,
+      tenantName: data.tenantName,
+      tenantContact: lead.name ?? null,
+      tenantEmail: lead.email ?? null,
+      tenantPhone: lead.phone ?? null,
+      monthlyRent: data.monthlyRent,
+      leaseStart: data.leaseStart,
+      leaseEnd: data.leaseEnd,
+      status: data.status ?? 'DRAFT',
+      leadId,
+      campaignId: lead.campaignId ?? null,
+      brokerId: lead.brokerId ?? null,
+    } as unknown as Prisma.LeaseUncheckedCreateInput, userId);
+
+    await this.prisma.$transaction([
+      this.prisma.lead.update({ where: { id: leadId }, data: { status: 'CONVERTED' } }),
+      this.prisma.leadActivity.create({
+        data: {
+          leadId,
+          createdBy: userId,
+          type: 'STATUS_CHANGE',
+          note: `Converted to a ${data.status === 'ACTIVE' ? 'signed' : 'draft'} lease for ${data.tenantName} (Lease ID: ${lease.id})`,
+        },
+      }),
+    ]);
+
+    return { lead: await this.findById(leadId), lease };
   }
 }

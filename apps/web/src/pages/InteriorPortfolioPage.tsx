@@ -272,7 +272,7 @@ export default function InteriorPortfolioPage() {
                 {open && (
                   <div className="flex overflow-hidden rounded-lg border border-gray-200 bg-white">
                     <div className={`w-1.5 shrink-0 ${color.stripe}`} aria-hidden />
-                    <div className="min-w-0 flex-1 overflow-x-auto">
+                    <div className="responsive-table-wrap min-w-0 flex-1">
                       <table className={`w-full border-collapse text-sm ${canViewFinance ? 'min-w-[1180px]' : 'min-w-[820px]'}`}>
                         <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
                           <tr>

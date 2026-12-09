@@ -19,8 +19,9 @@ import { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Button, Input, Select, SelectItem, Chip, Tooltip, addToast,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   FiChevronDown, FiChevronRight, FiSearch, FiUsers, FiX, FiMessageSquare,
   FiPlus, FiEdit2, FiHome, FiBell, FiUploadCloud, FiUserPlus, FiList,
@@ -621,11 +622,15 @@ const PropertyBlock = memo(function PropertyBlock({
       {open && (
         <div className="flex overflow-hidden rounded-md border border-gray-200 bg-white">
           <div className={`w-1.5 shrink-0 ${color.stripe}`} aria-hidden />
-          <div className="min-w-0 flex-1 overflow-x-auto">
+          <div className="responsive-table-wrap min-w-0 flex-1">
             <table className="w-full min-w-[1440px] border-collapse">
               <thead>
                 <tr>
-                  <BoardTh className="w-[240px] text-left">Unit</BoardTh>
+                  {/* The board is 1440px wide, so on a laptop Progress, Current stage and
+                      Timeline sit off to the right; the Unit column stays pinned while you
+                      scroll to them, or a row's stage can't be matched to its unit (UI
+                      audit, 8 Dec 2026). */}
+                  <BoardTh className="sticky left-0 z-20 w-[240px] text-left shadow-[1px_0_0_0_#e5e7eb]">Unit</BoardTh>
                   <BoardTh className="w-[120px]">Blocker</BoardTh>
                   <BoardTh className="w-[100px]">Priority</BoardTh>
                   <BoardTh className="min-w-[240px] text-left">Latest update</BoardTh>
@@ -649,14 +654,14 @@ const PropertyBlock = memo(function PropertyBlock({
                   <tr>
                     <td colSpan={9} className="border-b border-gray-200 px-3 py-1.5">
                       <button type="button" onClick={onTrackUnit}
-                        className="flex items-center gap-1.5 text-xs text-gray-600 hover:text-blue-600">
+                        className="sticky left-3 flex items-center gap-1.5 text-xs text-gray-600 hover:text-blue-600">
                         <FiPlus size={12} /> Track a unit in {group.project.name}
                       </button>
                     </td>
                   </tr>
                 )}
                 <tr>
-                  <td className="border-r border-gray-200" />
+                  <td className="sticky left-0 z-10 border-r border-gray-200 bg-white" />
                   <td className="border-r border-gray-200 px-2 py-2"><Battery parts={group.blockerBattery} options={BLOCKER_OPTIONS} /></td>
                   <td className="border-r border-gray-200 px-2 py-2"><Battery parts={group.priorityBattery} options={priorityOpts} /></td>
                   <td colSpan={6} />
@@ -682,7 +687,7 @@ function UnitRow({ row, isOpen, onToggle, onOpenFeed, onEditUnit, canEdit, canEd
   return (
     <>
       <tr className="group/row hover:bg-gray-50">
-        <Cell className="py-1.5">
+        <Cell className="sticky left-0 z-10 bg-white py-1.5 shadow-[1px_0_0_0_#e5e7eb] group-hover/row:bg-gray-50">
           <div className="flex items-start gap-1.5">
             <button
               type="button" onClick={onToggle} aria-expanded={isOpen}

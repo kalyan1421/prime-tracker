@@ -9,6 +9,7 @@ import React from 'react';
 import { Input, Select, SelectItem, Switch } from '@heroui/react';
 import { useBrokers } from '../hooks/useApi';
 import { wideSelectProps } from './ui';
+import { DealCampaignSelect } from './DealCampaignSelect';
 
 export const EMPTY_LEASE = {
   // A lease is polymorphic: it hangs off ONE unit or off a whole building (the schema's
@@ -25,6 +26,8 @@ export const EMPTY_LEASE = {
   securityDeposit: '', tiAllowance: '', rentDueDay: '', freeRentMonths: '', freeRentStartDate: '',
   holdoverRatePct: '',
   brokerId: '', brokerCommissionBasis: '', brokerCommissionPct: '', brokerCommissionAmt: '',
+  // The one campaign this lease is credited to in Campaign ROI (December plan, phase 2).
+  campaignId: '',
   status: 'DRAFT', notes: '',
 };
 
@@ -187,6 +190,7 @@ export function leaseToForm(l: any, fallbackUnitId = ''): Record<string, string>
     brokerCommissionBasis: l.brokerCommissionBasis || '',
     brokerCommissionPct: num(l.brokerCommissionPct),
     brokerCommissionAmt: num(l.brokerCommissionAmt),
+    campaignId: l.campaignId || '',
     status: l.status || 'DRAFT',
     notes: l.notes || '',
   };
@@ -241,6 +245,8 @@ export function buildLeasePayload(form: Record<string, string>): Record<string, 
     brokerCommissionBasis: form.brokerCommissionBasis || undefined,
     brokerCommissionPct: form.brokerCommissionPct ? parseFloat(form.brokerCommissionPct) : undefined,
     brokerCommissionAmt: form.brokerCommissionAmt ? parseFloat(form.brokerCommissionAmt) : undefined,
+    // Blank sends NULL so clearing the campaign on an edit actually un-credits it.
+    ...('campaignId' in form ? { campaignId: form.campaignId || null } : {}),
     status: form.status,
     notes: form.notes || undefined,
   };
@@ -684,6 +690,16 @@ export function LeaseFormFields({
           </div>
         )}
       </div>
+      )}
+
+      {/* Campaign credit (phase 2). Not on the historical backfill: that endpoint has no
+          campaign field, and a tenancy typed in from old records has no campaign to credit. */}
+      {!isHistorical && (
+        <DealCampaignSelect
+          className="sm:col-span-2"
+          value={form.campaignId || ''}
+          onChange={(campaignId) => setForm((f) => ({ ...f, campaignId }))}
+        />
       )}
 
       {/* Leasing commission (R23). Hidden entirely when the viewer cannot see brokers,

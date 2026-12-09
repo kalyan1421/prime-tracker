@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Select, SelectItem, Input, Checkbox, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Select, SelectItem, Input, Checkbox, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { useCombineUnits } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 import { FormError } from './FormError';

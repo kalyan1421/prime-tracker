@@ -40,9 +40,10 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Button, Chip, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  Button, Chip, Input, ModalContent, ModalHeader, ModalBody, ModalFooter,
   Progress, Select, SelectItem, Textarea, Tooltip, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiAlertTriangle, FiCalendar, FiCheckCircle, FiCornerUpLeft, FiGift,
   FiRefreshCw, FiSlash, FiClock, FiInfo,
@@ -56,7 +57,7 @@ import {
   useClearInvoiceReview,
   useWaiveRentInvoice,
 } from '../hooks/useApi';
-import { errMsg, fmt, fmtDate } from '../utils/fmt';
+import { errMsg, fmt, fmtDate, localToday } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState } from './ui';
 import { FormError } from './FormError';
 
@@ -183,7 +184,7 @@ function hasPayment(inv: RentInvoice): boolean {
 
 // ─── date helpers ────────────────────────────────────────────────────────────
 
-const todayInput = () => new Date().toISOString().slice(0, 10);
+const todayInput = () => localToday();
 
 /** periodMonth is UTC midnight on the 1st — format in UTC or it slips a month. */
 function monthLabel(iso: string): string {

@@ -5,7 +5,6 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { CampaignsService } from './campaigns.service';
 import { CreateCampaignDto, UpdateCampaignDto, RecordSpendDto } from './dto/campaign.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { ProjectAccessGuard } from '../../common/access/project-access.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { RequirePermissions, CurrentUser } from '../../common/decorators/index';
@@ -13,7 +12,11 @@ import { CampaignChannel, CampaignStatus } from '@prisma/client';
 
 @ApiTags('Campaigns')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard, ProjectAccessGuard)
+// No ProjectAccessGuard: campaigns are portfolio-level (see CampaignsService). Everyone with
+// campaign:view sees every campaign and anyone with campaign:edit manages any of them, so a
+// project-membership check here only hid campaigns — it never protected project data. The
+// one route that returns project data, GET :id/leads, scopes the leads itself.
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @UseInterceptors(AuditInterceptor)
 @Controller('campaigns')
 export class CampaignsController {
@@ -28,11 +31,8 @@ export class CampaignsController {
     @Query('projectId') projectId?: string,
     @Query('status') status?: CampaignStatus,
     @Query('channel') channel?: CampaignChannel,
-    @CurrentUser('sub') userId?: string,
-    @CurrentUser('role') role?: string,
-    @CurrentUser('roles') roles?: string[],
   ) {
-    return this.service.findAll({ projectId, status, channel, viewer: userId && role ? { userId, role, roles } : undefined });
+    return this.service.findAll({ projectId, status, channel });
   }
 
   @Get('performance')
@@ -42,11 +42,8 @@ export class CampaignsController {
     @Query('projectId') projectId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
-    @CurrentUser('sub') userId?: string,
-    @CurrentUser('role') role?: string,
-    @CurrentUser('roles') roles?: string[],
   ) {
-    return this.service.performance({ projectId, from, to, viewer: userId && role ? { userId, role, roles } : undefined });
+    return this.service.performance({ projectId, from, to });
   }
 
   @Get('spend-trend')
@@ -55,27 +52,18 @@ export class CampaignsController {
   spendTrend(
     @Query('projectId') projectId?: string,
     @Query('monthsBack') monthsBack?: string,
-    @CurrentUser('sub') userId?: string,
-    @CurrentUser('role') role?: string,
-    @CurrentUser('roles') roles?: string[],
   ) {
     return this.service.spendTrend({
       projectId,
       monthsBack: monthsBack ? parseInt(monthsBack, 10) : undefined,
-      viewer: userId && role ? { userId, role, roles } : undefined,
     });
   }
 
   @Get('spend-by-campaign')
   @RequirePermissions('campaign:view')
   @ApiOperation({ summary: 'Total spend per campaign (all campaigns, including $0 spend)' })
-  spendByCampaign(
-    @Query('projectId') projectId?: string,
-    @CurrentUser('sub') userId?: string,
-    @CurrentUser('role') role?: string,
-    @CurrentUser('roles') roles?: string[],
-  ) {
-    return this.service.spendByCampaign({ projectId, viewer: userId && role ? { userId, role, roles } : undefined });
+  spendByCampaign(@Query('projectId') projectId?: string) {
+    return this.service.spendByCampaign({ projectId });
   }
 
   @Get(':id')
@@ -83,6 +71,18 @@ export class CampaignsController {
   @ApiOperation({ summary: 'Get a single campaign with spend ledger' })
   findOne(@Param('id') id: string) {
     return this.service.findById(id);
+  }
+
+  @Get(':id/leads')
+  @RequirePermissions('campaign:view')
+  @ApiOperation({ summary: 'Leads this campaign brought in, with the deal each became (scoped to the viewer\'s projects)' })
+  leads(
+    @Param('id') id: string,
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('role') role: string,
+    @CurrentUser('roles') roles?: string[],
+  ) {
+    return this.service.leads(id, { userId, role, roles });
   }
 
   // ---- Mutate ----

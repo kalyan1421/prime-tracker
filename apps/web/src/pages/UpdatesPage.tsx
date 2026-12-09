@@ -1,15 +1,16 @@
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-    Button, Input, Select, SelectItem, Textarea, Modal, ModalContent,
+    Button, Input, Select, SelectItem, Textarea, ModalContent,
     ModalHeader, ModalBody, ModalFooter, Chip, Avatar, Tooltip, Switch,
     Tabs, Tab, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
     FiPlus, FiSearch, FiPaperclip, FiLink, FiBookmark, FiLock,
     FiMessageSquare, FiCalendar, FiChevronRight, FiX,
     FiDownload, FiSend, FiRss, FiAlertCircle,
-    FiEdit2, FiTrash2, FiExternalLink, FiActivity,
+    FiEdit2, FiTrash2, FiExternalLink, FiActivity, FiArchive, FiCornerUpLeft,
 } from 'react-icons/fi';
 import {
     useUpdateBoardPosts, useUpdateBoardPost, useCreateUpdateBoardPost,
@@ -17,8 +18,9 @@ import {
     useUpdateBoardComments, useCreateUpdateBoardComment, useDeleteUpdateBoardComment,
     useAddUpdateBoardAttachment, useDeleteUpdateBoardAttachment, usePresignedUpload,
     useProjects, useBuildings, useUnits, useAssignableUsers, useCustomOptions,
-    useActivityFeed, useActivityActors,
+    useActivityFeed, useActivityActors, useFileUpdateToUnit,
 } from '../hooks/useApi';
+import { UnitTimeline } from '../components/UnitTimeline';
 import { usePagination } from '../hooks/usePagination';
 import { Pagination, PermissionGate } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
@@ -91,7 +93,17 @@ export default function UpdatesPage() {
     const [filterProject, setFilterProject] = useState('');
     const [filterStatus, setFilterStatus] = useState('');
     const [filterPriority, setFilterPriority] = useState('');
-    const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+    // ?post=<id> opens that update's panel: the unit timeline links here, and a filed update
+    // is not in the board's list to click on.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [selectedPostId, setSelectedPostIdState] = useState<string | null>(searchParams.get('post'));
+    const setSelectedPostId = (id: string | null) => {
+        setSelectedPostIdState(id);
+        if (searchParams.has('post')) setSearchParams((sp) => { sp.delete('post'); return sp; }, { replace: true });
+    };
+    // The board shows what is still being worked on. An update filed on its unit (December
+    // plan, phase 4) lives in that unit's timeline, and is here only when asked for.
+    const [filedView, setFiledView] = useState<'' | 'only' | 'include'>('');
     const [tab, setTab] = useState('updates');
     const { isOpen: isCreateOpen, onOpen: onCreateOpen, onClose: onCreateClose } = useDisclosure();
 
@@ -99,6 +111,7 @@ export default function UpdatesPage() {
         projectId: filterProject || undefined,
         status: filterStatus || undefined,
         priority: filterPriority || undefined,
+        filed: filedView || undefined,
     });
     const { data: projects = [] } = useProjects();
 
@@ -110,7 +123,7 @@ export default function UpdatesPage() {
         : (posts as any[]);
 
     const { page, setPage, totalPages, paged: pagedPosts, total } = usePagination(
-        filteredPosts, PAGE_SIZE, [search, filterProject, filterStatus, filterPriority],
+        filteredPosts, PAGE_SIZE, [search, filterProject, filterStatus, filterPriority, filedView],
     );
 
     return (
@@ -125,6 +138,7 @@ export default function UpdatesPage() {
                             {tab === 'updates' ? (
                                 <>
                                     {total} update{total !== 1 ? 's' : ''} across Prime Tracker
+                                    {filedView === 'only' ? ' filed on units' : ''}
                                     {filterProject || filterStatus || filterPriority ? ' (filtered)' : ''}
                                 </>
                             ) : (
@@ -168,13 +182,15 @@ export default function UpdatesPage() {
 
                 {tab === 'updates' && (<>
                 {/* Filter bar */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:flex gap-3 mb-5">
+                {/* Two to a row on a phone: one per row stacked four full-width dropdowns above the
+                    list (second audit, 9 Dec 2026). Search keeps the whole row. */}
+                <div className="grid grid-cols-2 xl:flex gap-3 mb-5">
                     <Input
                         placeholder="Search updates…"
                         startContent={<FiSearch className="text-gray-400" />}
                         value={search}
                         onValueChange={setSearch}
-                        className="w-full sm:w-56"
+                        className="col-span-2 sm:col-span-1 w-full sm:w-56"
                         size="sm"
                         id="update-search"
                     />
@@ -214,7 +230,24 @@ export default function UpdatesPage() {
                             <SelectItem key={o.value} textValue={o.label}>{o.label}</SelectItem>
                         ))}
                     </Select>
-                    {(filterProject || filterStatus || filterPriority || search) && (
+                    <Select
+                        aria-label="Which updates"
+                        selectedKeys={[filedView || 'board']}
+                        onSelectionChange={(keys) => {
+                            const k = (Array.from(keys)[0] as string) ?? 'board';
+                            setFiledView(k === 'board' ? '' : (k as 'only' | 'include'));
+                        }}
+                        className="w-full sm:w-44"
+                        size="sm"
+                        id="filter-update-filed"
+                    >
+                        {/* "On the board" didn't say which board: this page is the board. Say
+                            what the choice is about, filing on a unit. */}
+                        <SelectItem key="board">Not filed on units</SelectItem>
+                        <SelectItem key="only">Filed on units</SelectItem>
+                        <SelectItem key="include">All updates</SelectItem>
+                    </Select>
+                    {(filterProject || filterStatus || filterPriority || search || filedView) && (
                         <Button
                             size="sm"
                             variant="flat"
@@ -224,6 +257,7 @@ export default function UpdatesPage() {
                                 setFilterProject('');
                                 setFilterStatus('');
                                 setFilterPriority('');
+                                setFiledView('');
                             }}
                         >
                             Clear
@@ -240,8 +274,12 @@ export default function UpdatesPage() {
                 ) : filteredPosts.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-20 text-gray-500">
                         <FiRss className="text-5xl mb-3 opacity-30" />
-                        <p className="font-medium">No updates yet</p>
-                        <p className="text-sm mt-1">Company-wide announcements and updates will show up here</p>
+                        <p className="font-medium">{filedView === 'only' ? 'Nothing filed on a unit yet' : 'No updates yet'}</p>
+                        <p className="text-sm mt-1">
+                            {filedView === 'only'
+                                ? 'A finished update tagged to a unit can be filed on it from its panel.'
+                                : 'Company-wide announcements and updates will show up here'}
+                        </p>
                         <PermissionGate permission="updateBoard:create">
                             <Button color="primary" size="sm" className="mt-4" onPress={onCreateOpen} startContent={<FiPlus />}>
                                 New Update
@@ -597,6 +635,7 @@ function PostRow({
                 <div className="flex items-center gap-2 sm:gap-3 mt-0.5 flex-wrap">
                     <span className="text-xs text-gray-500">by {post.createdBy?.name}</span>
                     {tagLabel && <span className="text-xs text-gray-500 truncate max-w-[140px]">{tagLabel}</span>}
+                    {post.filedToUnitAt && <span className="text-xs text-gray-500">· filed on the unit</span>}
                 </div>
             </div>
 
@@ -657,6 +696,8 @@ function PostSidePanel({
     const addAttachment = useAddUpdateBoardAttachment();
     const deleteAttachment = useDeleteUpdateBoardAttachment();
     const presignedUpload = usePresignedUpload();
+    const fileToUnit = useFileUpdateToUnit();
+    const [showUnitTimeline, setShowUnitTimeline] = useState(true);
 
     const [commentText, setCommentText] = useState('');
     const [isEditOpen, setIsEditOpen] = useState(false);
@@ -672,6 +713,27 @@ function PostSidePanel({
     }
 
     const canManage = post.createdById === user?.id || UPDATE_BOARD_ADMIN_ROLES.includes(user?.role ?? '');
+    // Who may file it on its unit: the same people the API allows (update-board.service
+    // fileToUnit) — the author, anyone tagged on it, and leadership.
+    const canFile = canComment && (
+        canManage
+        || LEADERSHIP_ROLES.includes(user?.role ?? '')
+        || (post.assignments ?? []).some((a: any) => a.userId === user?.id)
+    );
+    const finished = post.status === 'DONE' || post.status === 'CANCELLED';
+
+    async function setFiled(file: boolean) {
+        try {
+            await fileToUnit.mutateAsync({ id: post.id, file });
+            addToast({
+                title: file ? `Filed on Unit ${post.unit?.unitNumber}` : 'Back on the board',
+                description: file ? 'It stays in the unit\'s timeline. A reply puts it back on the board.' : undefined,
+                color: 'success',
+            });
+        } catch (e) {
+            addToast({ title: errMsg(e, file ? 'Could not file this update' : 'Could not bring this update back'), color: 'danger' });
+        }
+    }
 
     async function handleDelete() {
         try {
@@ -686,8 +748,10 @@ function PostSidePanel({
     async function postComment() {
         if (!commentText.trim()) return;
         try {
-            await createComment.mutateAsync({ postId, content: commentText.trim() });
+            const res = await createComment.mutateAsync({ postId, content: commentText.trim() });
             setCommentText('');
+            // A reply to an update filed on its unit is a new issue: it goes back on the board.
+            if (res?.reopened) addToast({ title: 'Back on the board', description: 'This update was filed on its unit; your reply reopened it.', color: 'primary' });
         } catch (e) {
             addToast({ title: errMsg(e, 'Failed to post comment'), color: 'danger' });
         }
@@ -885,6 +949,68 @@ function PostSidePanel({
                         </div>
                     )}
                 </div>
+
+                {/* Filed on the unit (December plan, phase 4): one thread per issue. When it is
+                    finished it moves off the board and stays in the unit's timeline; a reply
+                    puts it back. */}
+                {post.unit && post.filedToUnitAt && (
+                    <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 sm:flex-row sm:items-center">
+                        <p className="flex-1 text-xs text-gray-600">
+                            Filed on Unit {post.unit.unitNumber}
+                            {post.filedToUnitBy?.name ? ` by ${post.filedToUnitBy.name}` : ''} on {fmtDate(post.filedToUnitAt)}.
+                            {' '}It is off the board; a reply puts it back.
+                        </p>
+                        {canFile && (
+                            <Button
+                                size="sm" variant="flat" startContent={<FiCornerUpLeft />}
+                                isLoading={fileToUnit.isPending} onPress={() => setFiled(false)}
+                            >
+                                Back to the board
+                            </Button>
+                        )}
+                    </div>
+                )}
+                {post.unit && !post.filedToUnitAt && finished && canFile && (
+                    <div className="flex flex-col gap-2 rounded-lg border border-gray-200 px-3 py-2.5 sm:flex-row sm:items-center">
+                        <p className="flex-1 text-xs text-gray-600">
+                            Finished. File it on Unit {post.unit.unitNumber} to take it off the board and keep it in the unit's timeline.
+                        </p>
+                        <Button
+                            size="sm" variant="flat" color="primary" startContent={<FiArchive />}
+                            isLoading={fileToUnit.isPending} onPress={() => setFiled(true)}
+                        >
+                            File on Unit {post.unit.unitNumber}
+                        </Button>
+                    </div>
+                )}
+
+                {/* The unit's own thread, so a deal update can be followed and added to from here. */}
+                {post.unit && hasPermission('unit:view') && (
+                    <div>
+                        <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                                Unit {post.unit.unitNumber} timeline
+                            </span>
+                            <button
+                                type="button" onClick={() => setShowUnitTimeline((v) => !v)}
+                                className="text-xs text-blue-600 hover:underline"
+                                aria-expanded={showUnitTimeline}
+                            >
+                                {showUnitTimeline ? 'Hide' : 'Show'}
+                            </button>
+                        </div>
+                        {showUnitTimeline && (
+                            <UnitTimeline
+                                unitId={post.unit.id}
+                                projectId={post.projectId ?? undefined}
+                                compact
+                                limit={5}
+                                hideEntryId={`update_post:${post.id}`}
+                                modes={['note', 'payment', 'deal']}
+                            />
+                        )}
+                    </div>
+                )}
 
                 {/* Attachments */}
                 <div>
@@ -1249,6 +1375,50 @@ function PostFormModal({
                         />
                     </div>
 
+                    {/* Right under status and due date, above the switches: with it last, it sat
+                        below the fold of a dialog that scrolls inside (second audit, 9 Dec 2026),
+                        and filing an update on its unit starts here. */}
+                    {/* One "optional" note for the row: three "(optional)" labels at a third of
+                        the dialog each ran into their dropdown arrows (UI audit, 8 Dec 2026). */}
+                    <div role="group" aria-labelledby="update-form-where">
+                    <p id="update-form-where" className="mb-1.5 text-xs text-gray-500">Where is this? (optional)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <Select
+                            label="Project"
+                            selectedKeys={form.projectId ? [form.projectId] : []}
+                            onSelectionChange={(keys) => {
+                                const v = Array.from(keys)[0] as string ?? '';
+                                setForm((f) => ({ ...f, projectId: v, buildingId: '', unitId: '' }));
+                            }}
+                            id="update-form-project"
+                        >
+                            {(projects as any[]).map((p: any) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
+                        </Select>
+                        <Select
+                            label="Building"
+                            selectedKeys={form.buildingId ? [form.buildingId] : []}
+                            onSelectionChange={(keys) => {
+                                const v = Array.from(keys)[0] as string ?? '';
+                                setForm((f) => ({ ...f, buildingId: v, unitId: '' }));
+                            }}
+                            isDisabled={!form.projectId}
+                            id="update-form-building"
+                        >
+                            {(buildings as any[]).map((b: any) => <SelectItem key={b.id}>{b.name}</SelectItem>)}
+                        </Select>
+                        <Select
+                            label="Unit"
+                            selectedKeys={form.unitId ? [form.unitId] : []}
+                            onSelectionChange={(keys) => setForm((f) => ({ ...f, unitId: Array.from(keys)[0] as string ?? '' }))}
+                            isDisabled={!form.projectId}
+                            id="update-form-unit"
+                        >
+                            {filteredUnits.map((u: any) => <SelectItem key={u.id}>Unit {u.unitNumber}</SelectItem>)}
+                        </Select>
+                    </div>
+                    </div>
+
+
                     {canPin && (
                         <div className="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
                             <div>
@@ -1289,41 +1459,6 @@ function PostFormModal({
                                 Leadership Only — hides this update from everyone except Super Admin, Founder, Executive, and anyone you tag on it
                             </span>
                         </Switch>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <Select
-                            label="Project (optional)"
-                            selectedKeys={form.projectId ? [form.projectId] : []}
-                            onSelectionChange={(keys) => {
-                                const v = Array.from(keys)[0] as string ?? '';
-                                setForm((f) => ({ ...f, projectId: v, buildingId: '', unitId: '' }));
-                            }}
-                            id="update-form-project"
-                        >
-                            {(projects as any[]).map((p: any) => <SelectItem key={p.id}>{p.name}</SelectItem>)}
-                        </Select>
-                        <Select
-                            label="Building (optional)"
-                            selectedKeys={form.buildingId ? [form.buildingId] : []}
-                            onSelectionChange={(keys) => {
-                                const v = Array.from(keys)[0] as string ?? '';
-                                setForm((f) => ({ ...f, buildingId: v, unitId: '' }));
-                            }}
-                            isDisabled={!form.projectId}
-                            id="update-form-building"
-                        >
-                            {(buildings as any[]).map((b: any) => <SelectItem key={b.id}>{b.name}</SelectItem>)}
-                        </Select>
-                        <Select
-                            label="Unit (optional)"
-                            selectedKeys={form.unitId ? [form.unitId] : []}
-                            onSelectionChange={(keys) => setForm((f) => ({ ...f, unitId: Array.from(keys)[0] as string ?? '' }))}
-                            isDisabled={!form.projectId}
-                            id="update-form-unit"
-                        >
-                            {filteredUnits.map((u: any) => <SelectItem key={u.id}>Unit {u.unitNumber}</SelectItem>)}
-                        </Select>
                     </div>
 
                     <Select

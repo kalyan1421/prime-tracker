@@ -105,6 +105,8 @@ export class CalendlyService {
         notes: 'Created from a Calendly booking.',
         createdBy: systemUser.id,
         ...this.utmFrom(invitee),
+        // Its main source as a tag row, like every lead LeadsService creates.
+        tags: { create: [{ kind: 'SOURCE', source: LeadSource.WEBSITE, isPrimary: true }] },
       },
     });
     return { lead, created: true };

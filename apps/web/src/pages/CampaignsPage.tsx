@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react';
-import { Card, CardBody, CardHeader, Chip, Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast } from '@heroui/react';
+import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tooltip as HTooltip } from '@heroui/react';
+import { Modal } from '../components/AppModal';
+import { Link } from 'react-router-dom';
 import {
   BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
 } from 'recharts';
-import { FiBarChart2, FiPlus, FiEdit2, FiTrash2 } from 'react-icons/fi';
+import { FiBarChart2, FiPlus, FiEdit2, FiTrash2, FiChevronRight, FiUser } from 'react-icons/fi';
 import {
   useCampaigns, useCampaignPerformance, useCampaignSpendByCampaign, useCampaignSpendTrend,
   useCreateCampaign, useUpdateCampaign, useDeleteCampaign, useRecordCampaignSpend, useProjects,
+  useCampaign, useCampaignLeads, useCustomOptions,
 } from '../hooks/useApi';
 import { LoadingState, ErrorState, StatCard, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
-import { fmt, errMsg } from '../utils/fmt';
+import { fmt, errMsg, fmtDate, localToday } from '../utils/fmt';
 
 const CHANNELS = ['META', 'GOOGLE_ADS', 'NEWSPAPER', 'BROKER', 'EMAIL', 'SIGNAGE', 'EVENT', 'OTHER'];
 const STATUSES = ['PLANNED', 'ACTIVE', 'PAUSED', 'COMPLETED'];
@@ -56,6 +59,8 @@ export default function CampaignsPage() {
   const [spendTarget, setSpendTarget] = useState<any>(null);
   const [editTarget, setEditTarget] = useState<any>(null);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  // The campaign whose leads are open in the side panel (a performance row).
+  const [openRow, setOpenRow] = useState<any>(null);
   const deleteCampaign = useDeleteCampaign();
 
   if (perfLoading) return <LoadingState />;
@@ -119,10 +124,13 @@ export default function CampaignsPage() {
 
       {/* Performance table */}
       <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Campaign performance</p>
+        {/* The hint wraps under the title on a phone; beside it, it squeezed the title onto
+            two lines (second audit, 9 Dec 2026). */}
+        <CardHeader className="pb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p className="font-semibold text-sm text-gray-700 whitespace-nowrap">Campaign performance</p>
+          <p className="text-xs text-gray-500">Click a campaign to see every lead it brought in</p>
         </CardHeader>
-        <CardBody className="pt-0 overflow-x-auto">
+        <CardBody className="pt-0 responsive-table-wrap">
           {perf.length === 0 ? (
             <EmptyState
               title="No campaigns yet"
@@ -148,8 +156,22 @@ export default function CampaignsPage() {
               </thead>
               <tbody>
                 {perf.map((c) => (
-                  <tr key={c.campaignId} className="border-b border-gray-50 hover:bg-gray-50">
-                    <td className="py-2 pr-3 font-medium text-gray-800">{c.name}</td>
+                  <tr
+                    key={c.campaignId}
+                    className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer"
+                    onClick={() => setOpenRow(c)}
+                  >
+                    <td className="py-2 pr-3 font-medium text-gray-800">
+                      {/* A real button so the panel opens from the keyboard too; the row
+                          click is a convenience for the mouse. */}
+                      <button
+                        type="button"
+                        className="text-left hover:text-blue-700 hover:underline focus-visible:outline-2 focus-visible:outline-blue-500 rounded"
+                        onClick={(e) => { e.stopPropagation(); setOpenRow(c); }}
+                      >
+                        {c.name}
+                      </button>
+                    </td>
                     <td className="py-2 pr-3">
                       {(c.projects as any[])?.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
@@ -196,7 +218,7 @@ export default function CampaignsPage() {
                         </span>
                       ) : '—'}
                     </td>
-                    <td className="py-2 text-right">
+                    <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
                         {canSpend && (
                           <Button size="sm" variant="light" onPress={() => { setSpendTarget(c); spendModal.onOpen(); }}>
@@ -282,6 +304,7 @@ export default function CampaignsPage() {
         </CardBody>
       </Card>
 
+      <CampaignLeadsDrawer row={openRow} onClose={() => setOpenRow(null)} />
       <CampaignFormModal isOpen={formModal.isOpen} onClose={() => { formModal.onClose(); setEditTarget(null); }} projects={(projects as any[]) || []} campaign={editTarget} />
       {spendTarget && (
         <RecordSpendModal isOpen={spendModal.isOpen} onClose={() => { spendModal.onClose(); setSpendTarget(null); }} campaign={spendTarget} />
@@ -377,16 +400,16 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
         <ModalBody>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input size="sm" label="Name *" value={form.name} onChange={(e) => set('name', e.target.value)} className="sm:col-span-2" />
-            <Select size="sm" label="Channel *" selectedKeys={new Set([form.channel])} onSelectionChange={(k) => set('channel', Array.from(k)[0] as string)}>
-              {CHANNELS.map((c) => <SelectItem key={c}>{c.replace('_', ' ')}</SelectItem>)}
-            </Select>
             {/* Editable on create AND edit — UpdateCampaignDto now takes projectIds and
                 the service replaces the link set. Clearing the selection makes the
                 campaign portfolio-wide again. */}
+            {/* Full row with a short placeholder: at half width "Portfolio-wide (leave empty
+                for all)" wrapped onto the "Projects" label (UI audit, 8 Dec 2026). */}
             <Select
               size="sm"
               label="Projects"
-              placeholder="Portfolio-wide (leave empty for all)"
+              placeholder="All projects"
+              className="sm:col-span-2"
               selectionMode="multiple"
               selectedKeys={new Set(form.projectIds)}
               onSelectionChange={(keys) => setProjectIds(Array.from(keys as Set<string>))}
@@ -394,13 +417,16 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
             >
               {projects.map((p) => <SelectItem key={p.id} textValue={p.name}>{p.name}</SelectItem>)}
             </Select>
-            <Input size="sm" label="Planned budget" type="number" min={0} value={form.plannedBudget} onChange={(e) => set('plannedBudget', e.target.value)} />
+            <Select size="sm" label="Channel *" selectedKeys={new Set([form.channel])} onSelectionChange={(k) => set('channel', Array.from(k)[0] as string)}>
+              {CHANNELS.map((c) => <SelectItem key={c}>{c.replace('_', ' ')}</SelectItem>)}
+            </Select>
             <Select size="sm" label="Status" selectedKeys={new Set([form.status])} onSelectionChange={(k) => set('status', Array.from(k)[0] as string)}>
               {STATUSES.map((s) => <SelectItem key={s}>{s}</SelectItem>)}
             </Select>
             <Input size="sm" label="Start date" type="date" value={form.startDate} onChange={(e) => set('startDate', e.target.value)} />
             <Input size="sm" label="End date" type="date" value={form.endDate} onChange={(e) => set('endDate', e.target.value)} />
-            <Input size="sm" label="External ID" placeholder="Meta Ad Set / Google Campaign ID" value={form.externalId} onChange={(e) => set('externalId', e.target.value)} className="sm:col-span-2" />
+            <Input size="sm" label="Planned budget" type="number" min={0} value={form.plannedBudget} onChange={(e) => set('plannedBudget', e.target.value)} />
+            <Input size="sm" label="External ID" placeholder="Meta ad set / Google ID" value={form.externalId} onChange={(e) => set('externalId', e.target.value)} />
             <Textarea size="sm" label="Notes" value={form.notes} onChange={(e) => set('notes', e.target.value)} minRows={2} className="sm:col-span-2" />
           </div>
         </ModalBody>
@@ -417,7 +443,7 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
 
 function RecordSpendModal({ isOpen, onClose, campaign }: { isOpen: boolean; onClose: () => void; campaign: any }) {
   const record = useRecordCampaignSpend();
-  const [form, setForm] = useState({ amount: '', spentOn: new Date().toISOString().slice(0, 10), source: 'MANUAL', externalRef: '' });
+  const [form, setForm] = useState({ amount: '', spentOn: localToday(), source: 'MANUAL', externalRef: '' });
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   const submit = async () => {
@@ -437,7 +463,7 @@ function RecordSpendModal({ isOpen, onClose, campaign }: { isOpen: boolean; onCl
       });
       addToast({ title: 'Spend recorded', color: 'success' });
       onClose();
-      setForm({ amount: '', spentOn: new Date().toISOString().slice(0, 10), source: 'MANUAL', externalRef: '' });
+      setForm({ amount: '', spentOn: localToday(), source: 'MANUAL', externalRef: '' });
     } catch (err: any) {
       addToast({ title: errMsg(err, 'Failed to record spend'), color: 'danger' });
     }
@@ -466,5 +492,228 @@ function RecordSpendModal({ isOpen, onClose, campaign }: { isOpen: boolean; onCl
         </ModalFooter>
       </ModalContent>
     </Modal>
+  );
+}
+
+const SALE_STATUS_LABEL: Record<string, string> = {
+  PROSPECT: 'Prospect', LOI_SIGNED: 'LOI signed', UNDER_CONTRACT: 'Under contract', CLOSED: 'Closed', CANCELLED: 'Cancelled',
+};
+
+/**
+ * Everyone a campaign brought in. Opened from a row of the performance table, which only
+ * carries counts — the client's complaint was that there was no way to see the people
+ * behind them (8 Dec 2026).
+ *
+ * Lead rows come from GET /campaigns/:id/leads, scoped to the viewer's projects; the count
+ * held back is shown rather than silently giving a short list.
+ */
+function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () => void }) {
+  const id: string | undefined = row?.campaignId;
+  const leadsQ = useCampaignLeads(id);
+  const detailQ = useCampaign(id ?? '');
+  const { data: statusOpts = [] } = useCustomOptions('lead_status');
+  const statusLabel = (v: string) => statusOpts.find((o: any) => o.value === v)?.label ?? v.replace(/_/g, ' ');
+
+  const leads: any[] = leadsQ.data?.leads ?? [];
+  const hidden = leadsQ.data?.hiddenCount ?? 0;
+  const spend: any[] = (detailQ.data as any)?.spend ?? [];
+  // Sales and leases credited to this campaign (phase 2). Each deal names ONE campaign,
+  // so it appears in exactly one drawer even when its lead carried several tags.
+  const deals: any[] = leadsQ.data?.deals ?? [];
+  const hiddenDeals = leadsQ.data?.hiddenDealCount ?? 0;
+
+  return (
+    <Drawer isOpen={!!row} onClose={onClose} placement="right" size="xl" scrollBehavior="inside">
+      <DrawerContent>
+        {() => (
+          <>
+            <DrawerHeader className="flex flex-col gap-2 border-b border-gray-100">
+              <span className="text-lg font-semibold text-gray-900 pr-8">{row?.name}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Chip size="sm" variant="flat" className="text-[11px]">{String(row?.channel ?? '').replace('_', ' ')}</Chip>
+                <Chip size="sm" variant="flat" color={STATUS_COLOR[row?.status] || 'default'} className="text-[11px]">{row?.status}</Chip>
+                {(row?.projects as any[])?.length
+                  ? row.projects.map((p: any) => <Chip key={p.id} size="sm" variant="flat" color="secondary" className="text-[11px]">{p.name}</Chip>)
+                  : <Chip size="sm" variant="flat" className="text-[11px]">All Projects</Chip>}
+              </div>
+            </DrawerHeader>
+            <DrawerBody className="py-4 space-y-5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Stat label="Spend" value={fmt(row?.totalSpend ?? 0)} />
+                <Stat label="Leads" value={String(row?.leadCount ?? 0)} />
+                <Stat label="Deals won" value={String(row?.convertedCount ?? 0)} />
+                <Stat label="Revenue" value={fmt(row?.convertedRevenue ?? 0)} />
+              </div>
+
+              <section>
+                <h3 className="text-sm font-semibold text-gray-800 mb-2">
+                  Leads {leadsQ.data ? <span className="text-gray-500 font-normal">({leads.length})</span> : null}
+                </h3>
+                {leadsQ.isLoading ? (
+                  <div className="py-8 flex justify-center"><Spinner size="sm" /></div>
+                ) : leadsQ.isError ? (
+                  <p className="text-sm text-rose-700">{errMsg(leadsQ.error, 'Could not load the leads')}</p>
+                ) : leads.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    {hidden > 0 ? 'No leads in your projects.' : 'No leads are tagged to this campaign yet.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg">
+                    {leads.map((l) => {
+                      const asset = l.unit
+                        ? `${l.unit.building?.name ? `${l.unit.building.name} · ` : ''}Unit ${l.unit.unitNumber}`
+                        : l.building?.name ?? null;
+                      return (
+                        <li key={l.id}>
+                          <Link
+                            to={`/leads?lead=${l.id}`}
+                            className="flex items-start gap-3 px-3 py-2.5 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="font-medium text-gray-900 break-words">{l.name || l.email || l.phone || 'Unnamed lead'}</span>
+                                <Chip size="sm" variant="flat" className="text-[11px]">{statusLabel(l.status)}</Chip>
+                                {l.isMain === false && (
+                                  <HTooltip size="sm" content="Tagged with this campaign, but another campaign is the lead's main one">
+                                    <span><Chip size="sm" variant="bordered" className="text-[11px]">Also tagged</Chip></span>
+                                  </HTooltip>
+                                )}
+                              </div>
+                              <p className="text-xs text-gray-600 mt-0.5 break-words">
+                                {l.project?.name}{asset ? ` · ${asset}` : ''}
+                              </p>
+                              <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                                <span className="inline-flex items-center gap-1"><FiUser aria-hidden className="shrink-0" />{l.assignedUser?.name ?? 'Unassigned'}</span>
+                                <span>Added {fmtDate(l.createdAt)}</span>
+                              </p>
+                              {l.convertedToSale && (
+                                <p className="text-xs text-emerald-800 mt-1">
+                                  Sale · {SALE_STATUS_LABEL[l.convertedToSale.status] ?? l.convertedToSale.status}
+                                  {l.convertedToSale.salePrice != null ? ` · ${fmt(l.convertedToSale.salePrice)}` : ''}
+                                </p>
+                              )}
+                            </div>
+                            <FiChevronRight aria-hidden className="text-gray-400 mt-1 shrink-0" />
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {hidden > 0 && (
+                  <p className="text-xs text-gray-500 mt-2">
+                    {hidden} more {hidden === 1 ? 'lead is' : 'leads are'} in projects you're not a member of.
+                  </p>
+                )}
+              </section>
+
+              <section>
+                <h3 className="text-sm font-semibold text-gray-800 mb-1">
+                  Deals credited {leadsQ.data ? <span className="text-gray-500 font-normal">({deals.length})</span> : null}
+                </h3>
+                <p className="text-xs text-gray-500 mb-2">
+                  Sales and leases that name this campaign. Revenue counts closed sales and the first
+                  year of rent on signed leases.
+                </p>
+                {leadsQ.isLoading ? null : deals.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    {hiddenDeals > 0 ? 'No deals in your projects.' : 'No sale or lease is credited to this campaign yet.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-gray-100 border border-gray-100 rounded-lg">
+                    {deals.map((d) => {
+                      const asset = d.unit
+                        ? `${d.unit.building?.name ? `${d.unit.building.name} · ` : ''}Unit ${d.unit.unitNumber}`
+                        : d.building?.name ?? 'No unit';
+                      const href = d.projectId && d.unit
+                        ? `/projects/${d.projectId}/units/${d.unit.id}`
+                        : d.projectId && d.building
+                          ? `/projects/${d.projectId}/buildings/${d.building.id}`
+                          : null;
+                      const body = (
+                        <div className="flex items-start gap-3 px-3 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <Chip size="sm" variant="flat" color={d.kind === 'SALE' ? 'primary' : 'secondary'} className="text-[11px]">
+                                {d.kind === 'SALE' ? 'Sale' : 'Lease'}
+                              </Chip>
+                              <span className="font-medium text-gray-900 break-words">{d.party || 'Unnamed'}</span>
+                              <Chip size="sm" variant="flat" className="text-[11px]">
+                                {d.kind === 'SALE'
+                                  ? (SALE_STATUS_LABEL[d.status] ?? d.status)
+                                  : String(d.status).charAt(0) + String(d.status).slice(1).toLowerCase()}
+                              </Chip>
+                            </div>
+                            <p className="text-xs text-gray-600 mt-0.5 break-words">{asset}</p>
+                            <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap gap-x-3">
+                              {d.kind === 'SALE'
+                                ? <span>{d.amount != null ? fmt(d.amount) : 'No price'}</span>
+                                : <span>{fmt(d.monthlyRent ?? 0)}/mo · {fmt(d.amount ?? 0)} first year</span>}
+                              {d.date && <span>{d.kind === 'SALE' ? 'Closing' : 'Starts'} {fmtDate(d.date)}</span>}
+                            </p>
+                          </div>
+                          {href && <FiChevronRight aria-hidden className="text-gray-400 mt-1 shrink-0" />}
+                        </div>
+                      );
+                      return (
+                        <li key={`${d.kind}-${d.id}`}>
+                          {href
+                            ? <Link to={href} className="block hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500">{body}</Link>
+                            : body}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {hiddenDeals > 0 && (
+                  <p className="text-xs text-gray-500 mt-2">
+                    {hiddenDeals} more {hiddenDeals === 1 ? 'deal is' : 'deals are'} in projects you're not a member of.
+                  </p>
+                )}
+              </section>
+
+              <section>
+                <h3 className="text-sm font-semibold text-gray-800 mb-2">Spend entries</h3>
+                {detailQ.isLoading ? (
+                  <div className="py-4 flex justify-center"><Spinner size="sm" /></div>
+                ) : spend.length === 0 ? (
+                  <p className="text-sm text-gray-500">No spend recorded.</p>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs text-gray-500 border-b border-gray-100">
+                        <th className="text-left py-1.5 pr-3 font-medium">Date</th>
+                        <th className="text-left py-1.5 pr-3 font-medium">Source</th>
+                        <th className="text-left py-1.5 pr-3 font-medium">Recorded by</th>
+                        <th className="text-right py-1.5 font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {spend.map((sp) => (
+                        <tr key={sp.id} className="border-b border-gray-50">
+                          <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDate(sp.spentOn)}</td>
+                          <td className="py-1.5 pr-3">{String(sp.source).replace(/_/g, ' ').toLowerCase()}</td>
+                          <td className="py-1.5 pr-3">{sp.recordedByUser?.name ?? '—'}</td>
+                          <td className="py-1.5 text-right tabular-nums">{fmt(Number(sp.amount))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            </DrawerBody>
+          </>
+        )}
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg bg-gray-50 px-3 py-2">
+      <p className="text-[11px] uppercase tracking-wide text-gray-500">{label}</p>
+      <p className="text-base font-semibold text-gray-900 tabular-nums">{value}</p>
+    </div>
   );
 }

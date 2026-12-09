@@ -128,13 +128,20 @@ describe('SetTotalBudgetModal — changing and removing', () => {
 });
 
 describe('BudgetStatusChip', () => {
-  it('says No budget, Over budget, or nothing', () => {
+  it('says No total budget, which figure is over, or nothing', () => {
     const a = render(<BudgetStatusChip row={live()} />);
-    expect(a.container.textContent).toBe('No budget');
+    expect(a.container.textContent).toBe('No total budget');
     a.unmount();
     const b = render(<BudgetStatusChip row={live({ hasTotalBudget: true, costing: { budgetAlerts: ['COMMITTED_OVER'] } })} />);
-    expect(b.container.textContent).toBe('Over budget');
+    expect(b.container.textContent).toBe('POs over budget');
     b.unmount();
+    // The worst figure wins: bills beat the estimate.
+    const d = render(<BudgetStatusChip row={live({ hasTotalBudget: true, costing: { budgetAlerts: ['ESTIMATE_OVER', 'ACTUAL_OVER'] } })} />);
+    expect(d.container.textContent).toBe('Bills over budget');
+    d.unmount();
+    const e = render(<BudgetStatusChip row={live({ hasTotalBudget: true, costing: { budgetAlerts: ['ESTIMATE_OVER'] } })} />);
+    expect(e.container.textContent).toBe('Estimate over budget');
+    e.unmount();
     const c = render(<BudgetStatusChip row={live({ hasTotalBudget: true, costing: { budgetAlerts: [] } })} />);
     expect(c.container.textContent).toBe('');
   });

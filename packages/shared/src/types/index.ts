@@ -792,6 +792,60 @@ export function isMultiRoleProjectScoped(roles: (UserRole | string)[]): boolean 
   return roles.some((r) => isProjectScopedRole(r));
 }
 
+// ---- Per-person access grants ----
+
+/**
+ * Access an admin can switch on for ONE person, on top of what their roles give.
+ *
+ * Roles are the main lever, but they are blunt: the only role that manages campaigns is
+ * MARKETING, and MARKETING is project-scoped, so giving a Finance user that role to let them
+ * see Ads & Campaigns would also restrict them to their member projects everywhere else
+ * (8 Dec 2026). A grant adds permissions and nothing else; it never changes project scoping,
+ * because isMultiRoleProjectScoped reads roles only.
+ *
+ * Stored as keys on User.accessGrants. Add a key here to offer a new grant; a stored key
+ * that is no longer listed simply grants nothing.
+ */
+export const ACCESS_GRANTS = {
+  ADS_CAMPAIGNS_VIEW: {
+    label: 'Ads & Campaigns: view',
+    description: 'Open Ads & Campaigns and see every campaign, its spend and results',
+    permissions: [PERMISSIONS.CAMPAIGN_VIEW],
+  },
+  ADS_CAMPAIGNS_MANAGE: {
+    label: 'Ads & Campaigns: manage',
+    description: 'Also create, edit and delete campaigns and record spend',
+    permissions: [
+      PERMISSIONS.CAMPAIGN_VIEW,
+      PERMISSIONS.CAMPAIGN_CREATE,
+      PERMISSIONS.CAMPAIGN_EDIT,
+      PERMISSIONS.CAMPAIGN_SPEND,
+      PERMISSIONS.CAMPAIGN_DELETE,
+    ],
+  },
+} as const satisfies Record<string, { label: string; description: string; permissions: readonly string[] }>;
+
+export type AccessGrant = keyof typeof ACCESS_GRANTS;
+
+export const ACCESS_GRANT_KEYS = Object.keys(ACCESS_GRANTS) as AccessGrant[];
+
+export function isAccessGrant(key: string): key is AccessGrant {
+  return Object.prototype.hasOwnProperty.call(ACCESS_GRANTS, key);
+}
+
+/**
+ * Everything a person may do: the union of their roles' permissions and their grants'.
+ * The one place this is computed, so sign-in, every request and the admin screen agree.
+ */
+export function effectivePermissions(
+  roles: (UserRole | string)[],
+  grants?: readonly string[] | null,
+): string[] {
+  const fromRoles = roles.flatMap((r) => ROLE_PERMISSIONS[r as UserRole] ?? []);
+  const fromGrants = (grants ?? []).flatMap((g) => (isAccessGrant(g) ? [...ACCESS_GRANTS[g].permissions] : []));
+  return [...new Set([...fromRoles, ...fromGrants])];
+}
+
 // ---- Role Metadata ----
 
 export const ROLE_META: Record<UserRole, { label: string; description: string; category: 'admin' | 'leadership' | 'finance' | 'operations' | 'support' }> = {

@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Card, CardBody, CardHeader, Chip, Button, Input, Select, SelectItem,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Tooltip,
   useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiHome, FiArrowRight, FiCheckCircle, FiExternalLink, FiEdit2, FiX, FiCheck, FiAlertTriangle,
 } from 'react-icons/fi';

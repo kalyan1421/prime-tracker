@@ -41,6 +41,7 @@ export class UpdateBoardController {
         @Query('priority') priority?: string,
         @Query('search') search?: string,
         @Query('pinned') pinned?: string,
+        @Query('filed') filed?: string,
         @CurrentUser('sub') userId?: string,
         @CurrentUser('role') role?: string,
     ) {
@@ -53,6 +54,7 @@ export class UpdateBoardController {
             priority,
             search,
             pinned: pinned === undefined ? undefined : pinned === 'true',
+            filed: filed === 'include' || filed === 'only' ? filed : undefined,
         }, { userId: userId!, role: role! });
     }
 
@@ -95,6 +97,30 @@ export class UpdateBoardController {
         @CurrentUser('role') role: string,
     ) {
         return this.updateBoardService.delete(id, userId, role);
+    }
+
+    // ---- File on unit (December plan, phase 4) ----
+
+    @Post(':id/file-to-unit')
+    @RequirePermissions('updateBoard:create')
+    @ApiOperation({ summary: "Take a finished update off the board and keep it on its unit's timeline" })
+    fileToUnit(
+        @Param('id') id: string,
+        @CurrentUser('sub') userId: string,
+        @CurrentUser('role') role: string,
+    ) {
+        return this.updateBoardService.fileToUnit(id, true, userId, role);
+    }
+
+    @Delete(':id/file-to-unit')
+    @RequirePermissions('updateBoard:create')
+    @ApiOperation({ summary: 'Put a filed update back on the board' })
+    unfileFromUnit(
+        @Param('id') id: string,
+        @CurrentUser('sub') userId: string,
+        @CurrentUser('role') role: string,
+    ) {
+        return this.updateBoardService.fileToUnit(id, false, userId, role);
     }
 
     // ---- Comments (the "chat") ----
