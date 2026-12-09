@@ -8,6 +8,7 @@ import { LeaseImportCommitDto } from '../../modules/leases/dto/lease-import-comm
 import { CreateUpdateBoardPostDto, AddUpdateBoardAttachmentDto } from '../../modules/update-board/dto/update-board.dto';
 import { AttachMilestonePhotoDto, SetMilestoneDependencyDto } from '../../modules/milestones/dto/milestone-photo.dto';
 import { SetApprovedBudgetDto } from '../../modules/projects/dto/approved-budget.dto';
+import { SetAlreadyBuiltDto } from '../../modules/projects/dto/already-built.dto';
 import { AttachDrawDocumentDto } from '../../modules/draws/dto/draw-workflow.dto';
 import { UpdateInteriorProjectDto } from '../../modules/interior/dto/interior-project.dto';
 import { ConvertLeadDto } from '../../modules/leads/dto/lead.dto';
@@ -147,6 +148,13 @@ describe('explicit-null clears', () => {
     await expect(accept(SetApprovedBudgetDto, { approvedBudget: null })).resolves.toBeTruthy();
     expect(await rejects(SetApprovedBudgetDto, {})).toMatch(/approvedBudget/);
     expect(await rejects(SetApprovedBudgetDto, { approvedBudget: -1 })).toMatch(/approvedBudget/);
+  });
+
+  it('already built: must be sent as true or false', async () => {
+    await expect(accept(SetAlreadyBuiltDto, { alreadyBuilt: true })).resolves.toBeTruthy();
+    await expect(accept(SetAlreadyBuiltDto, { alreadyBuilt: false })).resolves.toBeTruthy();
+    expect(await rejects(SetAlreadyBuiltDto, {})).toMatch(/alreadyBuilt/);
+    expect(await rejects(SetAlreadyBuiltDto, { alreadyBuilt: null })).toMatch(/alreadyBuilt/);
   });
 
   it('milestone dependency: an id or an explicit null', async () => {

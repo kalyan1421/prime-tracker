@@ -43,8 +43,16 @@ function extractErr(err: any, fallback: string): string {
   return err?.message ?? fallback;
 }
 
-function BudgetHealthBar({ budget, actuals, projectId, canEdit }: { budget: number; actuals: number; projectId: string; canEdit: boolean }) {
+function BudgetHealthBar({ budget, actuals, projectId, canEdit, built }: { budget: number; actuals: number; projectId: string; canEdit: boolean; built?: boolean }) {
   const navigate = useNavigate();
+  // Already built (client, 8 Dec 2026): no budget to measure against, so say what it cost.
+  if (built) {
+    return (
+      <p className="mt-2 text-[11px] text-gray-500">
+        Expenses <span className="font-medium text-gray-700 tabular-nums">{fmt(actuals)}</span> · already built
+      </p>
+    );
+  }
   if (!budget) {
     if (!canEdit) return <p className="text-xs text-gray-500">No budget set</p>;
     return (
@@ -195,7 +203,7 @@ function ProjectCard({
         </div>
 
         {canViewFinancials && (
-          <BudgetHealthBar budget={effectiveBudget(p.approvedBudget, p.budgetTotal)} actuals={p.actualsTotal ?? 0} projectId={p.id} canEdit={canEdit} />
+          <BudgetHealthBar budget={effectiveBudget(p.approvedBudget, p.budgetTotal)} actuals={p.actualsTotal ?? 0} projectId={p.id} canEdit={canEdit} built={!!p.alreadyBuilt} />
         )}
 
         {/* The four numbers that answer "how is this project doing" without opening it.
@@ -272,8 +280,13 @@ function ProjectRow({ p, onEdit, onDelete, onRestore, onHardDelete, canEdit, can
       </td>
       {canViewFinancials && (
         <td className="py-3 px-4 text-right tabular-nums">
-          <p className="text-gray-800">{fmt(budget)}</p>
-          {budget > 0 && (
+          {p.alreadyBuilt ? (
+            <>
+              <p className="text-gray-800">{fmt(p.actualsTotal ?? 0)}</p>
+              <p className="text-[11px] text-gray-500">Expenses · already built</p>
+            </>
+          ) : <p className="text-gray-800">{fmt(budget)}</p>}
+          {budget > 0 && !p.alreadyBuilt && (
             <p className={`text-[11px] font-medium ${pctColor}`}>{pct.toFixed(0)}% spent</p>
           )}
         </td>

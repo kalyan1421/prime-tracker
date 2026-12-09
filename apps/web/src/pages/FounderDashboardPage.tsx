@@ -12,6 +12,7 @@ import { SiteVisitAttentionCard } from '../components/SiteVisitAttentionCard';
 import { useAuthStore } from '../store/authStore';
 import { CommentChip, type CommentType } from '../components/CommentChip';
 import { ExceptionFeed } from '../components/ExceptionFeed';
+import { builtExpensesNote } from '../utils/budget';
 
 const COMMENT_TYPE_COLORS: Record<string, string> = {
   MARKETING: 'bg-purple-100 text-purple-700',
@@ -113,7 +114,7 @@ export default function FounderDashboardPage() {
           </CardHeader>
           <CardBody className="pt-0">
             <div className="grid grid-cols-2 gap-3">
-              <StatCard label="Total Budget" value={fmt(d.totalBudget)} variant="construction" colorScheme="brand" />
+              <StatCard label="Total Budget" value={fmt(d.totalBudget)} helpText={builtExpensesNote(d.totalExpenses, fmt)} variant="construction" colorScheme="brand" />
               <StatCard label="Total Actuals" value={fmt(d.totalActuals)} helpText={d.totalBudget > 0 ? `${budgetUtilPct}% of budget spent` : 'No budget set'} variant="construction" colorScheme="orange" />
               <StatCard
                 label="Budget Variance"

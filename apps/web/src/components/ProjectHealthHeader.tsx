@@ -53,8 +53,10 @@ export function ProjectHealthHeader({ project }: { project: any }) {
   const { data: loans } = useLoans(canViewLoans ? project.id : '');
 
   const approvedBudget = project?.approvedBudget;
+  // Already built (client, 8 Dec 2026): no budget; the card shows what it cost as Expenses.
+  const built = !!project?.alreadyBuilt;
   const summary = useMemo(() => {
-    const budget = effectiveBudget(approvedBudget, (fin as any)?.budgetTotal);
+    const budget = built ? 0 : effectiveBudget(approvedBudget, (fin as any)?.budgetTotal);
     const actual = Number((fin as any)?.actualTotal ?? 0);
     const remaining = budget - actual;
     const usedPct = budget > 0 ? Math.min(actual / budget, 1) : 0;
@@ -84,7 +86,7 @@ export function ProjectHealthHeader({ project }: { project: any }) {
       unitTotal, sold, leased, available,
       activeLeases, monthlyRent, loanTotal,
     };
-  }, [approvedBudget, fin, units, leases, loans]);
+  }, [built, approvedBudget, fin, units, leases, loans]);
 
   return (
     <div className="flex h-full flex-col">
@@ -93,15 +95,18 @@ export function ProjectHealthHeader({ project }: { project: any }) {
         <div className="px-5 pt-4 pb-4">
           <div className="flex items-center justify-between gap-3">
             <span className="text-[11px] uppercase tracking-wider text-gray-500 font-semibold flex items-center gap-1.5">
-              <FiDollarSign className="w-3.5 h-3.5" /> Budget
+              <FiDollarSign className="w-3.5 h-3.5" /> {built ? 'Expenses' : 'Budget'}
             </span>
             <ProjectPhasePopover project={project} canEdit={canEdit} />
           </div>
 
           <div className="mt-2 flex items-end justify-between gap-x-4 gap-y-1 flex-wrap">
             <span className="text-[26px] leading-none font-bold text-gray-900 tabular-nums tracking-tight">
-              {fmtMoney(summary.budget)}
+              {fmtMoney(built ? summary.actual : summary.budget)}
             </span>
+            {built ? (
+              <span className="text-xs text-gray-500 pb-0.5">Already built · no budget</span>
+            ) : (
             <div className="flex items-center gap-4 text-xs tabular-nums pb-0.5">
               <span className="text-gray-500">
                 Spent <span className="font-semibold text-gray-700">{fmtMoney(summary.actual)}</span>
@@ -120,6 +125,7 @@ export function ProjectHealthHeader({ project }: { project: any }) {
                 </span>
               )}
             </div>
+            )}
           </div>
 
           {/* Variance bar — color-graded so the founder reads budget health in 1 sec.

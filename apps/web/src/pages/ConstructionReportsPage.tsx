@@ -11,6 +11,7 @@ import { usePortfolioReport, useProjects, useConstructionRollup } from '../hooks
 import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
+import { builtExpensesNote } from '../utils/budget';
 
 function BudgetCostTab() {
   const { data, isLoading, error } = usePortfolioReport();
@@ -22,12 +23,12 @@ function BudgetCostTab() {
   return (
     <div>
       <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Budget" value={fmt(d.kpis.totalInvestment)} colorScheme="brand" variant="construction" />
+        <StatCard label="Total Budget" value={fmt(d.kpis.totalBudget ?? 0)} helpText={builtExpensesNote(d.kpis.totalExpenses, fmt)} colorScheme="brand" variant="construction" />
         <StatCard label="Total Actuals" value={fmt(d.kpis.totalActuals ?? 0)} colorScheme="orange" variant="construction" />
         <StatCard
           label="Budget Variance"
-          value={fmt((d.kpis.totalInvestment ?? 0) - (d.kpis.totalActuals ?? 0))}
-          colorScheme={((d.kpis.totalInvestment ?? 0) - (d.kpis.totalActuals ?? 0)) >= 0 ? 'green' : 'red'}
+          value={fmt((d.kpis.totalBudget ?? 0) - (d.kpis.totalActuals ?? 0))}
+          colorScheme={((d.kpis.totalBudget ?? 0) - (d.kpis.totalActuals ?? 0)) >= 0 ? 'green' : 'red'}
           variant="construction"
         />
         <StatCard label="Active Projects" value={String((d.projectComparison || []).length)} colorScheme="gray" variant="neutral" />
@@ -76,13 +77,16 @@ function BudgetCostTab() {
                     <tr key={p.projectId} className="border-b border-gray-50">
                       <td className="py-2 px-2 font-medium">{p.projectName}</td>
                       <td className="py-2 px-2"><StatusBadge status={p.phase} /></td>
-                      <td className="py-2 px-2 text-right">{fmt(p.budget)}</td>
-                      <td className="py-2 px-2 text-right">{fmt(p.actuals)}</td>
-                      <td className={`py-2 px-2 text-right ${p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                        {fmt(p.variance)}
+                      {/* Already built: no budget or variance; what it cost is its expenses. */}
+                      <td className="py-2 px-2 text-right">{p.alreadyBuilt ? <span className="text-gray-500">—</span> : fmt(p.budget)}</td>
+                      <td className="py-2 px-2 text-right">
+                        {p.alreadyBuilt ? <>{fmt(p.expenses)}<div className="text-[11px] text-gray-500">expenses, already built</div></> : fmt(p.actuals)}
                       </td>
-                      <td className={`py-2 px-2 text-right ${Number(variancePct) >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                        {variancePct}%
+                      <td className={`py-2 px-2 text-right ${p.alreadyBuilt ? 'text-gray-500' : p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                        {p.alreadyBuilt ? '—' : fmt(p.variance)}
+                      </td>
+                      <td className={`py-2 px-2 text-right ${p.alreadyBuilt ? 'text-gray-500' : Number(variancePct) >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                        {p.alreadyBuilt ? '—' : `${variancePct}%`}
                       </td>
                       <td className="py-2 px-2"><StatusBadge status={p.status} /></td>
                     </tr>

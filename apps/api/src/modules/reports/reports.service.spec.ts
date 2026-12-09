@@ -421,3 +421,56 @@ describe('ReportsService — portfolio summary keeps TI isolated', () => {
     expect(res.kpis.overallROI).toBe(-100);
   });
 });
+
+describe('ReportsService — portfolio investment: approved budget first, built projects as expenses', () => {
+  let service: ReportsService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = makeService();
+  });
+
+  const project = (over: Record<string, unknown>) => ({
+    id: 'p', name: 'P', status: 'ACTIVE', phase: 'CONSTRUCTION', approvedBudget: null, alreadyBuilt: false,
+    budgetLines: [], actuals: [], commitments: [], sales: [], buildings: [], ...over,
+  });
+
+  it('counts an approved budget with no lines, instead of $0', async () => {
+    mockPrisma.project.findMany.mockResolvedValue([
+      project({ id: 'p1', approvedBudget: '250000.00' }),
+      project({ id: 'p2', budgetLines: [{ baselineAmt: 100_000, revisedAmt: 120_000 }] }),
+    ]);
+    const res = await service.getPortfolioSummary();
+    expect(res.kpis.totalInvestment).toBe(370_000);
+    expect(res.kpis.totalBudget).toBe(370_000);
+    expect(res.projectComparison.map((r) => r.budget)).toEqual([250_000, 120_000]);
+  });
+
+  it('prefers the approved budget over the lines when both are set', async () => {
+    mockPrisma.project.findMany.mockResolvedValue([
+      project({ approvedBudget: 1_000_000, budgetLines: [{ baselineAmt: 400_000, revisedAmt: null }] }),
+    ]);
+    const res = await service.getPortfolioSummary();
+    expect(res.kpis.totalBudget).toBe(1_000_000);
+  });
+
+  it('moves a built project\'s spend out of budget and actuals and into expenses and investment', async () => {
+    mockPrisma.project.findMany.mockResolvedValue([
+      project({
+        id: 'built', alreadyBuilt: true, approvedBudget: 50_000,
+        budgetLines: [{ baselineAmt: 69_000, revisedAmt: null }],
+        actuals: [{ amount: 544_252, interiorProjectId: null }, { amount: 10_000, interiorProjectId: 'ip' }],
+      }),
+      project({ id: 'live', approvedBudget: 200_000, actuals: [{ amount: 50_000, interiorProjectId: null }] }),
+    ]);
+    const res = await service.getPortfolioSummary();
+    expect(res.kpis.totalBudget).toBe(200_000);
+    expect(res.kpis.totalActuals).toBe(50_000);
+    expect(res.kpis.totalExpenses).toBe(544_252);
+    expect(res.kpis.totalInvestment).toBe(744_252);
+    // Fit-out stays isolated whether or not the project is built.
+    expect(res.kpis.totalInteriorActuals).toBe(10_000);
+    const built = res.projectComparison.find((r) => r.projectId === 'built')!;
+    expect(built).toMatchObject({ alreadyBuilt: true, budget: 0, actuals: 0, expenses: 544_252, variance: 0 });
+  });
+});

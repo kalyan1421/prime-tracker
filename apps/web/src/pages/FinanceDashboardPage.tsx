@@ -9,6 +9,7 @@ import { useFinanceDashboard } from '../hooks/useApi';
 import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
+import { builtExpensesNote } from '../utils/budget';
 
 const FINANCE_ROLES = ['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING', 'AR_AP'];
 
@@ -45,7 +46,7 @@ export default function FinanceDashboardPage() {
         <StatCard
           label="Total Budget"
           value={fmt(d.totalBudget)}
-          helpText="across all projects"
+          helpText={builtExpensesNote(d.totalExpenses, fmt) ?? 'across all projects'}
           variant="construction"
           colorScheme="brand"
           onClick={() => navigate('/reports')}
@@ -190,6 +191,15 @@ export default function FinanceDashboardPage() {
                   >
                     <td className="py-2.5 px-3 font-medium">{p.name}</td>
                     <td className="py-2.5 px-3"><StatusBadge status={p.phase} /></td>
+                    {p.alreadyBuilt ? (
+                      // Built and paid off: no budget, so no variance or bar; what it cost is its expenses.
+                      <>
+                        <td className="py-2.5 px-3 text-right text-gray-500">—</td>
+                        <td className="py-2.5 px-3 text-right text-gray-700">{fmt(p.expenses)}<div className="text-[11px] text-gray-500">expenses</div></td>
+                        <td className="py-2.5 px-3 text-right text-gray-500">—</td>
+                        <td className="py-2.5 px-3 text-xs text-gray-500">Already built</td>
+                      </>
+                    ) : (<>
                     <td className="py-2.5 px-3 text-right text-gray-700">{fmt(p.budget)}</td>
                     <td className="py-2.5 px-3 text-right text-gray-700">{fmt(p.actuals)}</td>
                     <td className={`py-2.5 px-3 text-right font-semibold ${p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
@@ -205,6 +215,7 @@ export default function FinanceDashboardPage() {
                         />
                       </div>
                     </td>
+                    </>)}
                     <td className="py-2.5 px-3 text-center">
                       {p.pendingDraws > 0 ? (
                         <span className="text-xs px-2 py-0.5 rounded bg-orange-100 text-orange-700 font-medium">

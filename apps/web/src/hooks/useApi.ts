@@ -1154,6 +1154,24 @@ export function useSetApprovedBudget() {
   });
 }
 
+/**
+ * Marks a project as already built, or not. A built project has no budget: its spend shows
+ * as Expenses and it drops out of every budget-used figure (client, 8 Dec 2026).
+ */
+export function useSetAlreadyBuilt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, alreadyBuilt }: { id: string; alreadyBuilt: boolean }) =>
+      api.put(`/projects/${id}/already-built`, { alreadyBuilt }).then((r) => r.data),
+    onSuccess: (_d, vars) => {
+      qc.invalidateQueries({ queryKey: ['project', vars.id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+    },
+  });
+}
+
 /** Archives a project — reversible, see useRestoreProject. */
 export function useDeleteProject() {
   const qc = useQueryClient();

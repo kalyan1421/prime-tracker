@@ -47,7 +47,7 @@ import {
   useCreateLease, useUpdateLease, useDeleteLease,
   useCreateSale, useUpdateSale, useDeleteSale, useApproveSaleDiscount, useBrokers, useCampaigns,
   useCreateCommitment, useUpdateCommitment, useDeleteCommitment,
-  useCreateBudget, useUpdateBudget, useDeleteBudget, useProjectBudgetRevisions, useSetApprovedBudget,
+  useCreateBudget, useUpdateBudget, useDeleteBudget, useProjectBudgetRevisions, useSetApprovedBudget, useSetAlreadyBuilt,
   useUnitComments, useProjectComments, useCreateComment, useDeleteComment,
   useCreateBuilding, useUpdateBuilding, useDeleteBuilding, useReorderBuildings,
   useRestoreBuilding, useHardDeleteBuilding,
@@ -1101,7 +1101,9 @@ function OverviewTab({ project: p }: { project: any }) {
   // shown anywhere on Overview before.
   const { data: finSummary } = useFinancialSummary(hasPermission('budget:view') ? p.id : '');
   const fin = (finSummary as any) || { budgetTotal: 0, actualTotal: 0, committedTotal: 0 };
-  const totalBudget = effectiveBudget(p.approvedBudget, fin.budgetTotal);
+  // A project marked already built has no budget; what it cost shows as Expenses.
+  const isBuilt = !!p.alreadyBuilt;
+  const totalBudget = isBuilt ? 0 : effectiveBudget(p.approvedBudget, fin.budgetTotal);
   const totalActuals = Number(fin.actualTotal || 0);
   const totalCommitted = Number(fin.committedTotal || 0);
   const budgetRemaining = totalBudget - totalActuals;
@@ -1235,14 +1237,16 @@ function OverviewTab({ project: p }: { project: any }) {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Total Budget</p>
-                <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalBudget)}</p>
+                {isBuilt
+                  ? <p className="text-sm font-medium text-gray-500 mt-1.5">None, already built</p>
+                  : <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalBudget)}</p>}
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Committed</p>
                 <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalCommitted)}</p>
               </div>
               <div>
-                <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Total Spent</p>
+                <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">{isBuilt ? 'Expenses' : 'Total Spent'}</p>
                 <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalActuals)}</p>
               </div>
               <div>
@@ -6210,6 +6214,7 @@ function BudgetTab({ projectId }: { projectId: string }) {
   const { data: summary } = useFinancialSummary(projectId);
   const { data: revisions = [] } = useProjectBudgetRevisions(projectId);
   const setApprovedBudget = useSetApprovedBudget();
+  const setAlreadyBuilt = useSetAlreadyBuilt();
   const { isOpen: isApprovedOpen, onOpen: onApprovedOpen, onClose: onApprovedClose } = useDisclosure();
   const [approvedInput, setApprovedInput] = useState('');
   const s = summary as any;
@@ -6224,6 +6229,14 @@ function BudgetTab({ projectId }: { projectId: string }) {
   const remaining = baseTotal - totalActuals - totalCommitted;
   const usedPct = baseTotal > 0 ? Math.round(((totalActuals + totalCommitted) / baseTotal) * 100) : 0;
   const planVsApproved = approvedBudget != null ? planned - approvedBudget : null; // >0 means over-planned
+  // Already built and paid off (client, 8 Dec 2026): its spend is an expense, not budget.
+  const built = !!proj?.alreadyBuilt;
+  const toggleBuilt = async (alreadyBuilt: boolean) => {
+    try {
+      await setAlreadyBuilt.mutateAsync({ id: projectId, alreadyBuilt });
+      addToast({ title: alreadyBuilt ? 'Marked as already built: its spend now shows as Expenses' : 'Budget tracking is back on', color: 'success' });
+    } catch (e) { addToast({ title: errMsg(e, 'Failed to update'), color: 'danger' }); }
+  };
 
   const openApprovedEdit = () => {
     setApprovedInput(approvedBudget != null ? String(approvedBudget) : (planned ? String(planned) : ''));
@@ -6256,9 +6269,11 @@ function BudgetTab({ projectId }: { projectId: string }) {
           <CardBody className="p-5">
             <div className="flex items-center justify-between gap-2 mb-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-                {approvedBudget != null ? 'Approved Budget' : 'Total Project Budget'}
+                {built ? 'Expenses' : approvedBudget != null ? 'Approved Budget' : 'Total Project Budget'}
               </p>
-              {canEditBudget ? (
+              {built ? (
+                <Chip size="sm" variant="flat" className="bg-amber-100 text-amber-800">Already built</Chip>
+              ) : canEditBudget ? (
                 <Button size="sm" color="warning" variant="flat" startContent={<FiEdit2 className="text-[11px]" />} onPress={openApprovedEdit}>
                   {approvedBudget != null ? 'Edit approved budget' : 'Set approved budget'}
                 </Button>
@@ -6268,6 +6283,17 @@ function BudgetTab({ projectId }: { projectId: string }) {
                 </Chip>
               )}
             </div>
+            {built ? (
+              <>
+                {/* Expenses are actuals, so they follow the same financial:view gate. */}
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{canViewFinancial ? fmt(totalActuals) : '—'}</p>
+                <p className="text-xs text-amber-800 mt-2 max-w-2xl">
+                  This project is already built, so what it cost shows as expenses, with no budget. It is left out of
+                  every budget and budget-used figure, and counts toward total investment at what it cost.
+                  {planned > 0 || approvedBudget != null ? ' Its budget lines and approved budget are kept for the record.' : ''}
+                </p>
+              </>
+            ) : (<>
             <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(baseTotal)}</p>
             {approvedBudget == null && (
               <p className="text-[11px] text-amber-700 mt-1">No approved total set — showing the sum of budget lines. {canEditBudget ? 'Set an approved budget to track plan-vs-approved.' : ''}</p>
@@ -6313,6 +6339,18 @@ function BudgetTab({ projectId }: { projectId: string }) {
                 ? 'Approved budget is the top-down control total. The budget lines below are tracked against it — each line change is logged.'
                 : 'Approved budget editing is limited to Admin, Finance and Founder.'}
             </p>
+            </>)}
+            {canEditBudget && (
+              <div className="mt-4 pt-3 border-t border-amber-200/70">
+                <Switch size="sm" isSelected={built} isDisabled={setAlreadyBuilt.isPending} onValueChange={toggleBuilt}>
+                  <span className="text-sm text-gray-800">Already built</span>
+                </Switch>
+                <p className="text-[11px] text-gray-500 mt-1 ml-11">
+                  For a project that is built and paid off: its spend shows as expenses instead of against a budget.
+                  Budget is for work still to come.
+                </p>
+              </div>
+            )}
           </CardBody>
         </Card>
 
