@@ -42,6 +42,8 @@ const TYPE_LABELS: Record<string, { label: string; description: string; group: s
   SITE_UPDATE_MENTION:   { label: 'Mentioned in a Site Update', description: 'When someone @mentions you in a site update or reply', group: 'Site Tracker' },
   SITE_UPDATE_STALE:     { label: 'No Site Update for a Week',  description: 'When a tracked unit has had no site update for 7 days', group: 'Site Tracker' },
   CAMPAIGN_DAY_MISSING:  { label: 'Missing Daily Ad Numbers',   description: 'At 10:00 Central when yesterday\'s numbers are missing for a running campaign', group: 'Ads & Campaigns' },
+  CAMPAIGN_BUDGET_ALERT: { label: 'Ad Budget Alert',            description: 'When a campaign, project, building or unit reaches 80% or 100% of its monthly budget or lifetime cap', group: 'Ads & Campaigns' },
+  CAMPAIGN_WEEKLY_DIGEST:{ label: 'Monday Ads Digest',          description: 'Mondays at 8:00 Central: last week against the week before, best and worst campaigns, pacing and missing days. On for founders and executives; anyone else can switch it on', group: 'Ads & Campaigns' },
 };
 
 /**
@@ -73,6 +75,8 @@ export const TYPE_TIER: Record<string, 'ACTION' | 'FYI'> = {
   SITE_UPDATE_POSTED: 'FYI',
   SITE_UPDATE_STALE: 'FYI',
   CAMPAIGN_DAY_MISSING: 'FYI',
+  CAMPAIGN_BUDGET_ALERT: 'ACTION',
+  CAMPAIGN_WEEKLY_DIGEST: 'ACTION',
   DRAW_REQUEST_APPROVED: 'FYI',
   DRAW_REQUEST_FUNDED: 'FYI',
   COMMENT_FINANCIAL: 'FYI',

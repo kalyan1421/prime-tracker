@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
-import { Button, Card, CardBody, CardHeader, Spinner, Switch, Tab, Tabs, Tooltip } from '@heroui/react';
+import { Button, Card, CardBody, CardHeader, Chip, Spinner, Switch, Tab, Tabs, Tooltip } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
 import { FiChevronRight, FiExternalLink } from 'react-icons/fi';
 import { useAuthStore } from '../../store/authStore';
-import { useCampaignDays, useCampaignFunnel, type FunnelGroupBy, type FunnelRow } from '../../hooks/useCampaignDays';
+import {
+  PACE_COLOR, PACE_LABEL, useCampaignBudgets, useCampaignDays, useCampaignFunnel, type FunnelGroupBy, type FunnelRow,
+} from '../../hooks/useCampaignDays';
 import { addDays, centralToday, fmtDayShort } from '../../utils/centralTime';
 import { errMsg, fmt } from '../../utils/fmt';
 import DateRangePicker, { defaultRange, type DateRange } from './DateRangePicker';
@@ -209,6 +211,8 @@ export default function CampaignOverview({ onOpenCampaign }: { onOpenCampaign: (
         </div>
       )}
 
+      {view !== 'sales' && <BudgetStrip />}
+
       <div ref={tableRef} className="scroll-mt-4">
         <DrillTable range={range} level={level} setLevel={setLevel} onOpenCampaign={onOpenCampaign} />
       </div>
@@ -364,11 +368,11 @@ function DrillTable({ range, level, setLevel, onOpenCampaign }: {
         <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
           <p className="text-xs text-gray-500">
             {!spendShown
-              ? 'Spend is split by building and unit in phase 2, so it shows here as —.'
-              : level.kind === 'project'
-                ? 'A campaign linked to several projects has its spend split evenly between them.'
+              ? 'Spend reaches a place through each campaign\'s split; this level has none yet, so it shows as —.'
+              : level.kind === 'project' || level.kind === 'building' || level.kind === 'unit'
+                ? 'Spend follows each campaign\'s split (Budget & split in the campaign panel). Without one, it is shared evenly across the campaign\'s projects.'
                 : level.kind === 'campaign'
-                  ? 'A lead tagged with two campaigns counts under both; deals count under the one campaign they name.'
+                  ? 'A lead counts under its main campaign; other campaigns it carries show it as assisted. Deals count under the one campaign they name.'
                   : ''}
           </p>
           {level.kind !== 'day' && (hiddenCount > 0 || showAll) && (
@@ -379,5 +383,44 @@ function DrillTable({ range, level, setLevel, onOpenCampaign }: {
         </div>
       </CardBody>
     </Card>
+  );
+}
+
+/**
+ * This month against the budget (Ads phase 2, R8), under the tiles for everyone who pays
+ * or places the ads. The portfolio budget when one is set, else the campaigns' budgets
+ * added up. Nothing shows until a budget exists.
+ */
+function BudgetStrip() {
+  const navigate = useNavigate();
+  const month = centralToday().slice(0, 7);
+  const q = useCampaignBudgets(month);
+  const lines = q.data?.lines ?? [];
+  const portfolio = lines.find((l) => l.key === 'portfolio');
+  const campaigns = lines.filter((l) => l.scope === 'CAMPAIGN' && l.monthly);
+  if (!q.data || (!portfolio?.monthly && campaigns.length === 0)) return null;
+
+  const monthName = new Date(`${month}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+  const amount = portfolio?.monthly ? portfolio.monthly.amount : campaigns.reduce((s, l) => s + (l.monthly?.amount ?? 0), 0);
+  const spent = portfolio?.monthly ? portfolio.monthly.spent : campaigns.reduce((s, l) => s + (l.monthly?.spent ?? 0), 0);
+  const status = portfolio?.monthly?.status;
+  const ahead = campaigns.filter((l) => l.monthly && (l.monthly.status === 'over' || l.monthly.status === 'used')).length;
+
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('/campaigns/budgets')}
+      className="w-full text-left rounded-xl border border-gray-200 bg-white px-4 py-3 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500 flex flex-wrap items-center gap-x-4 gap-y-1.5"
+    >
+      <span className="text-sm text-gray-600">{monthName} budget{portfolio?.monthly ? '' : ' (campaigns)'}</span>
+      <span className="text-sm font-semibold text-gray-900 tabular-nums">
+        {fmt(spent)} of {fmt(amount)} · {amount > 0 ? Math.round((spent / amount) * 100) : 0}%
+      </span>
+      {status && <Chip size="sm" variant="flat" color={PACE_COLOR[status]} className="text-[11px]">{PACE_LABEL[status]}</Chip>}
+      {ahead > 0 && (
+        <span className="text-xs text-amber-800">{ahead} {ahead === 1 ? 'campaign is' : 'campaigns are'} ahead of budget</span>
+      )}
+      <span className="ml-auto inline-flex items-center gap-1 text-xs text-blue-700">Budgets <FiChevronRight aria-hidden /></span>
+    </button>
   );
 }

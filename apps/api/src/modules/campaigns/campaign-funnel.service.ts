@@ -2,6 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { firstYearRent, SIGNED_LEASE_STATUSES } from './campaigns.service';
+import { inFilter, PlaceRef, shareIn } from './campaign-allocation';
+import { CampaignAllocationService } from './campaign-allocation.service';
 import {
   addDays, centralDateOf, centralDayStartUtc, centralToday, dayCount, dayOfDb, daysBetween, dbDate, isDay,
 } from './central-time';
@@ -17,6 +19,12 @@ import {
  *
  * Campaigns are portfolio-level (see CampaignsService), so these are portfolio figures:
  * counts only, no individual leads.
+ *
+ * Phase 2 (R9, R10, R15): spend reaches buildings and units through each campaign's split
+ * (see campaign-allocation.ts), so every level has spend, with "Whole project" and "Whole
+ * building" rows for spend not split further. A lead counts for its main campaign only;
+ * other campaigns it carries count it as assisted, shown beside and never added. Leads
+ * marked spam or duplicate leave the lead count and cost per lead.
  */
 
 export const FUNNEL_GROUPS = ['total', 'campaign', 'project', 'building', 'unit', 'day'] as const;
@@ -42,7 +50,15 @@ export interface FunnelRow {
   impressions: number;
   clicks: number;
   platformLeads: number;
+  /** Main-credit leads, without spam and duplicates. */
   leads: number;
+  /** Leads that carry the campaign without it being their main one (R15). Never in cost per lead. */
+  assisted: number;
+  /** Leads marked spam or duplicate (R10): out of leads and cost per lead. */
+  junk: number;
+  /** Leads sales has reviewed, and those marked a good fit (R10). */
+  reviewed: number;
+  good: number;
   won: number;
   visits: number;
   deals: number;
@@ -50,6 +66,10 @@ export interface FunnelRow {
   leases: number;
   revenue: number;
   cpl: number | null;
+  /** Cost per good-fit lead. */
+  cpgl: number | null;
+  /** good ÷ reviewed */
+  qualityRate: number | null;
   cpw: number | null;
   cpv: number | null;
   cpd: number | null;
@@ -65,6 +85,10 @@ export interface Acc {
   clicks: number;
   platformLeads: number;
   leads: Set<string>;
+  assisted: Set<string>;
+  junk: Set<string>;
+  reviewed: Set<string>;
+  good: Set<string>;
   won: Set<string>;
   visits: Set<string>;
   sales: Set<string>;
@@ -75,7 +99,7 @@ export interface Acc {
 export function emptyAcc(): Acc {
   return {
     spend: 0, entries: 0, impressions: 0, clicks: 0, platformLeads: 0,
-    leads: new Set(), won: new Set(), visits: new Set(), sales: new Set(), leases: new Set(), revenue: 0,
+    leads: new Set(), assisted: new Set(), junk: new Set(), reviewed: new Set(), good: new Set(), won: new Set(), visits: new Set(), sales: new Set(), leases: new Set(), revenue: 0,
   };
 }
 
@@ -83,7 +107,7 @@ export interface FunnelResult {
   from: string;
   to: string;
   groupBy: FunnelGroupBy;
-  /** false at building/unit level: spend is only split down to projects (phase 2 adds splits). */
+  /** Always true since phase 2: splits carry spend down to buildings and units. */
   spendAllocated: boolean;
   totals: FunnelRow;
   /** The same totals for the period just before, of equal length (with compare). */
@@ -106,6 +130,10 @@ export function toFunnelRow(key: string, label: string, sublabel: string | null,
     clicks: a.clicks,
     platformLeads: a.platformLeads,
     leads: a.leads.size,
+    assisted: a.assisted.size,
+    junk: a.junk.size,
+    reviewed: a.reviewed.size,
+    good: a.good.size,
     won: a.won.size,
     visits: a.visits.size,
     deals,
@@ -113,6 +141,8 @@ export function toFunnelRow(key: string, label: string, sublabel: string | null,
     leases: a.leases.size,
     revenue: round2(a.revenue),
     cpl: per(spend, a.leads.size),
+    cpgl: per(spend, a.good.size),
+    qualityRate: a.reviewed.size > 0 ? a.good.size / a.reviewed.size : null,
     cpw: per(spend, a.won.size),
     cpv: per(spend, a.visits.size),
     cpd: per(spend, deals),
@@ -155,7 +185,7 @@ const BUILDING_SELECT = { select: { id: true, name: true, projectId: true, proje
 
 @Injectable()
 export class CampaignFunnelService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private alloc: CampaignAllocationService) {}
 
   async funnel(q: FunnelQuery): Promise<FunnelResult> {
     const today = centralToday();
@@ -204,7 +234,7 @@ export class CampaignFunnelService {
     };
     const inBuilding = (buildingId: string) => ({ OR: [{ buildingId }, { unit: { buildingId } }] });
 
-    const spendKnown = !f.buildingId && groupBy !== 'building' && groupBy !== 'unit';
+    const spendKnown = true;
     if (ids.length === 0) {
       const none = emptyAcc();
       return {
@@ -214,15 +244,8 @@ export class CampaignFunnelService {
       };
     }
 
-    const [days, ledger, leads, visits, sales, leases] = await Promise.all([
-      this.prisma.campaignDay.findMany({
-        where: { campaignId: { in: ids }, date: { gte: dbDate(from), lte: dbDate(to) } },
-        select: { campaignId: true, date: true, spend: true, impressions: true, clicks: true, platformLeads: true },
-      }),
-      this.prisma.campaignSpend.findMany({
-        where: { campaignId: { in: ids }, spentOn: dateRange },
-        select: { campaignId: true, spentOn: true, amount: true },
-      }),
+    const [spendItems, leads, visits, sales, leases] = await Promise.all([
+      this.alloc.spendItems(ids, from, to),
       this.prisma.lead.findMany({
         where: {
           AND: [
@@ -233,7 +256,7 @@ export class CampaignFunnelService {
           ],
         },
         select: {
-          id: true, status: true, createdAt: true, campaignId: true, projectId: true,
+          id: true, status: true, quality: true, createdAt: true, campaignId: true, projectId: true,
           project: { select: { name: true } },
           unit: UNIT_SELECT, building: BUILDING_SELECT,
           tags: { where: { campaignId: { in: ids } }, select: { campaignId: true } },
@@ -287,14 +310,9 @@ export class CampaignFunnelService {
       }),
     ]);
 
-    // ---- Who a spend dollar belongs to ----
-    const links = new Map(campaigns.map((c) => [c.id, c.projects]));
-    /** Share of a campaign's spend that falls inside the project filter (even split). */
-    const shareInFilter = (campaignId: string) => {
-      if (!f.projectId) return 1;
-      const l = links.get(campaignId) ?? [];
-      return l.some((p) => p.projectId === f.projectId) ? 1 / l.length : 0;
-    };
+    // ---- Who a spend dollar belongs to: the campaign's split (or its linked projects) ----
+    const ctx = await this.alloc.context(ids, spendItems.map((i) => i.pin).filter((p): p is PlaceRef => !!p));
+    const placeFilter = { projectId: f.projectId, buildingId: f.buildingId };
 
     // ---- Accumulators ----
     const total = emptyAcc();
@@ -313,54 +331,77 @@ export class CampaignFunnelService {
       switch (groupBy) {
         case 'campaign': return campaignIds.filter((id) => wanted.has(id)).map((id) => group(id, campaignName.get(id)!.name, campaignName.get(id)!.channel));
         case 'project': return [pl.projectId ? group(pl.projectId, pl.projectName ?? 'Project') : group('unallocated', 'Portfolio-wide')];
-        case 'building': return [pl.buildingId ? group(pl.buildingId, pl.buildingName ?? 'Building') : group('none', 'No building')];
+        case 'building': return [pl.buildingId ? group(pl.buildingId, pl.buildingName ?? 'Building') : group('none', 'Whole project')];
         case 'unit': return [pl.unitId ? group(pl.unitId, `Unit ${pl.unitNumber}`) : group('none', 'Whole building')];
         case 'day': return [group(day, day)];
         default: return [];
       }
     };
 
-    // ---- Spend: daily rows + one-off/monthly ledger ----
-    const addSpend = (campaignId: string, day: string, amount: number, metrics?: { impressions: number | null; clicks: number | null; platformLeads: number | null }) => {
-      const share = shareInFilter(campaignId);
-      if (share === 0) return;
+    // ---- Spend: daily rows + one-off/monthly ledger, shared by the split in force that day ----
+    for (const item of spendItems) {
+      const shares = ctx.sharesFor(item.campaignId, item.day, item.pin);
+      const inside = shareIn(shares, placeFilter);
+      if (inside <= 0) continue;
       const add = (a: Acc, s: number) => {
-        a.spend += amount * s;
+        a.spend += item.amount * s;
         a.entries += 1;
-        if (metrics) {
-          a.impressions += Math.round((metrics.impressions ?? 0) * s);
-          a.clicks += Math.round((metrics.clicks ?? 0) * s);
-          a.platformLeads += Math.round((metrics.platformLeads ?? 0) * s);
+        if (item.kind === 'day') {
+          a.impressions += Math.round((item.impressions ?? 0) * s);
+          a.clicks += Math.round((item.clicks ?? 0) * s);
+          a.platformLeads += Math.round((item.platformLeads ?? 0) * s);
         }
       };
-      add(total, share);
-      if (groupBy === 'campaign') add(group(campaignId, campaignName.get(campaignId)!.name, campaignName.get(campaignId)!.channel), share);
-      else if (groupBy === 'day') add(group(day, day), share);
-      else if (groupBy === 'project') {
-        const l = links.get(campaignId) ?? [];
-        if (l.length === 0) add(group('unallocated', 'Portfolio-wide'), 1);
-        else for (const p of l) if (!f.projectId || p.projectId === f.projectId) add(group(p.projectId, p.project.name), 1 / l.length);
-      }
-    };
-    for (const d of days) addSpend(d.campaignId, dayOfDb(d.date), Number(d.spend), d);
-    for (const s of ledger) addSpend(s.campaignId, dayOfDb(s.spentOn), Number(s.amount));
-
-    // ---- Leads, won ----
-    for (const l of leads) {
-      const cids = [...new Set([l.campaignId, ...l.tags.map((t) => t.campaignId)].filter((x): x is string => !!x && wanted.has(x)))];
-      if (cids.length === 0) continue;
-      const won = l.status === 'CONVERTED';
-      for (const a of [total, ...placeGroups(placeOf(l), centralDateOf(l.createdAt), cids)]) {
-        a.leads.add(l.id);
-        if (won) a.won.add(l.id);
+      add(total, inside);
+      if (groupBy === 'campaign') add(group(item.campaignId, campaignName.get(item.campaignId)!.name, campaignName.get(item.campaignId)!.channel), inside);
+      else if (groupBy === 'day') add(group(item.day, item.day), inside);
+      else if (groupBy === 'project' || groupBy === 'building' || groupBy === 'unit') {
+        for (const sh of shares) {
+          if (!inFilter(sh.place, placeFilter)) continue;
+          const pl = sh.place;
+          if (groupBy === 'project') {
+            if (pl?.projectId) add(group(pl.projectId, ctx.names.get(`project:${pl.projectId}`) ?? 'Project'), sh.share);
+            else add(group('unallocated', 'Portfolio-wide'), sh.share);
+          } else if (groupBy === 'building') {
+            if (pl?.buildingId) add(group(pl.buildingId, ctx.names.get(`building:${pl.buildingId}`) ?? 'Building'), sh.share);
+            else add(group('none', 'Whole project'), sh.share);
+          } else {
+            if (pl?.unitId) add(group(pl.unitId, ctx.names.get(`unit:${pl.unitId}`) ?? 'Unit'), sh.share);
+            else add(group('none', 'Whole building'), sh.share);
+          }
+        }
       }
     }
 
-    // ---- Site visits held ----
+    // ---- Leads: main credit, assisted beside it; spam and duplicates set apart ----
+    for (const l of leads) {
+      const main = l.campaignId && wanted.has(l.campaignId) ? l.campaignId : null;
+      const others = [...new Set(l.tags.map((t) => t.campaignId).filter((x): x is string => !!x && wanted.has(x) && x !== main))];
+      if (!main && others.length === 0) continue;
+      const junk = l.quality === 'SPAM' || l.quality === 'DUPLICATE';
+      const won = l.status === 'CONVERTED';
+      const tally = (a: Acc, asMain: boolean) => {
+        if (!asMain) { a.assisted.add(l.id); return; }
+        if (l.quality) a.reviewed.add(l.id);
+        if (junk) { a.junk.add(l.id); return; }
+        a.leads.add(l.id);
+        if (l.quality === 'GOOD_FIT') a.good.add(l.id);
+        if (won) a.won.add(l.id);
+      };
+      tally(total, !!main);
+      if (groupBy === 'campaign') {
+        if (main) for (const a of placeGroups(placeOf(l), '', [main])) tally(a, true);
+        for (const a of placeGroups(placeOf(l), '', others)) tally(a, false);
+      } else {
+        for (const a of placeGroups(placeOf(l), centralDateOf(l.createdAt), [])) tally(a, !!main);
+      }
+    }
+
+    // ---- Site visits held, credited to the lead's main campaign ----
     for (const v of visits) {
-      const cids = [...new Set([v.lead.campaignId, ...v.lead.tags.map((t) => t.campaignId)].filter((x): x is string => !!x && wanted.has(x)))];
-      if (cids.length === 0) continue;
-      for (const a of [total, ...placeGroups(placeOf(v), centralDateOf(v.startsAt), cids)]) a.visits.add(v.id);
+      const main = v.lead.campaignId && wanted.has(v.lead.campaignId) ? v.lead.campaignId : null;
+      if (!main) continue;
+      for (const a of [total, ...placeGroups(placeOf(v), centralDateOf(v.startsAt), [main])]) a.visits.add(v.id);
     }
 
     // ---- Deals: closed sales and signed leases, each under the one campaign it names ----

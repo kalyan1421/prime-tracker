@@ -4,7 +4,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { LeadsService } from './leads.service';
 import {
   AddLeadActivityDto, AddLeadInterestDto, BulkTagLeadsDto, ConvertLeadDto, ConvertLeadToLeaseDto, CreateLeadDto,
-  LeadCommentDto, SetLeadTagsDto, UpdateLeadActivityDto, UpdateLeadDto,
+  LeadCommentDto, SetLeadQualityDto, SetLeadTagsDto, UpdateLeadActivityDto, UpdateLeadDto,
 } from './dto/lead.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ProjectAccessGuard } from '../../common/access/project-access.guard';
@@ -112,6 +112,17 @@ export class LeadsController {
     @CurrentUser('sub') userId: string,
   ) {
     return this.service.update(id, body, userId);
+  }
+
+  @Put(':id/quality')
+  @RequirePermissions('lead:edit')
+  @ApiOperation({ summary: 'Mark a lead good fit, not a fit, spam or duplicate (null clears)' })
+  setQuality(
+    @Param('id') id: string,
+    @Body() body: SetLeadQualityDto,
+    @CurrentUser('sub') userId: string,
+  ) {
+    return this.service.setQuality(id, body, userId);
   }
 
   @Put(':id/tags')

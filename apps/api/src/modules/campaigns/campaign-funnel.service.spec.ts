@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { CampaignFunnelService, emptyAcc, toFunnelRow } from './campaign-funnel.service';
+import { CampaignAllocationService } from './campaign-allocation.service';
 import { dbDate } from './central-time';
 
 // Cases first drafted by Gemini (9 Dec 2026), adapted to this service.
@@ -11,6 +12,11 @@ const mockPrisma: any = {
   siteVisit: { findMany: jest.fn() },
   sale: { findMany: jest.fn() },
   lease: { findMany: jest.fn() },
+  campaignSplit: { findMany: jest.fn() },
+  campaignProject: { findMany: jest.fn() },
+  unit: { findMany: jest.fn() },
+  building: { findMany: jest.fn() },
+  project: { findMany: jest.fn() },
 };
 
 const dec = (s: string) => ({ toString: () => s, valueOf: () => Number(s) });
@@ -20,10 +26,15 @@ describe('CampaignFunnelService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    for (const m of ['campaign', 'campaignDay', 'campaignSpend', 'lead', 'siteVisit', 'sale', 'lease']) {
+    for (const m of ['campaign', 'campaignDay', 'campaignSpend', 'lead', 'siteVisit', 'sale', 'lease', 'campaignSplit', 'unit', 'building', 'project']) {
       mockPrisma[m].findMany.mockResolvedValue([]);
     }
-    service = new CampaignFunnelService(mockPrisma);
+    // Project links come from the campaigns each test sets up.
+    mockPrisma.campaignProject.findMany.mockImplementation(async () => {
+      const campaigns = (await mockPrisma.campaign.findMany.getMockImplementation()?.()) ?? [];
+      return campaigns.flatMap((c: any) => c.projects.map((p: any) => ({ campaignId: c.id, ...p })));
+    });
+    service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma));
   });
 
   it('splits a two-project campaign evenly and puts unlinked spend under Portfolio-wide, so rows add up to the total', async () => {
@@ -75,7 +86,7 @@ describe('CampaignFunnelService', () => {
     expect(res.rows.find((r) => r.key === 'c-other')?.spend).toBe(0);
   });
 
-  it('counts a lead tagged with two campaigns once in the total and once under each campaign', async () => {
+  it('PRD R15: a lead tagged with two campaigns counts for its main one, and as assisted for the other', async () => {
     mockPrisma.campaign.findMany.mockResolvedValue([
       { id: 'c1', name: 'Meta A', channel: 'META', projects: [] },
       { id: 'c2', name: 'Google B', channel: 'GOOGLE_ADS', projects: [] },
@@ -91,11 +102,32 @@ describe('CampaignFunnelService', () => {
 
     expect(res.totals.leads).toBe(1);
     expect(res.totals.won).toBe(1);
-    for (const id of ['c1', 'c2']) {
-      const row = res.rows.find((r) => r.key === id)!;
-      expect(row.leads).toBe(1);
-      expect(row.won).toBe(1);
-    }
+    expect(res.totals.assisted).toBe(0);
+    const main = res.rows.find((r) => r.key === 'c1')!;
+    const other = res.rows.find((r) => r.key === 'c2')!;
+    expect([main.leads, main.won, main.assisted]).toEqual([1, 1, 0]);
+    expect([other.leads, other.won, other.assisted]).toEqual([0, 0, 1]);
+  });
+
+  it('PRD R10: spam and duplicates leave the lead count and cost per lead; good fits give cost per good lead', async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([{ id: 'c1', name: 'Meta A', channel: 'META', projects: [] }]);
+    mockPrisma.campaignDay.findMany.mockResolvedValue([
+      { campaignId: 'c1', date: dbDate('2026-12-05'), spend: dec('120'), impressions: null, clicks: null, platformLeads: null },
+    ]);
+    const lead = (id: string, quality: string | null) => ({
+      id, status: 'NEW', quality, projectId: 'p1', campaignId: 'c1', createdAt: new Date('2026-12-05T15:00:00.000Z'),
+      project: { name: 'P1' }, building: null, unit: null, tags: [],
+    });
+    mockPrisma.lead.findMany.mockResolvedValue([
+      lead('l1', 'GOOD_FIT'), lead('l2', 'NOT_A_FIT'), lead('l3', 'SPAM'), lead('l4', 'DUPLICATE'), lead('l5', null),
+    ]);
+    const res = await service.funnel({ from: '2026-12-01', to: '2026-12-08' });
+    expect(res.totals.leads).toBe(3);
+    expect(res.totals.junk).toBe(2);
+    expect(res.totals.reviewed).toBe(4);
+    expect(res.totals.cpl).toBe(40);
+    expect(res.totals.cpgl).toBe(120);
+    expect(res.totals.qualityRate).toBeCloseTo(0.25);
   });
 
   it('returns null for every cost figure and ROI when spend is 0', () => {
@@ -110,7 +142,7 @@ describe('CampaignFunnelService', () => {
     expect(row.deals).toBe(2);
   });
 
-  it('needs a project to group by building, and gives no spend at building level', async () => {
+  it('needs a project to group by building; without a split the spend is "Whole project"', async () => {
     await expect(service.funnel({ from: '2026-12-01', to: '2026-12-08', groupBy: 'building' }))
       .rejects.toBeInstanceOf(BadRequestException);
 
@@ -135,15 +167,16 @@ describe('CampaignFunnelService', () => {
 
     const res = await service.funnel({ from: '2026-12-01', to: '2026-12-08', groupBy: 'building', projectId: 'p1' });
 
-    expect(res.spendAllocated).toBe(false);
-    expect(res.totals.spend).toBeNull();
-    expect(res.totals.cpl).toBeNull();
+    expect(res.spendAllocated).toBe(true);
+    expect(res.totals.spend).toBe(80);
+    expect(res.totals.cpl).toBe(40);
     const b1 = res.rows.find((r) => r.key === 'b1')!;
     const none = res.rows.find((r) => r.key === 'none')!;
     expect(b1.label).toBe('Building A');
-    expect(b1.spend).toBeNull();
+    expect(b1.spend).toBe(0);
     expect(b1.leads).toBe(1);
-    expect(none.label).toBe('No building');
+    expect(none.label).toBe('Whole project');
+    expect(none.spend).toBe(80);
     expect(none.leads).toBe(1);
     expect(none.won).toBe(1);
     // The project's own row sorts last.
@@ -187,5 +220,50 @@ describe('CampaignFunnelService', () => {
   it('refuses a range over 400 days or with from after to', async () => {
     await expect(service.funnel({ from: '2025-01-01', to: '2026-12-01' })).rejects.toThrow('400 days');
     await expect(service.funnel({ from: '2026-12-05', to: '2026-12-01' })).rejects.toThrow('after');
+  });
+});
+
+describe('CampaignFunnelService with splits (PRD R9)', () => {
+  it('shares spend to buildings and units by the split in force each day, a pin overrides, and levels add up', async () => {
+    for (const m of ['campaign', 'campaignDay', 'campaignSpend', 'lead', 'siteVisit', 'sale', 'lease', 'campaignSplit', 'campaignProject', 'unit', 'building', 'project']) {
+      mockPrisma[m].findMany.mockReset().mockResolvedValue([]);
+    }
+    const service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma));
+    mockPrisma.campaign.findMany.mockResolvedValue([{ id: 'c1', name: 'POW Meta', channel: 'META', projects: [] }]);
+    const bld = (id: string, name: string) => ({ name, projectId: 'pow', project: { name: 'POW Lewisville' } });
+    mockPrisma.campaignSplit.findMany.mockResolvedValue([
+      {
+        campaignId: 'c1', effectiveFrom: dbDate('2026-12-01'), method: 'PERCENT',
+        targets: [
+          { projectId: null, buildingId: 'b2', unitId: null, pct: dec('60'), fixedMonthly: null, project: null, building: bld('b2', 'Building 2'), unit: null },
+          { projectId: null, buildingId: 'b3', unitId: null, pct: dec('40'), fixedMonthly: null, project: null, building: bld('b3', 'Building 3'), unit: null },
+        ],
+      },
+      {
+        campaignId: 'c1', effectiveFrom: dbDate('2026-12-15'), method: 'EVEN',
+        targets: [
+          { projectId: null, buildingId: 'b2', unitId: null, pct: null, fixedMonthly: null, project: null, building: bld('b2', 'Building 2'), unit: null },
+          { projectId: null, buildingId: 'b3', unitId: null, pct: null, fixedMonthly: null, project: null, building: bld('b3', 'Building 3'), unit: null },
+        ],
+      },
+    ]);
+    mockPrisma.campaignDay.findMany.mockResolvedValue([
+      { campaignId: 'c1', date: dbDate('2026-12-10'), spend: dec('1000'), impressions: null, clicks: null, platformLeads: null },
+      { campaignId: 'c1', date: dbDate('2026-12-16'), spend: dec('200'), impressions: null, clicks: null, platformLeads: null },
+      { campaignId: 'c1', date: dbDate('2026-12-17'), spend: dec('50'), impressions: null, clicks: null, platformLeads: null, pinUnitId: 'u7' },
+    ]);
+    mockPrisma.unit.findMany.mockResolvedValue([{ id: 'u7', unitNumber: '107', buildingId: 'b3', building: { projectId: 'pow' } }]);
+
+    const byBuilding = await service.funnel({ from: '2026-12-01', to: '2026-12-31', groupBy: 'building', projectId: 'pow' });
+    const row = (k: string) => byBuilding.rows.find((r) => r.key === k)?.spend;
+    expect(row('b2')).toBe(700); // 600 + 100
+    expect(row('b3')).toBe(550); // 400 + 100 + 50 pinned
+    expect(byBuilding.totals.spend).toBe(1250);
+    expect(byBuilding.rows.reduce((n, r) => n + (r.spend ?? 0), 0)).toBe(1250);
+
+    const units = await service.funnel({ from: '2026-12-01', to: '2026-12-31', groupBy: 'unit', projectId: 'pow', buildingId: 'b3' });
+    expect(units.totals.spend).toBe(550);
+    expect(units.rows.find((r) => r.key === 'u7')?.spend).toBe(50);
+    expect(units.rows.find((r) => r.key === 'none')?.spend).toBe(500);
   });
 });

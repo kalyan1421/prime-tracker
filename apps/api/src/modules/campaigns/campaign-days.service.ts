@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/utils/audit.service';
+import { versionOn } from './campaign-allocation';
+import { CampaignAllocationService } from './campaign-allocation.service';
 import {
   addDays, centralDateOf, centralDayStartUtc, centralToday, dayCount, dayOfDb, daysBetween, dbDate, isDay,
 } from './central-time';
@@ -14,6 +16,8 @@ import {
 
 export interface ExpectableCampaign {
   status: string;
+  /** MONTHLY campaigns (listing fees, events) are never chased for daily numbers. */
+  cadence?: string | null;
   startDate: Date | null;
   endDate: Date | null;
   deletedAt?: Date | null;
@@ -31,6 +35,7 @@ export interface ExpectableCampaign {
  */
 export function isExpected(c: ExpectableCampaign, day: string, lastDay: string): boolean {
   if (c.deletedAt) return false;
+  if (c.cadence === 'MONTHLY') return false;
   if (day > lastDay) return false;
   if (c.startDate && day < dayOfDb(c.startDate)) return false;
   const end = c.endDate ? dayOfDb(c.endDate) : null;
@@ -48,6 +53,13 @@ export interface DayRowInput {
   clicks?: number | null;
   platformLeads?: number | null;
   note?: string | null;
+  /** Put this day's spend on one place instead of the split. undefined keeps; null clears. */
+  pin?: DayPin | null;
+}
+
+export interface DayPin {
+  kind: 'project' | 'building' | 'unit';
+  id: string;
 }
 
 const COUNT_FIELDS = ['impressions', 'reach', 'clicks', 'platformLeads'] as const;
@@ -56,13 +68,22 @@ type CountField = (typeof COUNT_FIELDS)[number];
 const DAY_SELECT = {
   id: true, campaignId: true, date: true, spend: true, impressions: true, reach: true, clicks: true,
   platformLeads: true, note: true, source: true, updatedAt: true,
+  pinProjectId: true, pinBuildingId: true, pinUnitId: true,
   enteredByUser: { select: { id: true, name: true } },
 } satisfies Prisma.CampaignDaySelect;
 
 type DayRecord = Prisma.CampaignDayGetPayload<{ select: typeof DAY_SELECT }>;
 
+function pinOf(r: { pinProjectId: string | null; pinBuildingId: string | null; pinUnitId: string | null }): DayPin | null {
+  if (r.pinUnitId) return { kind: 'unit', id: r.pinUnitId };
+  if (r.pinBuildingId) return { kind: 'building', id: r.pinBuildingId };
+  if (r.pinProjectId) return { kind: 'project', id: r.pinProjectId };
+  return null;
+}
+
 function toDayValue(r: DayRecord) {
   return {
+    pin: pinOf(r),
     id: r.id,
     spend: Number(r.spend),
     impressions: r.impressions,
@@ -77,26 +98,40 @@ function toDayValue(r: DayRecord) {
 }
 
 /** The comparable, audit-friendly shape of a day's values (numbers, not Decimals). */
-type DayValues = { spend: number; impressions: number | null; reach: number | null; clicks: number | null; platformLeads: number | null; note: string | null };
+type DayValues = {
+  spend: number; impressions: number | null; reach: number | null; clicks: number | null; platformLeads: number | null; note: string | null;
+  pinProjectId: string | null; pinBuildingId: string | null; pinUnitId: string | null;
+};
 
-function valuesOf(r: { spend: Prisma.Decimal | number; impressions: number | null; reach: number | null; clicks: number | null; platformLeads: number | null; note: string | null }): DayValues {
+function valuesOf(r: {
+  spend: Prisma.Decimal | number; impressions: number | null; reach: number | null; clicks: number | null; platformLeads: number | null; note: string | null;
+  pinProjectId?: string | null; pinBuildingId?: string | null; pinUnitId?: string | null;
+}): DayValues {
   return {
     spend: Number(r.spend), impressions: r.impressions, reach: r.reach, clicks: r.clicks,
     platformLeads: r.platformLeads, note: r.note,
+    pinProjectId: r.pinProjectId ?? null, pinBuildingId: r.pinBuildingId ?? null, pinUnitId: r.pinUnitId ?? null,
   };
+}
+
+/** Audit shape: pins only when set, so phase 1 style rows read the same as before. */
+function auditValues(v: DayValues) {
+  const { pinProjectId, pinBuildingId, pinUnitId, ...rest } = v;
+  return { ...rest, ...(pinProjectId || pinBuildingId || pinUnitId ? { pinProjectId, pinBuildingId, pinUnitId } : {}) };
 }
 
 function sameValues(a: DayValues, b: DayValues): boolean {
   return Math.round(a.spend * 100) === Math.round(b.spend * 100)
     && COUNT_FIELDS.every((f) => a[f] === b[f])
-    && (a.note ?? null) === (b.note ?? null);
+    && (a.note ?? null) === (b.note ?? null)
+    && a.pinProjectId === b.pinProjectId && a.pinBuildingId === b.pinBuildingId && a.pinUnitId === b.pinUnitId;
 }
 
 const ratio = (num: number, den: number) => (den > 0 && num > 0 ? num / den : null);
 
 @Injectable()
 export class CampaignDaysService {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private alloc: CampaignAllocationService) {}
 
   /**
    * Leads created on each Central day that carry each campaign — as the main campaign or
@@ -145,7 +180,7 @@ export class CampaignDaysService {
     const [campaigns, rows] = await Promise.all([
       this.prisma.campaign.findMany({
         where: { deletedAt: null },
-        select: { id: true, name: true, channel: true, status: true, startDate: true, endDate: true },
+        select: { id: true, name: true, channel: true, status: true, startDate: true, endDate: true, cadence: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.campaignDay.findMany({
@@ -170,6 +205,21 @@ export class CampaignDaysService {
     ]);
     const prevById = new Map(previous.map((p) => [p.campaignId, p]));
 
+    // Where a day can be put (R9): the places in the split in force at the end of the range.
+    const ctx = await this.alloc.context(ids, rows.map((r) => {
+      const pin = pinOf(r);
+      return pin ? { projectId: pin.kind === 'project' ? pin.id : null, buildingId: pin.kind === 'building' ? pin.id : null, unitId: pin.kind === 'unit' ? pin.id : null } : null;
+    }).filter((x): x is NonNullable<typeof x> => !!x));
+    const label = (pin: DayPin) => ctx.names.get(`${pin.kind}:${pin.id}`) ?? pin.kind;
+    const targetsOf = (campaignId: string) => {
+      const v = versionOn(ctx.versions.get(campaignId) ?? [], to);
+      if (!v) return [];
+      return v.targets.map((t) => {
+        const pin: DayPin = t.unitId ? { kind: 'unit', id: t.unitId } : t.buildingId ? { kind: 'building', id: t.buildingId } : { kind: 'project', id: t.projectId! };
+        return { ...pin, label: label(pin) };
+      });
+    };
+
     return {
       from, to, today, dates,
       rows: listed.map((c) => {
@@ -183,8 +233,11 @@ export class CampaignDaysService {
           },
           days: Object.fromEntries(dates.map((d) => {
             const r = byKey.get(`${c.id}|${d}`);
-            return [d, r ? toDayValue(r) : null];
+            if (!r) return [d, null];
+            const v = toDayValue(r);
+            return [d, { ...v, pin: v.pin ? { ...v.pin, label: label(v.pin) } : null }];
           })),
+          targets: targetsOf(c.id),
           expected: Object.fromEntries(dates.map((d) => [d, isExpected(c, d, lastDue)])),
           trackerLeads: Object.fromEntries(dates.map((d) => [d, leads?.get(d) ?? 0])),
           previous: p
@@ -225,7 +278,11 @@ export class CampaignDaysService {
       const key = `${r.campaignId}|${r.date}`;
       if (seen.has(key)) throw new BadRequestException('The same campaign and day appear twice');
       seen.add(key);
+      if (r.pin && (!['project', 'building', 'unit'].includes(r.pin.kind) || !r.pin.id)) {
+        throw new BadRequestException('A day can be put on one project, building or unit');
+      }
     }
+    await this.checkPins(rows.map((r) => r.pin).filter((p): p is DayPin => !!p));
 
     const ids = [...new Set(rows.map((r) => r.campaignId))];
     const found = await this.prisma.campaign.findMany({
@@ -246,10 +303,15 @@ export class CampaignDaysService {
         const prev = byKey.get(`${r.campaignId}|${r.date}`);
         const base: DayValues = prev
           ? valuesOf(prev)
-          : { spend: 0, impressions: null, reach: null, clicks: null, platformLeads: null, note: null };
+          : { spend: 0, impressions: null, reach: null, clicks: null, platformLeads: null, note: null, pinProjectId: null, pinBuildingId: null, pinUnitId: null };
         const next: DayValues = { ...base, spend: Math.round(r.spend * 100) / 100 };
         for (const f of COUNT_FIELDS) if (r[f] !== undefined) next[f as CountField] = r[f] ?? null;
         if (r.note !== undefined) next.note = r.note?.trim() ? r.note.trim() : null;
+        if (r.pin !== undefined) {
+          next.pinProjectId = r.pin?.kind === 'project' ? r.pin.id : null;
+          next.pinBuildingId = r.pin?.kind === 'building' ? r.pin.id : null;
+          next.pinUnitId = r.pin?.kind === 'unit' ? r.pin.id : null;
+        }
 
         if (prev && sameValues(base, next)) { unchanged++; continue; }
 
@@ -257,6 +319,7 @@ export class CampaignDaysService {
           spend: new Prisma.Decimal(next.spend.toFixed(2)),
           impressions: next.impressions, reach: next.reach, clicks: next.clicks,
           platformLeads: next.platformLeads, note: next.note, enteredBy: userId,
+          pinProjectId: next.pinProjectId, pinBuildingId: next.pinBuildingId, pinUnitId: next.pinUnitId,
         };
         const saved = prev
           ? await tx.campaignDay.update({ where: { id: prev.id }, data })
@@ -266,14 +329,28 @@ export class CampaignDaysService {
           action: prev ? 'UPDATE' : 'CREATE',
           entity: 'CampaignDay',
           entityId: saved.id,
-          oldValues: prev ? { ...base } : undefined,
-          newValues: { ...next },
+          oldValues: prev ? auditValues(base) : undefined,
+          newValues: auditValues(next),
           metadata: { campaignId: r.campaignId, date: r.date },
         }, tx);
         if (prev) updated++; else created++;
       }
       return { created, updated, unchanged };
     }, { timeout: 30_000, maxWait: 10_000 });
+  }
+
+  /** Pinned places must exist and not be archived. */
+  private async checkPins(pins: DayPin[]) {
+    if (pins.length === 0) return;
+    const ids = (k: DayPin['kind']) => [...new Set(pins.filter((p) => p.kind === k).map((p) => p.id))];
+    const [p, b, u] = await Promise.all([
+      this.prisma.project.count({ where: { id: { in: ids('project') }, deletedAt: null } }),
+      this.prisma.building.count({ where: { id: { in: ids('building') }, deletedAt: null } }),
+      this.prisma.unit.count({ where: { id: { in: ids('unit') }, deletedAt: null } }),
+    ]);
+    if (p !== ids('project').length || b !== ids('building').length || u !== ids('unit').length) {
+      throw new BadRequestException('A day is put on a project, building or unit that was not found');
+    }
   }
 
   /** DELETE /campaigns/:id/days/:date — remove one day's numbers (entered by mistake). */
@@ -297,7 +374,7 @@ export class CampaignDaysService {
   async campaignDaily(campaignId: string, days = 30) {
     const campaign = await this.prisma.campaign.findFirst({
       where: { id: campaignId, deletedAt: null },
-      select: { id: true, status: true, startDate: true, endDate: true, deletedAt: true },
+      select: { id: true, status: true, startDate: true, endDate: true, deletedAt: true, cadence: true },
     });
     if (!campaign) throw new NotFoundException('Campaign not found');
 
@@ -361,7 +438,7 @@ export class CampaignDaysService {
     const campaigns = await this.prisma.campaign.findMany({
       where: { deletedAt: null, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
       select: {
-        id: true, name: true, status: true, startDate: true, endDate: true,
+        id: true, name: true, status: true, startDate: true, endDate: true, cadence: true,
         days: { where: { date: dbDate(day) }, select: { id: true } },
       },
       orderBy: { name: 'asc' },

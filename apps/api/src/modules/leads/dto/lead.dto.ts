@@ -2,7 +2,7 @@ import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsEmail, IsEnum, IsIn, IsNotEmpty,
   IsNumber, IsOptional, IsPositive, IsString, MaxLength, Min, ValidateIf,
 } from 'class-validator';
-import { LeadActivityType, LeadSource } from '@prisma/client';
+import { LeadActivityType, LeadQuality, LeadSource } from '@prisma/client';
 
 /**
  * Lead bodies. These routes previously used inline `@Body() body: { … }` types.
@@ -279,4 +279,13 @@ export class ConvertLeadToLeaseDto {
   /** DRAFT (agreed, not signed) by default; ACTIVE when it's signed and running. */
   @IsOptional() @IsIn(['DRAFT', 'ACTIVE'])
   status?: 'DRAFT' | 'ACTIVE';
+}
+
+/** PUT /leads/:id/quality (Ads phase 2, R10). quality null clears the verdict. */
+export class SetLeadQualityDto {
+  @ValidateIf((o) => o.quality !== null) @IsEnum(LeadQuality)
+  quality!: LeadQuality | null;
+
+  @IsOptional() @ValidateIf((o) => o.reason !== null) @IsString() @MaxLength(300)
+  reason?: string | null;
 }

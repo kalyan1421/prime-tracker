@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
-import { Prisma, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@prisma/client';
+import { Prisma, CampaignCadence, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@prisma/client';
 import { isExpected } from './campaign-days.service';
 import { addDays, centralToday, dayOfDb, dbDate } from './central-time';
 
@@ -10,6 +10,8 @@ import { addDays, centralToday, dayOfDb, dbDate } from './central-time';
 // highest active stage; CONVERTED leads are a separate path through sales.
 /** A lease that was actually signed. DRAFT is agreed but not signed; OWNER_OCCUPIED isn't a deal. */
 export const SIGNED_LEASE_STATUSES = ['ACTIVE', 'EXPIRED', 'TERMINATED'];
+/** Sales still open: pipeline, not return (R11). */
+export const OPEN_SALE_STATUSES = ['LOI_SIGNED', 'UNDER_CONTRACT'];
 
 /** A lease's first-year rent, the figure campaign ROI credits it with. */
 export function firstYearRent(l: { monthlyRent: unknown; termMonths: number | null }): number {
@@ -127,11 +129,13 @@ export class CampaignsService {
     name: string;
     channel: CampaignChannel;
     externalId?: string;
-    plannedBudget?: number;
     status?: CampaignStatus;
     startDate?: string;
     endDate?: string;
     notes?: string;
+    cadence?: CampaignCadence;
+    monthlyFee?: number | null;
+    monthlyFeeFrom?: string | null;
     createdBy: string;
   }) {
     const projectIds = Array.from(new Set(data.projectIds ?? []));
@@ -147,8 +151,10 @@ export class CampaignsService {
         name: data.name,
         channel: data.channel,
         externalId: data.externalId,
-        plannedBudget: data.plannedBudget,
         status: data.status ?? 'PLANNED',
+        cadence: data.cadence ?? 'DAILY',
+        monthlyFee: data.monthlyFee ?? null,
+        monthlyFeeFrom: data.monthlyFeeFrom ? dbDate(data.monthlyFeeFrom.slice(0, 10)) : null,
         startDate: data.startDate ? new Date(data.startDate) : null,
         endDate: data.endDate ? new Date(data.endDate) : null,
         notes: data.notes,
@@ -167,11 +173,13 @@ export class CampaignsService {
     name?: string;
     channel?: CampaignChannel;
     externalId?: string;
-    plannedBudget?: number;
     status?: CampaignStatus;
     startDate?: string;
     endDate?: string;
     notes?: string;
+    cadence?: CampaignCadence;
+    monthlyFee?: number | null;
+    monthlyFeeFrom?: string | null;
   }) {
     await this.findById(id);
 
@@ -199,6 +207,9 @@ export class CampaignsService {
         : undefined,
       endDate: scalars.endDate !== undefined
         ? (scalars.endDate ? new Date(scalars.endDate) : null)
+        : undefined,
+      monthlyFeeFrom: scalars.monthlyFeeFrom !== undefined
+        ? (scalars.monthlyFeeFrom ? dbDate(scalars.monthlyFeeFrom.slice(0, 10)) : null)
         : undefined,
     };
 
@@ -447,6 +458,8 @@ export class CampaignsService {
           source: true,
           via: true,
           campaignId: true,
+          quality: true,
+          qualityReason: true,
           createdAt: true,
           project: { select: { id: true, name: true } },
           unit: { select: { id: true, unitNumber: true, building: { select: { id: true, name: true } } } },
@@ -559,12 +572,15 @@ export class CampaignsService {
             },
           },
         } : true,
-        leads: { select: { id: true, status: true } },
-        leadTags: { select: { lead: { select: { id: true, status: true } } } },
-        sales: { where: { status: 'CLOSED', deletedAt: null }, select: { salePrice: true } },
+        // Main-campaign leads (Lead.campaignId mirrors the main tag) and every tagged lead.
+        leads: { where: { project: { deletedAt: null } }, select: { id: true, status: true, quality: true } },
+        leadTags: { where: { lead: { project: { deletedAt: null } } }, select: { lead: { select: { id: true, campaignId: true } } } },
+        // Closed sales are won; LOI and under-contract sales are pipeline (R11).
+        sales: { where: { status: { in: ['CLOSED', ...OPEN_SALE_STATUSES] }, deletedAt: null }, select: { salePrice: true, status: true } },
+        // Signed leases are won; draft leases are pipeline at first-year rent.
         leases: {
-          where: { status: { in: SIGNED_LEASE_STATUSES }, deletedAt: null },
-          select: { monthlyRent: true, termMonths: true },
+          where: { status: { in: [...SIGNED_LEASE_STATUSES, 'DRAFT'] }, deletedAt: null },
+          select: { monthlyRent: true, termMonths: true, status: true },
         },
         projects: { include: { project: { select: { id: true, name: true } } } },
       },
@@ -574,21 +590,32 @@ export class CampaignsService {
 
     return campaigns.map((c) => {
       const totalSpend = c.spend.reduce((sum, s) => sum + Number(s.amount), 0) + (daySpend.get(c.id) ?? 0);
-      // Main-campaign leads and tagged leads, each lead once.
-      const leadsById = new Map<string, { id: string; status: string }>();
-      for (const l of c.leads ?? []) leadsById.set(l.id, l);
-      for (const t of c.leadTags ?? []) leadsById.set(t.lead.id, t.lead);
-      const leadCount = leadsById.size;
+      // R15: a lead counts for its main campaign; other campaigns it carries show it as
+      // assisted, never added. R10: spam and duplicates leave the count and cost per lead.
+      const main = c.leads ?? [];
+      const isJunk = (q: string | null) => q === 'SPAM' || q === 'DUPLICATE';
+      const counted = main.filter((l) => !isJunk(l.quality));
+      const leadCount = counted.length;
+      const assistedCount = new Set((c.leadTags ?? []).filter((t) => t.lead.campaignId !== c.id).map((t) => t.lead.id)).size;
+      const junkCount = main.length - counted.length;
+      const reviewedCount = main.filter((l) => l.quality).length;
+      const goodCount = main.filter((l) => l.quality === 'GOOD_FIT').length;
       const byStatus: Record<string, number> = {};
       let weightedLeads = 0;
-      for (const l of leadsById.values()) {
+      for (const l of counted) {
         byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
         weightedLeads += LEAD_STAGE_PROBABILITY[l.status] ?? 0;
       }
-      const closedSales = (c.sales ?? []).length;
-      const saleRevenue = (c.sales ?? []).reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0);
-      const signedLeases = (c.leases ?? []).length;
-      const leaseRevenue = (c.leases ?? []).reduce((sum, d) => sum + firstYearRent(d), 0);
+      const closed = (c.sales ?? []).filter((d) => d.status === 'CLOSED');
+      const openSales = (c.sales ?? []).filter((d) => d.status !== 'CLOSED');
+      const signed = (c.leases ?? []).filter((d) => d.status !== 'DRAFT');
+      const draft = (c.leases ?? []).filter((d) => d.status === 'DRAFT');
+      const closedSales = closed.length;
+      const saleRevenue = closed.reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0);
+      const signedLeases = signed.length;
+      const leaseRevenue = signed.reduce((sum, d) => sum + firstYearRent(d), 0);
+      const pipelineValue = openSales.reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0) + draft.reduce((sum, d) => sum + firstYearRent(d), 0);
+      const pipelineDeals = openSales.length + draft.length;
       const convertedCount = closedSales + signedLeases;
       const convertedRevenue = saleRevenue + leaseRevenue;
       return {
@@ -597,9 +624,21 @@ export class CampaignsService {
         channel: c.channel,
         status: c.status,
         projects: c.projects.map((cp) => cp.project),
-        plannedBudget: c.plannedBudget ? Number(c.plannedBudget) : null,
+        cadence: c.cadence,
+        monthlyFee: c.monthlyFee == null ? null : Number(c.monthlyFee),
         totalSpend,
         leadCount,
+        assistedCount,
+        junkCount,
+        reviewedCount,
+        goodCount,
+        qualityRate: reviewedCount > 0 ? goodCount / reviewedCount : null,
+        cpgl: goodCount > 0 && totalSpend > 0 ? totalSpend / goodCount : null,
+        // Open deals at their value, per dollar spent, beside closed return (R11). A deal is
+        // open or closed, never both, so the two never count the same deal.
+        pipelineValue,
+        pipelineDeals,
+        pipelineRoi: totalSpend > 0 && pipelineValue > 0 ? pipelineValue / totalSpend : null,
         byStatus,
         convertedCount,
         convertedRevenue,

@@ -104,6 +104,12 @@ export const NOTIFICATION_TIERS = {
   // FYI: the PRD asks for one in-app notice a day. The agency opens the daily update
   // screen every morning anyway; an email on top would be noise.
   CAMPAIGN_DAY_MISSING: 'FYI',
+  // ACTION: a budget or cap reached 80% or 100%, and someone has to lower bids or raise
+  // the budget in Meta or Google. Each threshold fires once per budget row.
+  CAMPAIGN_BUDGET_ALERT: 'ACTION',
+  // A digest is only worth having as an email, so it takes the emailing tier. Who gets it
+  // at all is opt-in by role (OPT_IN_TYPES), not the tier.
+  CAMPAIGN_WEEKLY_DIGEST: 'ACTION',
   // FYI, deliberately. Every post on every tracked unit reaches the owners, the PMs AND
   // every Founder (client, 2026-10-16). In-app that is a feed; by email it is dozens of
   // messages a day per Founder, which is the "filter the sender" failure above. Anyone who
@@ -259,7 +265,28 @@ export const RECURRING_TYPES = {
   SITE_UPDATE_MENTION: false,
   // RECURRING: dedupeKey `campaign-days:<day>`, so a cron that runs twice raises one notice.
   CAMPAIGN_DAY_MISSING: true,
+  // Event-like: the budget row's alert80At / alert100At stamps are what stop a repeat.
+  CAMPAIGN_BUDGET_ALERT: false,
+  // RECURRING: dedupeKey `campaign-digest:<monday>`, so a second run that morning sends nothing.
+  CAMPAIGN_WEEKLY_DIGEST: true,
 } as const satisfies Record<string, boolean>;
+
+/**
+ * Types a person receives only if they turn them on, except for the listed roles, who get
+ * them unless they turn them off. The Monday ads digest goes to founders and executives by
+ * default; marketing can opt in (PRD R14).
+ */
+export const OPT_IN_TYPES: Partial<Record<NotificationType, readonly string[]>> = {
+  CAMPAIGN_WEEKLY_DIGEST: ['FOUNDER', 'EXECUTIVE'],
+};
+
+/** Whether a person gets an opt-in type, given their stored preference (if any) and roles. */
+export function optedIn(type: NotificationType, enabled: boolean | undefined, roles: string[]): boolean {
+  const byDefault = OPT_IN_TYPES[type];
+  if (!byDefault) return enabled !== false;
+  if (enabled !== undefined) return enabled;
+  return roles.some((r) => byDefault.includes(r));
+}
 
 /** Same exhaustiveness guard as the tiers: a new type must be classified explicitly. */
 type _UnclassifiedRecurrence = Exclude<NotificationType, keyof typeof RECURRING_TYPES>;
@@ -413,8 +440,10 @@ export class NotificationsService {
     projectName?: string;
     /** Stable identity of the condition — required for RECURRING types. See Notification.dedupeKey. */
     dedupeKey?: string;
+    /** Email only: HTML to show in place of `body` (tables in the weekly digest). The in-app row keeps `body`. */
+    emailBodyHtml?: string;
   }) {
-    const { type, title, body, link, dedupeKey } = params;
+    const { type, title, body, link, dedupeKey, emailBodyHtml } = params;
     const userIds = [...new Set(params.userIds ?? [])];
     if (userIds.length === 0) return;
 
@@ -474,7 +503,7 @@ export class NotificationsService {
           from,
           to: user.email,
           subject: title,
-          html: this.buildEmailHtml({ name: user.name, title, body, link, baseUrl }),
+          html: this.buildEmailHtml({ name: user.name, title, body, bodyHtml: emailBodyHtml, link, baseUrl }),
         });
       } catch (err) {
         // The user id, not the address: the id finds the person, and an email address in
@@ -632,7 +661,11 @@ export class NotificationsService {
    * that third state honestly instead of showing a lie as a checkbox.
    */
   async getPreferences(userId: string) {
-    const existing = await this.prisma.notificationPreference.findMany({ where: { userId } });
+    const [existing, user] = await Promise.all([
+      this.prisma.notificationPreference.findMany({ where: { userId } }),
+      this.prisma.user.findUnique({ where: { id: userId }, select: { role: true, roles: true } }),
+    ]);
+    const roles = user ? [user.role, ...(user.roles ?? [])] : [];
     const map = new Map(existing.map((p) => [p.type, p]));
     return ALL_TYPES.map((type) => {
       const pref = map.get(type);
@@ -641,7 +674,7 @@ export class NotificationsService {
       const emailEnabled = pref?.emailEnabled ?? null;
       return {
         type,
-        enabled: pref?.enabled ?? true,
+        enabled: optedIn(type, pref?.enabled, roles),
         tier,
         emailDefault,
         emailEnabled,
@@ -1752,8 +1785,8 @@ export class NotificationsService {
 
   // ---- Email Template ----
 
-  private buildEmailHtml(params: { name: string; title: string; body: string; link?: string; baseUrl: string }) {
-    const { name, title, body, link, baseUrl } = params;
+  private buildEmailHtml(params: { name: string; title: string; body: string; bodyHtml?: string; link?: string; baseUrl: string }) {
+    const { name, title, body, bodyHtml, link, baseUrl } = params;
     const btnHtml = link
       ? `<p style="margin-top:24px"><a href="${baseUrl}${link}" style="display:inline-block;background:#2563EB;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-size:14px;font-weight:600">View in Prime Tracker</a></p>`
       : '';
@@ -1769,7 +1802,7 @@ export class NotificationsService {
     <div style="padding:32px">
       <p style="color:#374151;font-size:14px;margin:0 0 8px">Hi ${name},</p>
       <h2 style="color:#111827;font-size:18px;margin:0 0 16px">${title}</h2>
-      <p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0">${body}</p>
+      ${bodyHtml ?? `<p style="color:#6b7280;font-size:14px;line-height:1.6;margin:0">${body}</p>`}
       ${btnHtml}
     </div>
     <div style="background:#f3f4f6;padding:16px 32px;text-align:center">

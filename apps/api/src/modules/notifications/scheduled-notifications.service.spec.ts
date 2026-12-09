@@ -632,7 +632,8 @@ describe('NotificationsService — severity tiers and emailEnabled', () => {
     // 2026-10-16: +3 for the Site Tracker (UPDATE_POSTED, UNIT_ASSIGNED, BLOCKER_FLAGGED) — 48 -> 51.
     // 2026-10-16: +1 for SITE_UPDATE_MENTION (ST-10, @mentions in site updates) — 51 -> 52.
     // 2026-12-09: +1 for CAMPAIGN_DAY_MISSING (Ads & Campaigns daily numbers) — 52 -> 53.
-    expect(Object.values(NotificationType)).toHaveLength(53);
+    // 2026-12-15: +2 for CAMPAIGN_BUDGET_ALERT and CAMPAIGN_WEEKLY_DIGEST (Ads phase 2) — 53 -> 55.
+    expect(Object.values(NotificationType)).toHaveLength(55);
   });
 
   it('agrees with the client-confirmed tier assignment', () => {

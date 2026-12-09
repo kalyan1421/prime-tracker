@@ -9,7 +9,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { LeasesService } from '../leases/leases.service';
 import { DealEventService } from '../../common/utils/deal-event.service';
-import { LeadSource, LeadActivityType, LeadTagKind, Prisma } from '@prisma/client';
+import { LeadSource, LeadActivityType, LeadQuality, LeadTagKind, Prisma } from '@prisma/client';
 
 /** A lead's full set of tags: every campaign and source, with the main one of each. */
 export type LeadTagSet = {
@@ -173,6 +173,29 @@ export class LeadsService {
   }
 
   /** PUT /leads/:id/tags — replace the whole set. */
+  /**
+   * PUT /leads/:id/quality — sales' verdict on a lead (Ads phase 2, PRD R10): good fit, not a
+   * fit, spam or duplicate, with an optional reason. null clears it. Spam and duplicates
+   * leave the campaign's lead count and cost per lead.
+   */
+  async setQuality(leadId: string, input: { quality: LeadQuality | null; reason?: string | null }, userId: string) {
+    const lead = await this.prisma.lead.findUnique({ where: { id: leadId }, select: { id: true, quality: true, qualityReason: true } });
+    if (!lead) throw new NotFoundException('Lead not found');
+    const reason = input.quality ? (input.reason?.trim() || null) : null;
+    if (reason && reason.length > 300) throw new BadRequestException('Keep the reason under 300 characters');
+    const updated = await this.prisma.lead.update({
+      where: { id: leadId },
+      data: {
+        quality: input.quality,
+        qualityReason: reason,
+        qualityBy: input.quality ? userId : null,
+        qualityAt: input.quality ? new Date() : null,
+      },
+      select: { id: true, quality: true, qualityReason: true, qualityAt: true },
+    });
+    return { ...updated, qualityAt: updated.qualityAt?.toISOString() ?? null, previous: lead.quality };
+  }
+
   async setTags(leadId: string, next: LeadTagSet, userId?: string) {
     await this.findById(leadId);
     await this.prisma.$transaction((tx) => this.writeTagSet(tx, leadId, next, userId));

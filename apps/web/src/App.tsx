@@ -20,6 +20,8 @@ const UnitDetailPage = lazyPage(() => import('./pages/UnitDetailPage'));
 const LeadsPage = lazyPage(() => import('./pages/LeadsPage'));
 const CampaignsPage = lazyPage(() => import('./pages/CampaignsPage'));
 const CampaignDailyUpdatePage = lazyPage(() => import('./pages/CampaignDailyUpdatePage'));
+const CampaignBudgetsPage = lazyPage(() => import('./pages/CampaignBudgetsPage'));
+const CampaignImportPage = lazyPage(() => import('./pages/CampaignImportPage'));
 const VacancyReportPage = lazyPage(() => import('./pages/VacancyReportPage'));
 const BuildingDetailPage = lazyPage(() => import('./pages/BuildingDetailPage'));
 const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
@@ -114,6 +116,8 @@ export default function App() {
         <Route path="leads/dashboard" element={<Navigate to="/leads" replace />} />
         <Route path="campaigns" element={<ProtectedRoute permission="campaign:view"><CampaignsPage /></ProtectedRoute>} />
         <Route path="campaigns/daily" element={<ProtectedRoute permission="campaign:view"><CampaignDailyUpdatePage /></ProtectedRoute>} />
+        <Route path="campaigns/budgets" element={<ProtectedRoute permission="campaign:view"><CampaignBudgetsPage /></ProtectedRoute>} />
+        <Route path="campaigns/import" element={<ProtectedRoute permission="campaign:view"><CampaignImportPage /></ProtectedRoute>} />
         <Route path="reports/vacancy" element={<ProtectedRoute permission="sales:view"><VacancyReportPage /></ProtectedRoute>} />
         {/* Tasks and Receivables were removed (client, 8 Dec 2026): Updates replaces Tasks,
             and Receivables returns as the "Due" view of Deals & Collections. The routes stay

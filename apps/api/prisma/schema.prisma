@@ -280,6 +280,8 @@ model Project {
   members          ProjectMember[]
   clients          Client[]
   campaignProjects CampaignProject[]
+  /// Ads phase 2: campaigns whose spend is shared to this project.
+  campaignTargets  CampaignTarget[]
   brokerRates      BrokerProjectRate[]
   dailyLogs        DailyLog[]
   slipProposals    MilestoneSlipProposal[]
@@ -357,6 +359,8 @@ model Building {
   sales                          Sale[]
   leases                         Lease[]
   leads                          Lead[]
+  /// Ads phase 2: campaigns whose spend is shared to this building.
+  campaignTargets                CampaignTarget[]
   siteVisits                     SiteVisit[]
   loans                          Loan[]
   budgetLines                    BudgetLine[]
@@ -486,6 +490,8 @@ model Unit {
   dailyLogs            DailyLog[]
   clients              Client[]
   leads                Lead[]
+  /// Ads phase 2: campaigns whose spend is shared to this unit.
+  campaignTargets      CampaignTarget[]
   siteVisits           SiteVisit[]
   interiorProjects     InteriorProject[]
   interiorProjectUnits InteriorProjectUnit[]
@@ -1985,29 +1991,29 @@ enum LeadActivityType {
 }
 
 model Lead {
-  id                String     @id @default(cuid())
+  id                String       @id @default(cuid())
   projectId         String
-  project           Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project           Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
   source            LeadSource
   name              String?
   email             String?
   phone             String?
   notes             String?
-  status            String     @default("NEW")
+  status            String       @default("NEW")
   // Polymorphic asset link — a lead can be interested in a specific Unit OR a
   // whole Building (e.g. an enterprise tenant inquiring about Leander Bldg 1).
   // Service layer enforces "at most one of (unitId, buildingId)" — both can be
   // null for project-level leads with no specific asset yet.
   unitId            String?
-  unit              Unit?      @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  unit              Unit?        @relation(fields: [unitId], references: [id], onDelete: SetNull)
   buildingId        String?
-  building          Building?  @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  building          Building?    @relation(fields: [buildingId], references: [id], onDelete: SetNull)
   unitInterest      String?
-  budget            Decimal?   @db.Decimal(14, 2)
+  budget            Decimal?     @db.Decimal(14, 2)
   assignedTo        String?
-  assignedUser      User?      @relation("LeadAssignee", fields: [assignedTo], references: [id])
-  convertedToSaleId String?    @unique
-  convertedToSale   Sale?      @relation(fields: [convertedToSaleId], references: [id])
+  assignedUser      User?        @relation("LeadAssignee", fields: [assignedTo], references: [id])
+  convertedToSaleId String?      @unique
+  convertedToSale   Sale?        @relation(fields: [convertedToSaleId], references: [id])
   // Sprint 2 — Campaign attribution:
   //   campaignId — explicit named-campaign tag (e.g. "Spur Plaza Diwali Launch 2026")
   //   utm*       — raw passthrough from the web form / landing-page URL; preserved
@@ -2015,28 +2021,33 @@ model Lead {
   //                attribution can be reconstructed later if a Campaign is created
   //                retroactively to match the utmCampaign value.
   campaignId        String?
-  campaign          Campaign?  @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaign          Campaign?    @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   utmSource         String?
   utmMedium         String?
   utmCampaign       String?
   utmContent        String?
   // Broker attribution — which broker brought this lead (internal-only).
   brokerId          String?
-  broker            Broker?    @relation(fields: [brokerId], references: [id], onDelete: SetNull)
+  broker            Broker?      @relation(fields: [brokerId], references: [id], onDelete: SetNull)
   // The day we next owe this lead a touch. DATE, not DateTime: a follow-up is a day in
   // the rep's calendar, and storing an instant makes it drift across timezones for no
   // benefit. Overdue is computed (followUpDate < today), never stored, so it cannot go stale.
-  followUpDate      DateTime?  @db.Date
+  followUpDate      DateTime?    @db.Date
   // The ENGAGEMENT SIGNAL that produced this lead — Favorited / Downloaded OM / Viewed
   // listing / Phone / Email lead. Deliberately NOT `source`: source is the portal the lead
   // came from (LOOPNET, CREXI), `via` is what they actually did there, and the two vary
   // independently. Free-text key backed by CustomOption (category="lead_via") so the list
   // stays admin-editable, same pattern as lead_status. Single-value in v1 (client, 2026-09-21).
   via               String?
+  /// Ads phase 2 (R10): sales' verdict on a lead. Spam and duplicates drop out of cost per lead.
+  quality           LeadQuality?
+  qualityReason     String?
+  qualityBy         String?
+  qualityAt         DateTime?
   createdBy         String
-  createdByUser     User       @relation("LeadCreator", fields: [createdBy], references: [id])
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  createdByUser     User         @relation("LeadCreator", fields: [createdBy], references: [id])
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
 
   activities    LeadActivity[]
   comments      LeadComment[]
@@ -2131,6 +2142,7 @@ enum CampaignStatus {
 }
 
 enum CampaignSpendSource {
+  RECURRING // a campaign's monthly fee, added on the 1st (Ads phase 2)
   MANUAL // entered by Marketing/Founder
   META_API // future Meta Marketing API sync
   GOOGLE_API // future Google Ads API sync
@@ -2138,27 +2150,38 @@ enum CampaignSpendSource {
 }
 
 model Campaign {
-  id            String          @id @default(cuid())
-  name          String
-  channel       CampaignChannel
+  id             String          @id @default(cuid())
+  name           String
+  channel        CampaignChannel
   // External platform ID (Meta Ad Set ID, Google Campaign ID) — used by future
   // API sync to match incoming spend entries back to this campaign.
-  externalId    String?
-  // Optional pre-allocated planned budget. Real spend lives in CampaignSpend.
-  plannedBudget Decimal?        @db.Decimal(14, 2)
-  status        CampaignStatus  @default(PLANNED)
-  startDate     DateTime?
-  endDate       DateTime?
-  notes         String?
-  createdBy     String
-  createdByUser User            @relation("CampaignCreator", fields: [createdBy], references: [id])
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  deletedAt     DateTime? // soft-delete preserves attribution history
+  externalId     String?
+  // Deprecated since Ads phase 2 (Dec 2026): the lifetime cap is a MarketingBudget row
+  // (scope CAMPAIGN, month null). The migration copied these values there; nothing reads it.
+  plannedBudget  Decimal?        @db.Decimal(14, 2)
+  /// DAILY campaigns get a row a day and the missing-day reminder. MONTHLY ones (listing
+  /// subscriptions, events, broker fees) have a monthly fee and monthly listing stats instead.
+  cadence        CampaignCadence @default(DAILY)
+  /// Added to the spend ledger on the 1st of every month from monthlyFeeFrom until the campaign ends (R13).
+  monthlyFee     Decimal?        @db.Decimal(12, 2)
+  monthlyFeeFrom DateTime?       @db.Date
+  status         CampaignStatus  @default(PLANNED)
+  startDate      DateTime?
+  endDate        DateTime?
+  notes          String?
+  createdBy      String
+  createdByUser  User            @relation("CampaignCreator", fields: [createdBy], references: [id])
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  deletedAt      DateTime? // soft-delete preserves attribution history
 
   spend    CampaignSpend[]
   // One row per campaign per US Central day (Ads & Campaigns phase 1, 9 Dec 2026).
   days     CampaignDay[]
+  /// How spend is shared across projects, buildings and units, one version per start date (phase 2).
+  splits   CampaignSplit[]
+  /// Monthly listing stats for MONTHLY campaigns (phase 2).
+  months   CampaignMonth[]
   leads    Lead[]
   // Cross-project campaigns (Prime Developers brand campaign) leave this empty;
   // project-specific campaigns populate one row per linked project — a campaign
@@ -2238,6 +2261,11 @@ model CampaignDay {
   note          String?
   source        CampaignDaySource @default(MANUAL)
   importBatchId String?
+  /// Phase 2: put this one day's spend on a single project, building or unit, ignoring the
+  /// split (at most one is set). Plain ids, checked when saved.
+  pinProjectId  String?
+  pinBuildingId String?
+  pinUnitId     String?
   enteredBy     String
   enteredByUser User              @relation("CampaignDayEnterer", fields: [enteredBy], references: [id])
   createdAt     DateTime          @default(now())
@@ -2372,6 +2400,12 @@ enum NotificationType {
   /// Ads & Campaigns — at 10:00 Central, yesterday's numbers are missing for one or more
   /// running campaigns. To everyone who can enter campaign spend; at most one a day.
   CAMPAIGN_DAY_MISSING
+  /// Ads phase 2: spend reached 80% or 100% of a monthly budget or a lifetime cap. Each
+  /// threshold fires once per budget row (alert80At / alert100At).
+  CAMPAIGN_BUDGET_ALERT
+  /// Ads phase 2: Monday 08:00 Central summary of last week's ads. Founders and executives
+  /// by default; anyone who can see campaigns can opt in.
+  CAMPAIGN_WEEKLY_DIGEST
 }
 
 model Notification {
@@ -4162,4 +4196,152 @@ model LeadTag {
 enum LeadTagKind {
   CAMPAIGN
   SOURCE
+}
+
+// ---------------------------------------------------------------------------
+// Ads & Campaigns phase 2 (Dec 2026): splits, budgets, monthly stats, CSV import.
+// ---------------------------------------------------------------------------
+
+enum CampaignCadence {
+  DAILY
+  MONTHLY
+}
+
+enum CampaignSplitMethod {
+  EVEN
+  PERCENT
+  FIXED
+}
+
+enum LeadQuality {
+  GOOD_FIT
+  NOT_A_FIT
+  SPAM
+  DUPLICATE
+}
+
+enum BudgetScope {
+  PORTFOLIO
+  PROJECT
+  BUILDING
+  UNIT
+  CAMPAIGN
+}
+
+/// One version of how a campaign's spend is shared. A change starts a new version from a
+/// date, so days before it keep the old split (PRD R9).
+model CampaignSplit {
+  id            String              @id @default(cuid())
+  campaignId    String
+  campaign      Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime            @db.Date
+  method        CampaignSplitMethod @default(EVEN)
+  createdBy     String
+  createdAt     DateTime            @default(now())
+  targets       CampaignTarget[]
+
+  @@unique([campaignId, effectiveFrom])
+  @@map("campaign_splits")
+}
+
+/// One place a split shares spend to: exactly one of project, building or unit.
+model CampaignTarget {
+  id           String        @id @default(cuid())
+  splitId      String
+  split        CampaignSplit @relation(fields: [splitId], references: [id], onDelete: Cascade)
+  projectId    String?
+  project      Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  buildingId   String?
+  building     Building?     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unitId       String?
+  unit         Unit?         @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  /// PERCENT: this target's share; the rest of 100 is unallocated.
+  pct          Decimal?      @db.Decimal(5, 2)
+  /// FIXED: dollars a month; spend is shared in proportion to these amounts.
+  fixedMonthly Decimal?      @db.Decimal(12, 2)
+
+  @@index([splitId])
+  @@index([projectId])
+  @@index([buildingId])
+  @@index([unitId])
+  @@map("campaign_targets")
+}
+
+/// A marketing budget for one month (month = its 1st) or, with month null, a lifetime cap.
+/// scopeId is the project, building, unit or campaign id, or 'portfolio'. One row per
+/// scope, id and month; partial unique indexes in the migration keep lifetime rows unique.
+model MarketingBudget {
+  id         String      @id @default(cuid())
+  scope      BudgetScope
+  scopeId    String
+  month      DateTime?   @db.Date
+  amount     Decimal     @db.Decimal(14, 2)
+  /// When the 80% and 100% alerts fired; cleared if the amount is raised back above spend.
+  alert80At  DateTime?
+  alert100At DateTime?
+  updatedBy  String
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([scope, scopeId])
+  @@index([month])
+  @@map("marketing_budgets")
+}
+
+/// Monthly listing stats for MONTHLY campaigns (LoopNet listing views and inquiries).
+model CampaignMonth {
+  id         String   @id @default(cuid())
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  month      DateTime @db.Date
+  views      Int?
+  inquiries  Int?
+  note       String?
+  enteredBy  String
+  updatedAt  DateTime @updatedAt
+
+  @@unique([campaignId, month])
+  @@map("campaign_months")
+}
+
+/// One CSV upload of daily rows (R12). Undo restores exactly what it changed.
+model CampaignImportBatch {
+  id              String              @id @default(cuid())
+  fileName        String
+  preset          String?
+  headerSignature String
+  /// Column mapping used, remembered for the next file with the same columns.
+  mapping         Json
+  rowCount        Int
+  created         Int
+  updated         Int
+  unchanged       Int
+  skipped         Int
+  importedBy      String
+  createdAt       DateTime            @default(now())
+  undoneAt        DateTime?
+  undoneBy        String?
+  /// Campaign ids whose empty External ID this import filled in, so undo can clear them.
+  setExternalIds  Json?
+  rows            CampaignImportRow[]
+
+  @@index([headerSignature])
+  @@map("campaign_import_batches")
+}
+
+model CampaignImportRow {
+  id         String              @id @default(cuid())
+  batchId    String
+  batch      CampaignImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  campaignId String
+  date       DateTime            @db.Date
+  /// CREATED or UPDATED
+  action     String
+  /// The day's values before an UPDATE, so undo can put them back.
+  before     Json?
+  /// What the import wrote. Undo leaves a day alone if it was changed since.
+  after      Json?
+
+  @@index([batchId])
+  @@map("campaign_import_rows")
 }

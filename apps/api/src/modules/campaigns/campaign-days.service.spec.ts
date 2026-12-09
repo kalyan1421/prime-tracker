@@ -21,6 +21,10 @@ function stored(over: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+const mockAlloc = {
+  context: jest.fn().mockResolvedValue({ names: new Map(), versions: new Map(), sharesFor: () => [{ place: null, share: 1 }] }),
+};
+
 describe('isExpected', () => {
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
   const T = '2026-12-09';
@@ -56,7 +60,7 @@ describe('CampaignDaysService.save', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CampaignDaysService(mockPrisma, mockAudit as any);
+    service = new CampaignDaysService(mockPrisma, mockAudit as any, mockAlloc as any);
     mockPrisma.campaign.findMany.mockResolvedValue([{ id: 'c1' }]);
     mockPrisma.campaignDay.findMany.mockResolvedValue([]);
     mockPrisma.campaignDay.create.mockImplementation(({ data }: any) => Promise.resolve({ id: 'new', ...data }));
@@ -132,7 +136,7 @@ describe('CampaignDaysService reads', () => {
   let service: CampaignDaysService;
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new CampaignDaysService(mockPrisma, mockAudit as any);
+    service = new CampaignDaysService(mockPrisma, mockAudit as any, mockAlloc as any);
   });
 
   it('refuses a sheet longer than 31 days', async () => {
@@ -192,5 +196,12 @@ describe('CampaignDaysService reads', () => {
       { id: 'c3', name: 'C', status: 'PAUSED', startDate: null, endDate: null, days: [] },
     ]);
     await expect(service.missingFor(yesterday)).resolves.toEqual([{ id: 'c1', name: 'A' }]);
+  });
+});
+
+describe('isExpected and monthly campaigns (phase 2)', () => {
+  it('never expects daily numbers from a MONTHLY campaign', () => {
+    expect(isExpected({ status: 'ACTIVE', cadence: 'MONTHLY', startDate: null, endDate: null }, '2026-12-08', '2026-12-08')).toBe(false);
+    expect(isExpected({ status: 'ACTIVE', cadence: 'DAILY', startDate: null, endDate: null }, '2026-12-08', '2026-12-08')).toBe(true);
   });
 });

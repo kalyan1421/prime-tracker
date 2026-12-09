@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, CardBody, Chip, Input, Spinner, Tab, Tabs, Tooltip, addToast } from '@heroui/react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FiArrowLeft, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
+import { FiArrowLeft, FiChevronLeft, FiChevronRight, FiUploadCloud } from 'react-icons/fi';
 import { useAuthStore } from '../store/authStore';
 import {
-  useCampaignDays, useSaveCampaignDays, type DayValue, type DaysSheetRow, type SaveDayRow,
+  useCampaignDays, useSaveCampaignDays, type DayValue, type DaysSheetRow, type SaveDayRow, type PlaceKind,
 } from '../hooks/useCampaignDays';
 import { addDays, centralToday, daysBetween, fmtDayLong, fmtDayShort, isDay } from '../utils/centralTime';
 import { errMsg } from '../utils/fmt';
@@ -15,17 +15,21 @@ import { errMsg } from '../utils/fmt';
  * campaign per day. The week view catches up several days at once.
  */
 
-type Field = 'spend' | 'impressions' | 'clicks' | 'platformLeads' | 'note';
+type Field = 'spend' | 'impressions' | 'clicks' | 'platformLeads' | 'note' | 'pin';
 type Draft = Partial<Record<Field, string>>;
 const COUNT_FIELDS: Field[] = ['impressions', 'clicks', 'platformLeads'];
 const FIELD_LABEL: Record<Field, string> = {
-  spend: 'Spend', impressions: 'Impressions', clicks: 'Clicks', platformLeads: 'Platform leads', note: 'Note',
+  spend: 'Spend', impressions: 'Impressions', clicks: 'Clicks', platformLeads: 'Platform leads', note: 'Note', pin: 'Spend goes to',
 };
+/** Text fields compare as text; the rest as numbers. */
+const isText = (f: Field) => f === 'note' || f === 'pin';
 
 const cellKey = (campaignId: string, date: string) => `${campaignId}|${date}`;
 
 function savedText(v: DayValue | null | undefined, f: Field): string {
   if (!v) return '';
+  // A pin is held as "kind:id"; '' means the campaign's split.
+  if (f === 'pin') return v.pin ? `${v.pin.kind}:${v.pin.id}` : '';
   const x = v[f];
   if (x == null) return '';
   // Always two decimals, as Ads Manager shows it: "45" read like a count (design audit).
@@ -49,7 +53,7 @@ function cleanNumber(s: string) {
 
 /** An error message for one field, or null. */
 function fieldError(f: Field, raw: string | undefined): string | null {
-  if (raw == null) return null;
+  if (raw == null || f === 'pin') return null;
   if (f === 'note') return raw.length > 500 ? 'Keep the note under 500 characters' : null;
   const s = cleanNumber(raw);
   if (s === '') return f === 'spend' ? 'Enter spend (0 if nothing ran)' : null;
@@ -80,9 +84,9 @@ export default function CampaignDailyUpdatePage() {
       const [cid, day] = k.split('|');
       const saved = rowsById.get(cid)?.days[day] ?? null;
       const changed = (Object.keys(d) as Field[]).some((f) => {
-        const a = f === 'note' ? (d[f] ?? '').trim() : cleanNumber(d[f] ?? '');
+        const a = isText(f) ? (d[f] ?? '').trim() : cleanNumber(d[f] ?? '');
         const b = savedText(saved, f);
-        return f === 'note' ? a !== b : (a === '' ? b !== '' : Number(a) !== Number(b === '' ? NaN : b));
+        return isText(f) ? a !== b : (a === '' ? b !== '' : Number(a) !== Number(b === '' ? NaN : b));
       });
       if (changed) out.push([k, d]);
     }
@@ -141,6 +145,10 @@ export default function CampaignDailyUpdatePage() {
         if (d[f] != null) row[f as 'impressions' | 'clicks' | 'platformLeads'] = cleanNumber(d[f]!) === '' ? null : Number(cleanNumber(d[f]!));
       }
       if (d.note != null) row.note = d.note.trim() === '' ? null : d.note.trim();
+      if (d.pin != null) {
+        const [kind, id] = d.pin.split(':');
+        row.pin = d.pin === '' ? null : { kind: kind as PlaceKind, id };
+      }
       rows.push(row);
     }
     if (invalid) {
@@ -164,14 +172,21 @@ export default function CampaignDailyUpdatePage() {
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-7xl mx-auto pb-24">
-      <div>
-        <Link to="/campaigns" className="text-sm text-blue-700 hover:underline inline-flex items-center gap-1">
-          <FiArrowLeft aria-hidden /> Ads & Campaigns
-        </Link>
-        <h1 className="text-2xl font-semibold text-gray-800 mt-1">{canEdit ? 'Daily update' : 'Daily numbers'}</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Numbers from Meta and Google Ads Manager for one day. Days are US Central time.
-        </p>
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <Link to="/campaigns" className="text-sm text-blue-700 hover:underline inline-flex items-center gap-1">
+            <FiArrowLeft aria-hidden /> Ads & Campaigns
+          </Link>
+          <h1 className="text-2xl font-semibold text-gray-800 mt-1">{canEdit ? 'Daily update' : 'Daily numbers'}</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Numbers from Meta and Google Ads Manager for one day. Days are US Central time.
+          </p>
+        </div>
+        {canEdit && (
+          <Button as={Link} to="/campaigns/import" size="sm" variant="flat" startContent={<FiUploadCloud aria-hidden />}>
+            Import from CSV
+          </Button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -296,9 +311,35 @@ function StatusChip({ r, day, unsaved }: { r: DaysSheetRow; day: string; unsaved
   return <Chip size="sm" variant="flat" className="text-[11px]">Not running</Chip>;
 }
 
+/**
+ * Put one day's spend on a single place instead of the split (Ads phase 2, PRD R9), e.g.
+ * the day an ad ran only for Building 2. Only for campaigns that have a split.
+ */
+function PinSelect({ r, day, props, full }: { r: DaysSheetRow; day: string; props: CellProps; full?: boolean }) {
+  const saved = r.days[day]?.pin ?? null;
+  const options = [...(r.targets ?? [])];
+  if (saved && !options.some((t) => t.kind === saved.kind && t.id === saved.id)) options.push(saved);
+  const value = props.value(r, day, 'pin');
+  if (!props.canEdit) {
+    const shown = options.find((t) => `${t.kind}:${t.id}` === value);
+    return <span className="text-sm text-gray-700">{shown ? shown.label : 'The split'}</span>;
+  }
+  return (
+    <select
+      aria-label={`Where ${r.campaign.name}'s spend on ${fmtDayShort(day)} goes`}
+      value={value}
+      onChange={(e) => props.setField(r.campaign.id, day, 'pin', e.target.value)}
+      className={`${full ? 'w-full' : 'w-32'} rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm focus:outline-2 focus:outline-blue-500`}
+    >
+      <option value="">The split</option>
+      {options.map((t) => <option key={`${t.kind}:${t.id}`} value={`${t.kind}:${t.id}`}>All on {t.label}</option>)}
+    </select>
+  );
+}
+
 function CampaignCell({ r }: { r: DaysSheetRow }) {
   return (
-    <td className="py-2 pl-3 pr-3 sticky left-0 bg-white z-10 min-w-[8rem] sm:min-w-[11rem] max-w-[16rem]">
+    <td className="py-2 pl-3 pr-3 sticky left-0 bg-white z-10 min-w-[8rem] sm:min-w-[9.5rem] max-w-[16rem]">
       <span className="block font-medium text-gray-900 break-words">{r.campaign.name}</span>
       <span className="text-[11px] text-gray-500">
         {r.campaign.channel.replace(/_/g, ' ')}{r.campaign.status !== 'ACTIVE' ? ` · ${r.campaign.status.toLowerCase()}` : ''}
@@ -351,6 +392,12 @@ function DayCards({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
                 </div>
               ))}
             </div>
+            {(r.targets?.length ?? 0) > 0 && (
+              <div>
+                <span className="block text-xs text-gray-500 mb-1" aria-hidden>Spend goes to</span>
+                <PinSelect r={r} day={day} props={props} full />
+              </div>
+            )}
             {props.canEdit ? (
               <div>
                 <span className="block text-xs text-gray-500 mb-1" aria-hidden>Note</span>
@@ -379,6 +426,7 @@ function DayTable({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
 }) {
   const hint = (r: DaysSheetRow, f: 'spend' | 'impressions' | 'clicks' | 'platformLeads') =>
     r.previous && r.previous[f] != null ? String(r.previous[f]) : '';
+  const anySplit = rows.some((r) => (r.targets?.length ?? 0) > 0);
   return (
     <Card shadow="sm">
       <CardBody className="p-0 overflow-x-auto">
@@ -395,6 +443,13 @@ function DayTable({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
                   <span className="underline decoration-dotted cursor-help">Tracker leads</span>
                 </Tooltip>
               </th>
+              {anySplit && (
+                <th className="text-left py-2 pr-3 font-medium">
+                  <Tooltip content="Leave on the split, or put the whole day on one place" delay={300}>
+                    <span className="underline decoration-dotted cursor-help">Spend goes to</span>
+                  </Tooltip>
+                </th>
+              )}
               <th className="text-left py-2 pr-3 font-medium">Note</th>
               <th className="text-left py-2 pr-3 font-medium">Status</th>
             </tr>
@@ -416,6 +471,11 @@ function DayTable({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
                   ))
                 )}
                 <td className="py-2 pr-3 text-right tabular-nums pt-3.5">{r.trackerLeads[day] ?? 0}</td>
+                {anySplit && (
+                  <td className="py-2 pr-3">
+                    {(r.targets?.length ?? 0) > 0 ? <PinSelect r={r} day={day} props={props} /> : <span className="text-gray-500 text-sm">—</span>}
+                  </td>
+                )}
                 <td className="py-2 pr-3">
                   {props.canEdit ? (
                     <input
@@ -425,7 +485,7 @@ function DayTable({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
                       onChange={(e) => props.setField(r.campaign.id, day, 'note', e.target.value)}
                       maxLength={500}
                       placeholder="e.g. new video creative"
-                      className="w-48 rounded-md border border-gray-300 px-2 py-1.5 text-sm placeholder:text-gray-500 focus:outline-2 focus:outline-blue-500"
+                      className={`${anySplit ? 'w-32' : 'w-48'} rounded-md border border-gray-300 px-2 py-1.5 text-sm placeholder:text-gray-500 focus:outline-2 focus:outline-blue-500`}
                     />
                   ) : (
                     <span className="text-gray-700">{props.value(r, day, 'note')}</span>
