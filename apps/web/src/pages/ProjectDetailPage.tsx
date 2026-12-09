@@ -1408,7 +1408,7 @@ function OverviewTab({ project: p }: { project: any }) {
                   <p className="text-lg font-semibold text-blue-700 mt-0.5">{leadsActive}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Converted</p>
+                  <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Won</p>
                   <p className="text-lg font-semibold text-green-700 mt-0.5">{leadsConverted}</p>
                 </div>
                 <div>
@@ -6716,7 +6716,7 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
   const STATUS_LABEL: Record<string, string> = {
     NEW: 'New', CONTACTED: 'Contacted', POTENTIAL: 'Potential', QUALIFIED: 'Qualified',
     SITE_VISIT: 'Site Visit', PROPOSAL_SENT: 'Proposal', NEGOTIATING: 'Negotiating',
-    CONVERTED: 'Converted', LOST: 'Lost', DEAD: 'Dead',
+    CONVERTED: 'Won', LOST: 'Lost', DEAD: 'Dead',
   };
   const STATUS_TEXT: Record<string, string> = {
     NEW: 'text-gray-500', CONTACTED: 'text-blue-600', POTENTIAL: 'text-blue-700',
@@ -7185,7 +7185,7 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
           <ModalHeader>Convert Lead to Sale</ModalHeader>
           <ModalBody>
             <div className="space-y-3">
-              <p className="text-xs text-gray-500">This will create a sale record and mark the lead as Converted.</p>
+              <p className="text-xs text-gray-500">This will create a sale record and mark the lead as Won.</p>
               <Select size="sm" label="Unit *" selectedKeys={convertForm.unitId ? new Set([convertForm.unitId]) : new Set()} onSelectionChange={(k) => setCF('unitId', Array.from(k)[0] as string)}>
                 {((projectUnits as any[]) || []).filter((u: any) => u.status !== 'SOLD').map((u: any) => {
                   const label = `${u.unitNumber}${u.building?.name ? ` — ${u.building.name}` : ''} (${u.status})`;
@@ -8778,7 +8778,7 @@ const ACTION_CFG: Record<string, { label: string; style: string }> = {
   CREATED:   { label: 'Created',   style: 'bg-gray-700 text-white' },
   ADDED:     { label: 'Added',     style: 'bg-gray-700 text-white' },
   COMPLETED: { label: 'Completed', style: 'bg-emerald-500 text-white' },
-  CONVERTED: { label: 'Converted', style: 'bg-emerald-600 text-white' },
+  CONVERTED: { label: 'Won',       style: 'bg-emerald-600 text-white' },
   LOST:      { label: 'Lost',      style: 'bg-red-500 text-white' },
   CLOSED:    { label: 'Closed',    style: 'bg-emerald-600 text-white' },
   JOINED:    { label: 'Joined',    style: 'bg-violet-500 text-white' },
@@ -8829,7 +8829,7 @@ const STATUS_LEGENDS: Record<string, { label: string; style: string }[]> = {
     { label: 'Qualified',     style: 'bg-indigo-100 text-indigo-600' },
     { label: 'Proposal Sent', style: 'bg-violet-100 text-violet-600' },
     { label: 'Negotiating',   style: 'bg-amber-100 text-amber-700' },
-    { label: 'Converted',     style: 'bg-emerald-100 text-emerald-700' },
+    { label: 'Won',           style: 'bg-emerald-100 text-emerald-700' },
     { label: 'Lost',          style: 'bg-red-100 text-red-700' },
     { label: 'Dead',          style: 'bg-red-50 text-red-400' },
   ],

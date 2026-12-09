@@ -4,6 +4,8 @@ import { CampaignsService } from './campaigns.service';
 const mockPrisma: any = {
   campaign: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
   campaignSpend: { findMany: jest.fn() },
+  // Daily-update rows (phase 1): none unless a test says otherwise.
+  campaignDay: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
   lead: { findMany: jest.fn(), count: jest.fn() },
   sale: { findMany: jest.fn(), count: jest.fn() },
   lease: { findMany: jest.fn(), count: jest.fn() },
@@ -261,9 +263,9 @@ describe('CampaignsService', () => {
     });
 
     it('keeps a portfolio-wide campaign in the list', async () => {
-      const portfolioWide = { id: 'c-loopnet', name: 'Loopnet', projects: [] };
-      mockPrisma.campaign.findMany.mockResolvedValue([portfolioWide]);
-      await expect(service.findAll()).resolves.toEqual([portfolioWide]);
+      const portfolioWide = { id: 'c-loopnet', name: 'Loopnet', status: 'PLANNED', startDate: null, endDate: null, projects: [] };
+      mockPrisma.campaign.findMany.mockResolvedValue([{ ...portfolioWide, days: [] }]);
+      await expect(service.findAll()).resolves.toEqual([{ ...portfolioWide, lastDayDate: null, missingYesterday: false }]);
     });
   });
 

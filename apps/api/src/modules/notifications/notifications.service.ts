@@ -101,6 +101,9 @@ export const NOTIFICATION_TIERS = {
   // filter this sender — which would cost them the ACTION alerts too. In-app, where the
   // board already lives, unless someone opts in.
   SITE_UPDATE_STALE: 'FYI',
+  // FYI: the PRD asks for one in-app notice a day. The agency opens the daily update
+  // screen every morning anyway; an email on top would be noise.
+  CAMPAIGN_DAY_MISSING: 'FYI',
   // FYI, deliberately. Every post on every tracked unit reaches the owners, the PMs AND
   // every Founder (client, 2026-10-16). In-app that is a feed; by email it is dozens of
   // messages a day per Founder, which is the "filter the sender" failure above. Anyone who
@@ -254,6 +257,8 @@ export const RECURRING_TYPES = {
   SITE_UNIT_ASSIGNED: false,
   SITE_BLOCKER_FLAGGED: false,
   SITE_UPDATE_MENTION: false,
+  // RECURRING: dedupeKey `campaign-days:<day>`, so a cron that runs twice raises one notice.
+  CAMPAIGN_DAY_MISSING: true,
 } as const satisfies Record<string, boolean>;
 
 /** Same exhaustiveness guard as the tiers: a new type must be classified explicitly. */

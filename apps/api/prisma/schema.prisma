@@ -85,6 +85,7 @@ model User {
   // Sprint 2 — Campaign attribution
   campaignsCreated                  Campaign[]                      @relation("CampaignCreator")
   campaignSpendRecorded             CampaignSpend[]                 @relation("CampaignSpender")
+  campaignDaysEntered               CampaignDay[]                   @relation("CampaignDayEnterer")
   // Interior / Fit-Out + Sale Payments
   interiorProjects                  InteriorProject[]               @relation("InteriorPM")
   snagItems                         SnagItem[]                      @relation("SnagAssignee")
@@ -2156,6 +2157,8 @@ model Campaign {
   deletedAt     DateTime? // soft-delete preserves attribution history
 
   spend    CampaignSpend[]
+  // One row per campaign per US Central day (Ads & Campaigns phase 1, 9 Dec 2026).
+  days     CampaignDay[]
   leads    Lead[]
   // Cross-project campaigns (Prime Developers brand campaign) leave this empty;
   // project-specific campaigns populate one row per linked project — a campaign
@@ -2208,6 +2211,41 @@ model CampaignSpend {
   @@index([spentOn])
   @@index([source])
   @@map("campaign_spend")
+}
+
+enum CampaignDaySource {
+  MANUAL
+  CSV
+  META_API
+  GOOGLE_API
+}
+
+/// A campaign's numbers for one day, entered by Prime's ad agency each morning (later
+/// imported or synced). CampaignSpend stays for one-off and monthly costs; spend totals
+/// add both. `date` is the ad account's day in US Central time.
+model CampaignDay {
+  id            String            @id @default(cuid())
+  campaignId    String
+  campaign      Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  date          DateTime          @db.Date
+  /// 0 is a real answer: "nothing ran that day".
+  spend         Decimal           @db.Decimal(12, 2)
+  impressions   Int?
+  reach         Int?
+  clicks        Int?
+  /// Leads the ad platform reported, to compare with leads entered in the tracker.
+  platformLeads Int?
+  note          String?
+  source        CampaignDaySource @default(MANUAL)
+  importBatchId String?
+  enteredBy     String
+  enteredByUser User              @relation("CampaignDayEnterer", fields: [enteredBy], references: [id])
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@unique([campaignId, date])
+  @@index([date])
+  @@map("campaign_days")
 }
 
 // ---- Notifications ----
@@ -2331,6 +2369,9 @@ enum NotificationType {
   /// it names one person. Its own type, like LEAD_COMMENT_MENTION, so muting site mentions
   /// does not mute the others; same resolveMentions() parser.
   SITE_UPDATE_MENTION
+  /// Ads & Campaigns — at 10:00 Central, yesterday's numbers are missing for one or more
+  /// running campaigns. To everyone who can enter campaign spend; at most one a day.
+  CAMPAIGN_DAY_MISSING
 }
 
 model Notification {

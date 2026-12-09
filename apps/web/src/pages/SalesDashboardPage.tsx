@@ -62,7 +62,7 @@ export default function SalesDashboardPage() {
         <StatCard label="Total Pipeline" value={fmt(d.pipelineTotalValue)} variant="revenue" colorScheme="green" onClick={() => navigate('/reports/sales')} />
         <StatCard label="Closed Sales (All-Time)" value={fmt(d.closedSalesRevenue)} variant="revenue" colorScheme="purple" onClick={() => navigate('/reports/sales')} />
         <StatCard label="Monthly Lease Income" value={fmt(d.monthlyLeaseIncome)} helpText={`${fmt(d.monthlyLeaseIncome * 12)}/yr`} variant="revenue" colorScheme="teal" onClick={() => navigate('/reports/sales')} />
-        <StatCard label="Active Leads" value={String(d.leadStats?.active ?? 0)} helpText={`${d.leadStats?.thisMonthConverted ?? 0} converted this month`} variant="marketing" colorScheme="purple" onClick={() => navigate('/leads')} />
+        <StatCard label="Active Leads" value={String(d.leadStats?.active ?? 0)} helpText={`${d.leadStats?.thisMonthConverted ?? 0} won this month`} variant="marketing" colorScheme="purple" onClick={() => navigate('/leads')} />
       </div>
 
       {/* Zone A2 — Sales & Marketing Financials */}
@@ -136,7 +136,7 @@ export default function SalesDashboardPage() {
             <div className="grid grid-cols-2 gap-3 mb-4">
               <StatCard label="Total Leads" value={String(d.leadStats?.total ?? 0)} variant="marketing" colorScheme="purple" />
               <StatCard label="Active Leads" value={String(d.leadStats?.active ?? 0)} variant="marketing" colorScheme="brand" />
-              <StatCard label="Converted This Month" value={String(d.leadStats?.thisMonthConverted ?? 0)} variant="revenue" colorScheme="green" />
+              <StatCard label="Won This Month" value={String(d.leadStats?.thisMonthConverted ?? 0)} variant="revenue" colorScheme="green" />
               <StatCard label="Under Contract" value={String(inv.underContract ?? 0)} variant="revenue" colorScheme="brand" />
             </div>
           </CardBody>

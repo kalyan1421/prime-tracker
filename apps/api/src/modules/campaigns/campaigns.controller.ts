@@ -3,7 +3,10 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { CampaignsService } from './campaigns.service';
+import { CampaignDaysService } from './campaign-days.service';
+import { CampaignFunnelService } from './campaign-funnel.service';
 import { CreateCampaignDto, UpdateCampaignDto, RecordSpendDto } from './dto/campaign.dto';
+import { SaveCampaignDaysDto } from './dto/campaign-day.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
@@ -20,7 +23,11 @@ import { CampaignChannel, CampaignStatus } from '@prisma/client';
 @UseInterceptors(AuditInterceptor)
 @Controller('campaigns')
 export class CampaignsController {
-  constructor(private service: CampaignsService) {}
+  constructor(
+    private service: CampaignsService,
+    private days: CampaignDaysService,
+    private funnelService: CampaignFunnelService,
+  ) {}
 
   // ---- List + read ----
 
@@ -62,8 +69,44 @@ export class CampaignsController {
   @Get('spend-by-campaign')
   @RequirePermissions('campaign:view')
   @ApiOperation({ summary: 'Total spend per campaign (all campaigns, including $0 spend)' })
-  spendByCampaign(@Query('projectId') projectId?: string) {
-    return this.service.spendByCampaign({ projectId });
+  spendByCampaign(
+    @Query('projectId') projectId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.spendByCampaign({ projectId, from, to });
+  }
+
+  // ---- Daily numbers and the funnel (phase 1, 9 Dec 2026) ----
+  // Static paths, so they sit above the ':id' routes.
+
+  @Get('days')
+  @RequirePermissions('campaign:view')
+  @ApiOperation({ summary: 'Daily numbers per campaign for a range of US Central days (max 31)' })
+  daysSheet(@Query('from') from: string, @Query('to') to: string) {
+    return this.days.sheet(from, to);
+  }
+
+  @Put('days')
+  @RequirePermissions('campaign:spend')
+  @ApiOperation({ summary: 'Save daily numbers: one record per campaign per day, updated in place' })
+  saveDays(@Body() body: SaveCampaignDaysDto, @CurrentUser('sub') userId: string) {
+    return this.days.save(body.rows, userId);
+  }
+
+  @Get('funnel')
+  @RequirePermissions('campaign:view')
+  @ApiOperation({ summary: 'Spend, leads, won, site visits and deals for a range, totalled or grouped' })
+  funnel(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('groupBy') groupBy?: string,
+    @Query('campaignId') campaignId?: string,
+    @Query('projectId') projectId?: string,
+    @Query('buildingId') buildingId?: string,
+    @Query('compare') compare?: string,
+  ) {
+    return this.funnelService.funnel({ from, to, groupBy, campaignId, projectId, buildingId, compare: compare === 'true' });
   }
 
   @Get(':id')
@@ -71,6 +114,14 @@ export class CampaignsController {
   @ApiOperation({ summary: 'Get a single campaign with spend ledger' })
   findOne(@Param('id') id: string) {
     return this.service.findById(id);
+  }
+
+  @Get(':id/daily')
+  @RequirePermissions('campaign:view')
+  @ApiOperation({ summary: "A campaign's last N days (default 30, max 90), oldest first" })
+  daily(@Param('id') id: string, @Query('days') days?: string) {
+    const n = days ? parseInt(days, 10) : 30;
+    return this.days.campaignDaily(id, Number.isFinite(n) ? n : 30);
   }
 
   @Get(':id/leads')
@@ -115,6 +166,13 @@ export class CampaignsController {
   @ApiOperation({ summary: 'List spend entries for a campaign' })
   listSpend(@Param('id') id: string) {
     return this.service.listSpend(id);
+  }
+
+  @Delete(':id/days/:date')
+  @RequirePermissions('campaign:spend')
+  @ApiOperation({ summary: "Remove one day's numbers for a campaign" })
+  removeDay(@Param('id') id: string, @Param('date') date: string, @CurrentUser('sub') userId: string) {
+    return this.days.remove(id, date, userId);
   }
 
   @Post(':id/spend')

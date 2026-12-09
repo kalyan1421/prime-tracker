@@ -1,19 +1,19 @@
 import { useState, useEffect } from 'react';
-import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tooltip as HTooltip } from '@heroui/react';
+import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tab, Tabs, Tooltip as HTooltip } from '@heroui/react';
 import { Modal } from '../components/AppModal';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FiBarChart2, FiPlus, FiEdit2, FiTrash2, FiChevronRight, FiUser, FiCalendar } from 'react-icons/fi';
 import {
-  BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
-} from 'recharts';
-import { FiBarChart2, FiPlus, FiEdit2, FiTrash2, FiChevronRight, FiUser } from 'react-icons/fi';
-import {
-  useCampaigns, useCampaignPerformance, useCampaignSpendByCampaign, useCampaignSpendTrend,
+  useCampaigns, useCampaignPerformance,
   useCreateCampaign, useUpdateCampaign, useDeleteCampaign, useRecordCampaignSpend, useProjects,
   useCampaign, useCampaignLeads, useCustomOptions,
 } from '../hooks/useApi';
-import { LoadingState, ErrorState, StatCard, EmptyState } from '../components/ui';
+import { LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 import { fmt, errMsg, fmtDate, localToday } from '../utils/fmt';
+import CampaignOverview from '../components/campaigns/CampaignOverview';
+import CampaignCharts from '../components/campaigns/CampaignCharts';
+import CampaignDailyTab from '../components/campaigns/CampaignDailyTab';
 
 const CHANNELS = ['META', 'GOOGLE_ADS', 'NEWSPAPER', 'BROKER', 'EMAIL', 'SIGNAGE', 'EVENT', 'OTHER'];
 const STATUSES = ['PLANNED', 'ACTIVE', 'PAUSED', 'COMPLETED'];
@@ -37,6 +37,9 @@ const STATUS_COLOR: Record<string, 'default' | 'primary' | 'success' | 'warning'
   COMPLETED: 'primary',
 };
 
+/** 2.4× — the same return format as the Overview tiles. */
+const times = (n: number) => `${n >= 10 ? n.toFixed(0) : n.toFixed(1)}×`;
+
 export default function CampaignsPage() {
   const { hasPermission } = useAuthStore();
   const canCreate = hasPermission('campaign:create');
@@ -47,11 +50,15 @@ export default function CampaignsPage() {
   const { data: projects } = useProjects();
   // No project filter — always combined across every project (portfolio + project-specific).
   const { data: performance, isLoading: perfLoading } = useCampaignPerformance();
-  const trendQ = useCampaignSpendTrend();
-  const trendSeries: any[] = (trendQ.data as any)?.series ?? [];
-  const trendChannels: string[] = (trendQ.data as any)?.channels ?? [];
   const { data: campaigns } = useCampaigns();
-  const { data: spendByCampaign } = useCampaignSpendByCampaign();
+  // Overview (each role's headline numbers) or Campaigns (the list, charts and spend).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'campaigns' ? 'campaigns' : 'overview';
+  const setTab = (t: string) => {
+    const p = new URLSearchParams(searchParams);
+    if (t === 'campaigns') p.set('tab', 'campaigns'); else p.delete('tab');
+    setSearchParams(p, { replace: true });
+  };
 
   const formModal = useDisclosure();
   const spendModal = useDisclosure();
@@ -66,7 +73,6 @@ export default function CampaignsPage() {
   if (perfLoading) return <LoadingState />;
 
   const perf = (performance as any[]) || [];
-  const byCampaign = (spendByCampaign as any[]) || [];
 
   // KPI rollup across the full performance table.
   const totalSpend = perf.reduce((s, c) => s + c.totalSpend, 0);
@@ -83,6 +89,11 @@ export default function CampaignsPage() {
   const openCreate = () => { setEditTarget(null); formModal.onOpen(); };
   const openEdit = (c: any) => { setEditTarget(campaignsById.get(c.campaignId) ?? null); formModal.onOpen(); };
   const openDelete = (c: any) => { setDeleteTarget(c); deleteModal.onOpen(); };
+  // The overview names a campaign by id; the side panel reads its performance row.
+  const openCampaign = (campaignId: string) => {
+    const row = perf.find((c) => c.campaignId === campaignId);
+    if (row) setOpenRow(row);
+  };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -106,20 +117,44 @@ export default function CampaignsPage() {
           <p className="text-sm text-gray-500 mt-1">Marketing spend, lead attribution, and ROI by campaign — combined across every project.</p>
         </div>
         <div className="flex items-center gap-2">
+          {/* One primary action (design audit, 9 Dec 2026): entering the day's numbers is the
+              agency's daily job; a new campaign is occasional, so it is the quieter button. */}
+          <Button as={Link} to="/campaigns/daily" size="sm" variant={canSpend ? 'solid' : 'flat'} color={canSpend ? 'primary' : 'default'} startContent={<FiCalendar />}>
+            {canSpend ? 'Daily update' : 'Daily numbers'}
+          </Button>
           {canCreate && (
-            <Button size="sm" color="primary" startContent={<FiPlus />} onPress={openCreate}>
+            <Button size="sm" variant="bordered" startContent={<FiPlus />} onPress={openCreate}>
               New Campaign
             </Button>
           )}
         </div>
       </div>
 
-      {/* KPI tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Active campaigns" value={activeCount.toString()} />
-        <StatCard label="Total spend" value={fmt(totalSpend)} />
-        <StatCard label="Leads / conversions" value={`${totalLeads} / ${totalConverted}`} />
-        <StatCard label="Overall ROI" value={overallRoi != null ? `${overallRoi.toFixed(2)}x` : '—'} />
+      <Tabs aria-label="Ads & Campaigns" selectedKey={tab} onSelectionChange={(k) => setTab(String(k))} variant="underlined">
+        <Tab key="overview" title="Overview" />
+        <Tab key="campaigns" title="Campaigns" />
+      </Tabs>
+
+      {tab === 'overview' ? (
+        <CampaignOverview onOpenCampaign={openCampaign} />
+      ) : (
+      <>
+      {/* All-time summary, drawn like the Overview tiles so the two tabs read as one page. It
+          used to say "conversions" for what are deals, and gave no hint it was all-time next to
+          a "This month" overview (design audit, 9 Dec 2026). */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-200 border border-gray-200 rounded-xl overflow-hidden">
+        {[
+          { label: 'Active campaigns', value: activeCount.toString(), sub: 'Running now' },
+          { label: 'Spend', value: fmt(totalSpend), sub: 'All time' },
+          { label: 'Leads / deals', value: `${totalLeads} / ${totalConverted}`, sub: 'All time' },
+          { label: 'Return on spend', value: overallRoi != null ? times(overallRoi) : '—', sub: 'All time' },
+        ].map((t) => (
+          <div key={t.label} className="bg-white px-4 py-3">
+            <span className="block text-xs text-gray-500">{t.label}</span>
+            <span className="block text-2xl font-semibold text-gray-900 tabular-nums mt-1 whitespace-nowrap">{t.value}</span>
+            <span className="block text-xs text-gray-500 mt-1">{t.sub}</span>
+          </div>
+        ))}
       </div>
 
       {/* Performance table */}
@@ -147,7 +182,7 @@ export default function CampaignsPage() {
                   <th className="text-left py-2 pr-3">Status</th>
                   <th className="text-right py-2 pr-3">Spend</th>
                   <th className="text-right py-2 pr-3">Leads</th>
-                  <th className="text-right py-2 pr-3">Converted</th>
+                  <th className="text-right py-2 pr-3">Deals</th>
                   <th className="text-right py-2 pr-3">CPL</th>
                   <th className="text-right py-2 pr-3">CPA</th>
                   <th className="text-right py-2 pr-3">ROI</th>
@@ -161,7 +196,7 @@ export default function CampaignsPage() {
                     className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer"
                     onClick={() => setOpenRow(c)}
                   >
-                    <td className="py-2 pr-3 font-medium text-gray-800">
+                    <td className="py-2 pr-3 font-medium text-gray-800 min-w-[12rem]">
                       {/* A real button so the panel opens from the keyboard too; the row
                           click is a convenience for the mouse. */}
                       <button
@@ -171,6 +206,9 @@ export default function CampaignsPage() {
                       >
                         {c.name}
                       </button>
+                      {campaignsById.get(c.campaignId)?.missingYesterday && (
+                        <Chip size="sm" variant="flat" color="warning" className="text-[11px] mt-1 flex">No update for yesterday</Chip>
+                      )}
                     </td>
                     <td className="py-2 pr-3">
                       {(c.projects as any[])?.length > 0 ? (
@@ -214,7 +252,7 @@ export default function CampaignsPage() {
                     <td className="py-2 pr-3 text-right tabular-nums font-medium">
                       {c.roi != null ? (
                         <span className={c.roi >= 1 ? 'text-emerald-700' : 'text-rose-700'}>
-                          {c.roi.toFixed(2)}x
+                          {times(c.roi)}
                         </span>
                       ) : '—'}
                     </td>
@@ -245,64 +283,9 @@ export default function CampaignsPage() {
         </CardBody>
       </Card>
 
-      {/* Spend by campaign — always includes every campaign, even ones with $0
-          spend so far, so nothing is silently missing from the visualization. */}
-      <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Spend by campaign</p>
-        </CardHeader>
-        <CardBody className="pt-0">
-          {byCampaign.length === 0 ? (
-            <div className="text-sm text-gray-500 text-center py-12">No campaigns yet.</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={Math.max(200, byCampaign.length * 36)}>
-              <BarChart data={byCampaign} layout="vertical" margin={{ top: 8, right: 24, bottom: 0, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 12 }} tickFormatter={(n) => `$${n.toLocaleString()}`} />
-                <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={140} />
-                <Tooltip formatter={(v: number) => fmt(v)} />
-                <Bar dataKey="totalSpend" radius={[0, 4, 4, 0]}>
-                  {byCampaign.map((c: any) => (
-                    <Cell key={c.campaignId} fill={CHANNEL_FILL[c.channel] || '#94a3b8'} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </CardBody>
-      </Card>
-
-      {/* Spend over time, split by channel. The endpoint returned six months of
-          channel-bucketed series and nothing plotted it — "Spend by campaign" above
-          answers who, and this answers when, which is the question a monthly budget
-          conversation actually starts from. */}
-      <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Spend over time</p>
-        </CardHeader>
-        <CardBody className="pt-0">
-          {trendSeries.length === 0 || trendChannels.length === 0 ? (
-            <div className="py-12 text-center text-sm text-gray-500">No spend recorded in the last six months.</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={trendSeries} margin={{ top: 8, right: 24, bottom: 0, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={(n) => `$${n.toLocaleString()}`} />
-                <Tooltip formatter={(v: number) => fmt(v)} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                {trendChannels.map((ch: string) => (
-                  <Bar
-                    key={ch} dataKey={ch} stackId="spend"
-                    fill={CHANNEL_FILL[ch] || '#94a3b8'}
-                    name={ch.replace(/_/g, ' ')}
-                  />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </CardBody>
-      </Card>
+      <CampaignCharts />
+      </>
+      )}
 
       <CampaignLeadsDrawer row={openRow} onClose={() => setOpenRow(null)} />
       <CampaignFormModal isOpen={formModal.isOpen} onClose={() => { formModal.onClose(); setEditTarget(null); }} projects={(projects as any[]) || []} campaign={editTarget} />
@@ -509,6 +492,8 @@ const SALE_STATUS_LABEL: Record<string, string> = {
  */
 function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () => void }) {
   const id: string | undefined = row?.campaignId;
+  const [panelTab, setPanelTab] = useState('leads');
+  useEffect(() => { setPanelTab('leads'); }, [id]);
   const leadsQ = useCampaignLeads(id);
   const detailQ = useCampaign(id ?? '');
   const { data: statusOpts = [] } = useCustomOptions('lead_status');
@@ -538,10 +523,16 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               </div>
             </DrawerHeader>
             <DrawerBody className="py-4 space-y-5">
+              <Tabs aria-label="Campaign panel" variant="underlined" size="sm" selectedKey={panelTab} onSelectionChange={(k) => setPanelTab(String(k))}>
+                <Tab key="leads" title="Leads & deals" />
+                <Tab key="daily" title="Daily" />
+              </Tabs>
+              {panelTab === 'daily' && id ? <CampaignDailyTab campaignId={id} /> : (
+              <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Stat label="Spend" value={fmt(row?.totalSpend ?? 0)} />
                 <Stat label="Leads" value={String(row?.leadCount ?? 0)} />
-                <Stat label="Deals won" value={String(row?.convertedCount ?? 0)} />
+                <Stat label="Deals" value={String(row?.convertedCount ?? 0)} />
                 <Stat label="Revenue" value={fmt(row?.convertedRevenue ?? 0)} />
               </div>
 
@@ -673,11 +664,14 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               </section>
 
               <section>
-                <h3 className="text-sm font-semibold text-gray-800 mb-2">Spend entries</h3>
+                {/* It said "No spend recorded" beside a Spend figure built from daily numbers
+                    (design audit, 9 Dec 2026). This list is only the one-off entries. */}
+                <h3 className="text-sm font-semibold text-gray-800">One-off spend entries</h3>
+                <p className="text-xs text-gray-500 mb-2">Monthly fees, print, events. Day-by-day ad spend is on the Daily tab.</p>
                 {detailQ.isLoading ? (
                   <div className="py-4 flex justify-center"><Spinner size="sm" /></div>
                 ) : spend.length === 0 ? (
-                  <p className="text-sm text-gray-500">No spend recorded.</p>
+                  <p className="text-sm text-gray-500">None yet.</p>
                 ) : (
                   <table className="w-full text-sm">
                     <thead>
@@ -701,6 +695,8 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                   </table>
                 )}
               </section>
+              </>
+              )}
             </DrawerBody>
           </>
         )}
