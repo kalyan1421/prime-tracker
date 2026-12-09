@@ -9,6 +9,7 @@ import { AuditService } from '../../common/utils/audit.service';
 import { UnitStatusEventService } from '../../common/utils/unit-status-event.service';
 import { CommissionInstallmentService } from '../../common/utils/commission-installment.service';
 import { HistoricalDeletionService } from '../../common/utils/historical-deletion.service';
+import { DealEventService } from '../../common/utils/deal-event.service';
 
 @Module({
   controllers: [LeasesController],
@@ -30,6 +31,7 @@ import { HistoricalDeletionService } from '../../common/utils/historical-deletio
     CommissionInstallmentService,
     HistoricalDeletionService,
     LeaseImportService,
+    DealEventService,
   ],
   exports: [
     LeasesService,
@@ -39,6 +41,7 @@ import { HistoricalDeletionService } from '../../common/utils/historical-deletio
     CommissionInstallmentService,
     HistoricalDeletionService,
     LeaseImportService,
+    DealEventService,
   ],
 })
 export class LeasesModule {}

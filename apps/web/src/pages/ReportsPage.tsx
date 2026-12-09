@@ -7,7 +7,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
 import { usePortfolioReport, useSalesReport, useRevenueReport, useDebtReport, useProjects, useInteriorReport } from '../hooks/useApi';
-import { fmt, fmtDate } from '../utils/fmt';
+import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
@@ -24,13 +24,13 @@ function PortfolioTab({ filterProject }: { filterProject?: string }) {
   return (
     <div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Investment" value={fmt(d.kpis.totalInvestment)} colorScheme="brand" variant="construction" />
+        <StatCard label="Total Investment" value={fmt(d.kpis.totalInvestment)} helpText={d.kpis.totalExpenses > 0 ? `Budgets ${fmt(d.kpis.totalBudget ?? 0)} + ${fmt(d.kpis.totalExpenses)} spent on built projects` : 'Each project\'s approved budget, or its budget lines'} colorScheme="brand" variant="construction" />
         <StatCard label="Total Revenue" value={fmt(d.kpis.totalRevenue)} colorScheme="green" variant="revenue" />
         <StatCard
           label="Overall ROI"
-          value={`${d.kpis.overallROI}%`}
-          trend={d.kpis.overallROI >= 0 ? 'increase' : 'decrease'}
-          colorScheme={d.kpis.overallROI >= 0 ? 'green' : 'red'}
+          value={d.kpis.overallROI == null ? '—' : `${d.kpis.overallROI}%`}
+          trend={d.kpis.overallROI == null ? undefined : d.kpis.overallROI >= 0 ? 'increase' : 'decrease'}
+          colorScheme={d.kpis.overallROI == null ? 'gray' : d.kpis.overallROI >= 0 ? 'green' : 'red'}
         />
         <StatCard label="Closed Sales" value={fmt(d.kpis.closedSalesRevenue)} helpText={`Rent: ${fmt(d.kpis.annualRentRevenue)}/yr`} colorScheme="purple" variant="revenue" />
       </div>
@@ -43,7 +43,7 @@ function PortfolioTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={chartData}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -78,10 +78,13 @@ function PortfolioTab({ filterProject }: { filterProject?: string }) {
                   <tr key={p.projectId} className="border-b border-gray-50">
                     <td className="py-2 px-2 font-medium">{p.projectName}</td>
                     <td className="py-2 px-2"><StatusBadge status={p.phase} /></td>
-                    <td className="py-2 px-2 text-right">{fmt(p.budget)}</td>
-                    <td className="py-2 px-2 text-right">{fmt(p.actuals)}</td>
-                    <td className={`py-2 px-2 text-right ${p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                      {fmt(p.variance)}
+                    {/* Already built: no budget or variance; what it cost is its expenses. */}
+                    <td className="py-2 px-2 text-right">{p.alreadyBuilt ? <span className="text-gray-500">—</span> : fmt(p.budget)}</td>
+                    <td className="py-2 px-2 text-right">
+                      {p.alreadyBuilt ? <>{fmt(p.expenses)}<div className="text-[11px] text-gray-500">expenses, already built</div></> : fmt(p.actuals)}
+                    </td>
+                    <td className={`py-2 px-2 text-right ${p.alreadyBuilt ? 'text-gray-500' : p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                      {p.alreadyBuilt ? '—' : fmt(p.variance)}
                     </td>
                     <td className="py-2 px-2 text-right">{p.soldUnits}</td>
                     <td className="py-2 px-2 text-right">{p.leasedUnits}</td>
@@ -126,7 +129,7 @@ function SalesTab({ filterProject }: { filterProject?: string }) {
               <BarChart data={d.dealsByStage}>
                 <XAxis dataKey="stage" fontSize={11} />
                 <YAxis yAxisId="left" allowDecimals={false} />
-                <YAxis yAxisId="right" orientation="right" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis yAxisId="right" orientation="right" tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number, name: string) => name === 'value' ? fmt(v) : v} />
                 <Legend />
                 <Bar yAxisId="left" dataKey="count" fill="#3182CE" name="Count" radius={[4, 4, 0, 0]} />
@@ -143,7 +146,7 @@ function SalesTab({ filterProject }: { filterProject?: string }) {
           <CardBody>
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={d.salesByProject} layout="vertical">
-                <XAxis type="number" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <XAxis type="number" tickFormatter={fmtAxisMoney} />
                 <YAxis dataKey="name" type="category" fontSize={11} width={100} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Bar dataKey="value" fill="#805AD5" name="Sales Value" radius={[0, 4, 4, 0]} />
@@ -221,7 +224,7 @@ function RevenueTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={d.revenueByProject}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="rentalIncome" fill="#38A169" name="Rental Income" stackId="a" />
@@ -300,7 +303,7 @@ function DebtTab({ filterProject }: { filterProject?: string }) {
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={d.byLoanType}>
               <XAxis dataKey="type" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="totalPrincipal" fill="#3182CE" name="Principal" radius={[4, 4, 0, 0]} />
@@ -394,6 +397,10 @@ const REPORT_TAB_TITLES: Record<string, string> = {
   sales: 'Sales Report',
   revenue: 'Revenue & Leasing',
   debt: 'Debt & Financing',
+  // Missing until the UI audit (8 Dec 2026). With no title HeroUI falls back to the tab's
+  // children, so the whole fit-out report — charts and all — rendered inside the tab
+  // strip, beside the other tab names.
+  interior: 'Fit-Out',
 };
 
 /**
@@ -470,7 +477,7 @@ function InteriorTab({ projectId }: { projectId?: string }) {
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={d.chartData}>
                 <XAxis dataKey="name" fontSize={11} />
-                <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="Committed" fill="#3182CE" radius={[4, 4, 0, 0]} />
@@ -646,7 +653,7 @@ export default function ReportsPage() {
       <div ref={printRef}>
         <Tabs color="primary" variant="underlined" classNames={{ tabList: "overflow-x-auto scrollbar-none flex-nowrap" }}>
           {visibleTabs.map((key) => (
-            <Tab key={key} title={REPORT_TAB_TITLES[key]}>
+            <Tab key={key} title={REPORT_TAB_TITLES[key] ?? key}>
               {renderTab(key)}
             </Tab>
           ))}

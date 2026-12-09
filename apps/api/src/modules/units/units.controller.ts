@@ -5,6 +5,7 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { UnitsService } from './units.service';
 import { UnitHistoryService } from './unit-history.service';
+import { UnitTimelineService } from './unit-timeline.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ProjectAccessGuard } from '../../common/access/project-access.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -26,6 +27,7 @@ export class UnitsController {
   constructor(
     private service: UnitsService,
     private history: UnitHistoryService,
+    private timeline: UnitTimelineService,
   ) {}
 
   @Get('lease-income')
@@ -90,6 +92,21 @@ export class UnitsController {
   })
   getHistory(@Param('id') id: string, @CurrentUser('permissions') permissions?: string[]) {
     return this.history.getHistory(id, permissions ?? []);
+  }
+
+  @Get(':id/timeline')
+  @RequirePermissions('unit:view')
+  @ApiOperation({
+    summary: 'One thread for the unit: leads, visits, deal stages, payments, site updates, notes, Updates posts, files',
+    description: 'Each source is included only when the viewer holds the permission its own endpoint requires.',
+  })
+  getTimeline(
+    @Param('id') id: string,
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('role') role: string,
+    @CurrentUser('permissions') permissions?: string[],
+  ) {
+    return this.timeline.getTimeline(id, { userId, role, permissions: permissions ?? [] });
   }
 
   @Post()

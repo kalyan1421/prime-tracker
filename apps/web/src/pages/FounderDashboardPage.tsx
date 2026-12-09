@@ -12,6 +12,7 @@ import { SiteVisitAttentionCard } from '../components/SiteVisitAttentionCard';
 import { useAuthStore } from '../store/authStore';
 import { CommentChip, type CommentType } from '../components/CommentChip';
 import { ExceptionFeed } from '../components/ExceptionFeed';
+import { builtExpensesNote } from '../utils/budget';
 
 const COMMENT_TYPE_COLORS: Record<string, string> = {
   MARKETING: 'bg-purple-100 text-purple-700',
@@ -58,6 +59,22 @@ export default function FounderDashboardPage() {
   const d = data as any;
   const budgetUtilPct = d.totalBudget > 0 ? ((d.totalActuals / d.totalBudget) * 100).toFixed(1) : '0';
   const variancePct = d.totalBudget > 0 ? ((d.totalBudget - d.totalActuals) / d.totalBudget * 100).toFixed(1) : '0';
+  // Spend past the budget used to read "-688.2% remaining" (UI audit, 8 Dec 2026), and
+  // no budget read "0% remaining". Say which case it is instead.
+  const budgetHelp =
+    !(d.totalBudget > 0) ? 'No budget set'
+    : d.totalActuals > d.totalBudget ? `${((d.totalActuals - d.totalBudget) / d.totalBudget * 100).toFixed(1)}% over budget`
+    : `${variancePct}% remaining`;
+  // Available units with no asking price add $0, so the card showed "$0" beside units that
+  // are plainly for sale. Count them so the card can say the price is missing.
+  const availableUnitCount: number = (d.unsoldByProjectBuilding || []).reduce(
+    (s: number, p: any) => s + (p.totalAvailableCount ?? 0), 0,
+  );
+  const unpricedUnitCount: number = (d.unsoldByProjectBuilding || []).reduce(
+    (s: number, p: any) => s + (p.totalAvailableUnpricedCount ?? 0), 0,
+  );
+  const unsoldValueMissing = availableUnitCount > 0 && !(d.projectedUnsoldValue > 0);
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   const phaseData = Object.entries(d.projectsByPhase || {}).map(([name, value]) => ({
     name: name.replace(/_/g, ' '),
@@ -83,7 +100,7 @@ export default function FounderDashboardPage() {
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-4 sm:mb-6">
         <StatCard label="Total Projects" value={String(d.totalProjects)} helpText={`${d.activeProjects} active`} variant="neutral" colorScheme="gray" onClick={() => navigate('/projects')} />
         <StatCard label="Active Projects" value={String(d.activeProjects)} variant="neutral" colorScheme="brand" onClick={() => navigate('/projects')} />
-        <StatCard label="Budget Utilization" value={`${budgetUtilPct}%`} helpText={`${variancePct}% remaining`} variant="construction" colorScheme="orange" onClick={() => navigate('/reports/founder')} />
+        <StatCard label="Budget Utilization" value={d.totalBudget > 0 ? `${budgetUtilPct}%` : '—'} helpText={budgetHelp} variant="construction" colorScheme="orange" onClick={() => navigate('/reports/founder')} />
         <StatCard label="Net Monthly Cash Flow" value={fmt(d.netMonthlyIncome)} helpText={d.netMonthlyIncome >= 0 ? 'Positive NOI' : 'Negative NOI'} trend={d.netMonthlyIncome >= 0 ? 'increase' : 'decrease'} variant="revenue" colorScheme={d.netMonthlyIncome >= 0 ? 'green' : 'red'} onClick={() => navigate('/cashflow')} />
         <StatCard label="Loan Book Total" value={fmt(d.loanBook?.totalPrincipal)} helpText={`${fmt(d.loanBook?.totalMonthlyPayment)}/mo`} variant="construction" colorScheme="brand" onClick={() => navigate('/reports/founder')} />
       </div>
@@ -97,12 +114,12 @@ export default function FounderDashboardPage() {
           </CardHeader>
           <CardBody className="pt-0">
             <div className="grid grid-cols-2 gap-3">
-              <StatCard label="Total Budget" value={fmt(d.totalBudget)} variant="construction" colorScheme="brand" />
-              <StatCard label="Total Actuals" value={fmt(d.totalActuals)} helpText={`${budgetUtilPct}% spent`} variant="construction" colorScheme="orange" />
+              <StatCard label="Total Budget" value={fmt(d.totalBudget)} helpText={builtExpensesNote(d.totalExpenses, fmt)} variant="construction" colorScheme="brand" />
+              <StatCard label="Total Actuals" value={fmt(d.totalActuals)} helpText={d.totalBudget > 0 ? `${budgetUtilPct}% of budget spent` : 'No budget set'} variant="construction" colorScheme="orange" />
               <StatCard
                 label="Budget Variance"
                 value={fmt(d.budgetVariance)}
-                helpText={`${variancePct}% remaining`}
+                helpText={budgetHelp}
                 trend={d.budgetVariance >= 0 ? 'increase' : 'decrease'}
                 colorScheme={d.budgetVariance >= 0 ? 'green' : 'red'}
                 variant="construction"
@@ -120,7 +137,20 @@ export default function FounderDashboardPage() {
           <CardBody className="pt-0">
             <div className="grid grid-cols-2 gap-3">
               <StatCard label="Closed Sales (All-Time)" value={fmt(d.closedSalesRevenue)} variant="revenue" colorScheme="green" />
-              <StatCard label="Projected Unsold Value" value={fmt(d.projectedUnsoldValue)} helpText="available units" variant="revenue" colorScheme="brand" />
+              <StatCard
+                label="Projected Unsold Value"
+                value={unsoldValueMissing ? 'No price set' : fmt(d.projectedUnsoldValue)}
+                helpText={
+                  unsoldValueMissing
+                    ? `${plural(availableUnitCount, 'available unit')} without an asking price`
+                    : unpricedUnitCount > 0
+                      // A partial total otherwise reads as the value of every available unit.
+                      ? `${plural(availableUnitCount, 'available unit')} · ${unpricedUnitCount} not priced`
+                      : plural(availableUnitCount, 'available unit')
+                }
+                variant="revenue"
+                colorScheme="brand"
+              />
               <StatCard label="Under Contract Value" value={fmt(d.underContractValue)} variant="revenue" colorScheme="orange" />
               <StatCard label="Monthly Lease Income" value={fmt(d.totalMonthlyLeaseIncome)} helpText={`${fmt((d.totalMonthlyLeaseIncome ?? 0) * 12)}/yr`} variant="revenue" colorScheme="teal" />
             </div>

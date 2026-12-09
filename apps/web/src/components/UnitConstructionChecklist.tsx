@@ -13,8 +13,9 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Button, Chip, Input, Select, SelectItem, Tooltip, Textarea, addToast,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiPlus, FiTrash2, FiZap, FiCamera, FiX, FiMessageSquare, FiChevronUp, FiChevronDown, FiUser,
 } from 'react-icons/fi';

@@ -90,6 +90,7 @@ function makeService() {
     mockObligations as any, mockAudit as any,
     mockInvoices as any, mockStatusEvents as any, mockCommissionInstallments as any,
     mockHistoricalDeletions as any,
+    { recordLeaseSigned: jest.fn() } as any,
   );
 }
 

@@ -14,8 +14,9 @@
 
 import { useState } from 'react';
 import {
-  Button, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Textarea, addToast,
+  Button, Input, ModalContent, ModalHeader, ModalBody, ModalFooter, Textarea, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiArchive } from 'react-icons/fi';
 import { useBackfillTenancy } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

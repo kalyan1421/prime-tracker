@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import {
   Card, CardBody, CardHeader, Tabs, Tab, Button, Select, SelectItem,
   Chip, Avatar, Spinner, Input, Switch, Textarea,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import { FiUsers, FiLink, FiFileText, FiRefreshCw, FiCheck, FiX, FiPlus, FiEdit2, FiTrash2, FiSearch, FiShield, FiMinus, FiEye, FiEyeOff, FiSliders, FiLock, FiChevronUp, FiChevronDown } from 'react-icons/fi';
 import {
   useUsers, useUpdateUserRole, useUpdateUserRoles, useToggleUserActive, useCreateUser, useUpdateUser, useDeleteUser,
-  useSetUserPassword,
+  useSetUserPassword, useUpdateAccessGrants,
   useAuditLog, useAuditFilterOptions, useQBStatus, useQBSync,
   useRoleCounts, useRoleDefinitions,
   useCustomOptions, useCreateCustomOption, useUpdateCustomOption, useDeleteCustomOption,
@@ -146,6 +147,73 @@ function MultiRolePicker({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+interface AccessGrantDef { key: string; label: string; description: string; permissions: string[] }
+
+/**
+ * Per-person extra access, on top of roles. Grants come from the API (the web app cannot
+ * import @prime-tracker/shared), together with each role's permissions so a grant the
+ * person's roles already cover shows as included rather than as a dead switch.
+ *
+ * A grant only adds permissions. Unlike giving someone the Marketing role, it never limits
+ * them to their member projects.
+ */
+function AccessGrantsEditor({ user, roles, onSaved }: { user: any; roles: string[]; onSaved: (grants: string[]) => void }) {
+  const { data: defs } = useRoleDefinitions();
+  const updateGrants = useUpdateAccessGrants();
+  const grants: AccessGrantDef[] = (defs as any)?.accessGrants ?? [];
+  if (!grants.length) return null;
+
+  const rolePerms = new Set<string>(
+    ((defs as any)?.roles ?? [])
+      .filter((r: any) => roles.includes(r.role))
+      .flatMap((r: any) => r.permissions as string[]),
+  );
+  const current: string[] = user.accessGrants ?? [];
+
+  const toggle = async (key: string, on: boolean) => {
+    const next = on ? [...current, key] : current.filter((g) => g !== key);
+    try {
+      await updateGrants.mutateAsync({ id: user.id, grants: next });
+      onSaved(next);
+      addToast({ title: on ? 'Access added' : 'Access removed', color: 'success' });
+    } catch (err: any) {
+      addToast({ title: err?.response?.data?.message || 'Failed to update access', color: 'danger' });
+    }
+  };
+
+  return (
+    <div>
+      <p className="text-xs font-semibold text-gray-500 uppercase mb-2">Extra access</p>
+      <div className="flex flex-col gap-2">
+        {grants.map((g) => {
+          const fromRole = g.permissions.every((p) => rolePerms.has(p));
+          const on = current.includes(g.key);
+          return (
+            <div key={g.key} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm text-gray-800">{g.label}</p>
+                <p className="text-[11px] text-gray-500 leading-snug">
+                  {fromRole && !on ? 'Already included in their role' : g.description}
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                aria-label={g.label}
+                isSelected={on || fromRole}
+                isDisabled={(fromRole && !on) || updateGrants.isPending}
+                onValueChange={(v) => toggle(g.key, v)}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-gray-500 mt-2">
+        Adds access for this person only. Doesn't change which projects they can see.
+      </p>
     </div>
   );
 }
@@ -357,7 +425,7 @@ function UsersPanel() {
                           <span className="font-medium truncate max-w-[140px]">{u.name}</span>
                         </div>
                       </td>
-                      <td className="py-2 px-2 text-gray-600 text-xs truncate max-w-[180px]">{u.email}</td>
+                      <td className="py-2 px-2 text-gray-600 text-xs truncate max-w-[240px]" title={u.email}>{u.email}</td>
                       <td className="py-2 px-2">
                         <div className="flex flex-wrap gap-1">
                           {(u.roles?.length ? u.roles : [u.role]).map((r: string) => (
@@ -445,7 +513,7 @@ function UsersPanel() {
                 />
                 <div className="text-center">
                   <p className="font-semibold text-gray-800">{selectedUser.name}</p>
-                  <p className="text-xs text-gray-500">{selectedUser.email}</p>
+                  <p className="text-xs text-gray-500 break-all">{selectedUser.email}</p>
                 </div>
                 <div className="flex flex-wrap gap-1 justify-center">
                   {(pendingRoles.length ? pendingRoles : [selectedUser.role]).map((r: string) => (
@@ -485,6 +553,12 @@ function UsersPanel() {
                   Click to toggle · First selected = primary role
                 </p>
               </div>
+
+              <AccessGrantsEditor
+                user={selectedUser}
+                roles={selectedUser.roles?.length ? selectedUser.roles : [selectedUser.role]}
+                onSaved={(grants) => setSelectedUser((u: any) => ({ ...u, accessGrants: grants }))}
+              />
 
               {/* Status toggle */}
               <div className="flex items-center justify-between">

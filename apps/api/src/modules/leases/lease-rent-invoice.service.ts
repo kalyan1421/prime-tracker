@@ -401,7 +401,7 @@ export interface RecordRentPaymentInput {
 }
 
 /** Minimal lease shape the generator needs. */
-type LeaseForInvoicing = {
+export type LeaseForInvoicing = {
   id: string;
   leaseStart: Date;
   /** Rent commencement. Null falls back to leaseStart. */
@@ -518,6 +518,23 @@ export class LeaseRentInvoiceService {
       }
     }
     return { asOf: through, leasesProcessed: leases.length, invoicesCreated, leaseIds };
+  }
+
+  /**
+   * The months a lease WILL bill up to `through`, computed and never written.
+   *
+   * Feeds the not-yet-billed months in Deals & Collections (December plan, phase 5).
+   * Same maths and the same rent-start and holdover rules as generation, so a projected
+   * month shows the figure the ledger will hold once the cron bills it. Callers decide
+   * which leases are worth projecting: this does not apply the sold-unit or end-of-tenancy
+   * caps, which need the database.
+   */
+  previewSchedule(
+    lease: LeaseForInvoicing,
+    periods: InvoicePeriodInput[],
+    through: Date,
+  ): ComputedRentInvoice[] {
+    return computeRentInvoiceSchedule(this.toScheduleInput(lease, periods, through));
   }
 
   // ─────── Collection ───────

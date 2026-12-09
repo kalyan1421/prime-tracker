@@ -102,3 +102,74 @@ describe('UpdateBoardService — links on create and update', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
+
+describe('UpdateBoardService — filing a finished update on its unit (December plan, phase 4)', () => {
+  const base = {
+    id: 'post-1', createdById: 'author', pinned: false, restricted: false, unitId: 'unit-1',
+    filedToUnitAt: null as Date | null, assignments: [{ userId: 'tagged' }], attachments: [], deletedAt: null,
+  };
+  let prisma: any;
+  let service: UpdateBoardService;
+  let post: typeof base;
+
+  beforeEach(() => {
+    post = { ...base };
+    prisma = {
+      updateBoardPost: {
+        findMany: jest.fn(async () => []),
+        findUnique: jest.fn(async () => post),
+        update: jest.fn(async ({ data }: any) => ({ ...post, ...data })),
+      },
+      updateBoardComment: { create: jest.fn(async ({ data }: any) => ({ id: 'c1', ...data })) },
+    };
+    service = new UpdateBoardService(prisma, { signedUrl: jest.fn() } as any, {} as any);
+    jest.spyOn(service as any, 'notifyMentions').mockResolvedValue(undefined);
+  });
+
+  it('keeps filed updates off the board unless they are asked for', async () => {
+    await service.findAll({}, { userId: 'u', role: 'SALES' });
+    expect(prisma.updateBoardPost.findMany.mock.calls[0][0].where.filedToUnitAt).toBeNull();
+    await service.findAll({ filed: 'only' }, { userId: 'u', role: 'SALES' });
+    expect(prisma.updateBoardPost.findMany.mock.calls[1][0].where.filedToUnitAt).toEqual({ not: null });
+    await service.findAll({ filed: 'include' }, { userId: 'u', role: 'SALES' });
+    expect(prisma.updateBoardPost.findMany.mock.calls[2][0].where).not.toHaveProperty('filedToUnitAt');
+  });
+
+  it('lets someone tagged on it file it, and records who did', async () => {
+    await service.fileToUnit('post-1', true, 'tagged', 'SALES');
+    expect(prisma.updateBoardPost.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ filedToUnitById: 'tagged', filedToUnitAt: expect.any(Date) }),
+    }));
+  });
+
+  it('refuses someone not involved in it, and an update with no unit', async () => {
+    await expect(service.fileToUnit('post-1', true, 'bystander', 'SALES')).rejects.toThrow('Only the author');
+    post.unitId = null as any;
+    await expect(service.fileToUnit('post-1', true, 'author', 'SALES')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('brings a filed thread back to the board as open work when someone replies', async () => {
+    post.filedToUnitAt = new Date('2026-12-01');
+    (post as any).status = 'DONE';
+    const res = await service.addComment('post-1', 'tagged', 'SALES', 'The buyer wants the deposit back');
+    expect(res.reopened).toBe(true);
+    expect(prisma.updateBoardPost.update).toHaveBeenCalledWith({
+      where: { id: 'post-1' }, data: { filedToUnitAt: null, filedToUnitById: null, status: 'TODO' },
+    });
+  });
+
+  it('keeps the status of a filed thread that was still open', async () => {
+    post.filedToUnitAt = new Date('2026-12-01');
+    (post as any).status = 'IN_PROGRESS';
+    await service.addComment('post-1', 'tagged', 'SALES', 'Any news?');
+    expect(prisma.updateBoardPost.update).toHaveBeenCalledWith({
+      where: { id: 'post-1' }, data: { filedToUnitAt: null, filedToUnitById: null },
+    });
+  });
+
+  it('leaves an unfiled thread alone on a reply', async () => {
+    const res = await service.addComment('post-1', 'tagged', 'SALES', 'Done');
+    expect(res.reopened).toBe(false);
+    expect(prisma.updateBoardPost.update).not.toHaveBeenCalled();
+  });
+});

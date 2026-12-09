@@ -1,7 +1,8 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { SalePaymentTrigger } from '@prisma/client';
+import type { SalePaymentStatus, SalePaymentTrigger } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { parsePastDate } from '../../common/utils/past-date';
 import { EventBus } from '../../common/events/event-bus.service';
 import type { ProjectIdFilter } from '../../common/access/project-access.service';
 
@@ -10,7 +11,9 @@ import type { ProjectIdFilter } from '../../common/access/project-access.service
  *
  * Owns:
  *   - The installment schedule under a sale (CRUD + templates).
- *   - Partial-payment logging (paidAmount vs amount → PARTIALLY_PAID / PAID).
+ *   - Payment receipts: each payment received is its own row with the day it arrived, the
+ *     method and the reference (December plan, phase 3). paidAmount is kept equal to the
+ *     sum of an installment's receipts and drives PARTIALLY_PAID / PAID as before.
  *   - Milestone-completion automation: stamps effectiveDueDate + flips SCHEDULED→DUE.
  *   - Interior-handover automation: flips the ON_HANDOVER (TI) installment to DUE.
  *   - The Finance "upcoming receivables" view (feeds the cashflow forecast).
@@ -27,7 +30,13 @@ export class SalePaymentsService {
     return this.prisma.salePayment.findMany({
       where: { saleId },
       orderBy: { sequence: 'asc' },
-      include: { milestone: { select: { id: true, title: true, status: true, dueDate: true } } },
+      include: {
+        milestone: { select: { id: true, title: true, status: true, dueDate: true } },
+        receipts: {
+          orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+          include: { recordedBy: { select: { id: true, name: true } } },
+        },
+      },
     });
   }
 
@@ -201,16 +210,23 @@ export class SalePaymentsService {
   async seedCustomInstallments(
     saleId: string,
     rows: { label: string; amount: number; dueDate?: string; received?: boolean }[],
+    userId?: string,
   ) {
     const sale = await this.getSale(saleId);
     if ((await this.prisma.salePayment.count({ where: { saleId } })) > 0) {
       throw new BadRequestException('Sale already has a payment schedule; clear it first');
     }
     const now = new Date();
+    // A row marked received was paid on its own date when one was given (that is the
+    // date the person typed next to it), otherwise today. It used to be today always.
+    const receivedOn = (r: { dueDate?: string }) => (r.dueDate ? new Date(r.dueDate) : now);
     const data = rows.map((r, i) => ({
       saleId, label: r.label, sequence: i, trigger: 'FIXED_DATE' as SalePaymentTrigger, amount: r.amount,
       dueDate: r.dueDate ? new Date(r.dueDate) : null,
-      ...(r.received ? { paidAmount: r.amount, paidAt: now, status: 'PAID' as const } : {}),
+      ...(r.received ? {
+        paidAmount: r.amount, paidAt: receivedOn(r), status: 'PAID' as const,
+        receipts: { create: [{ saleId, amount: r.amount, paidAt: receivedOn(r), recordedById: userId ?? null }] },
+      } : {}),
     }));
     const covered = Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100);
     const remainder = Math.round(Number(sale.salePrice ?? 0) * 100) - covered;
@@ -273,8 +289,16 @@ export class SalePaymentsService {
 
   // ─────── Payment logging (partial-aware) ───────
 
-  async logPayment(id: string, payAmount: number) {
+  /**
+   * Record one payment received against an installment: a receipt with the day it arrived
+   * (back-dating allowed, never the future), the method and the reference. paidAmount
+   * moves by the amount and the status follows; once the installment is covered, paidAt
+   * is the day of the latest receipt, which is the day it became fully paid.
+   */
+  async logPayment(id: string, input: LogPaymentInput, userId?: string) {
+    const payAmount = input.amount;
     if (!(payAmount > 0)) throw new BadRequestException('Payment amount must be positive');
+    const paidAt = parsePaidAt(input.paidAt);
 
     // Money math is done in Prisma.Decimal (not JS floats), inside a transaction with
     // optimistic concurrency, so two concurrent logs can't lose an update or overpay.
@@ -302,13 +326,27 @@ export class SalePaymentsService {
       }
       const fullyPaid = newPaid.greaterThanOrEqualTo(total);
 
+      await tx.salePaymentReceipt.create({
+        data: {
+          salePaymentId: id,
+          saleId: payment.saleId,
+          amount: payAmount,
+          paidAt,
+          method: input.method ?? null,
+          reference: input.reference?.trim() || null,
+          notes: input.notes?.trim() || null,
+          recordedById: userId ?? null,
+        },
+      });
+      const settledOn = fullyPaid ? await this.latestReceiptDate(tx, id) : null;
+
       // Guard on the paidAmount we read: if another payment landed first, count=0 → retry.
       const res = await tx.salePayment.updateMany({
         where: { id, paidAmount: payment.paidAmount },
         data: {
           paidAmount: newPaid,
           status: fullyPaid ? 'PAID' : 'PARTIALLY_PAID',
-          paidAt: fullyPaid ? new Date() : null,
+          paidAt: settledOn,
         },
       });
       if (res.count === 0) {
@@ -319,6 +357,57 @@ export class SalePaymentsService {
 
     this.bus.emit({ type: 'salePayment.paid', salePaymentId: id, saleId: result!.saleId, amount: payAmount });
     return result;
+  }
+
+  /**
+   * Take back a receipt logged by mistake (wrong installment, wrong amount). The
+   * installment's paidAmount and status are rebuilt from the receipts that remain. Refused
+   * on a cancelled sale: what was collected there is what the refund ledger settled
+   * against, and moving it now would unbalance that record.
+   */
+  async removeReceipt(receiptId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const receipt = await tx.salePaymentReceipt.findUnique({
+        where: { id: receiptId },
+        include: { sale: { select: { status: true } } },
+      });
+      if (!receipt) throw new NotFoundException('Payment not found');
+      if (receipt.sale.status === 'CANCELLED') {
+        throw new BadRequestException(
+          'This sale was cancelled; its collected payments are part of the cancellation record and cannot be removed',
+        );
+      }
+      await tx.salePaymentReceipt.delete({ where: { id: receiptId } });
+      const payment = await tx.salePayment.findUniqueOrThrow({ where: { id: receipt.salePaymentId } });
+      const agg = await tx.salePaymentReceipt.aggregate({
+        where: { salePaymentId: payment.id },
+        _sum: { amount: true },
+      });
+      const paid = new Prisma.Decimal(agg._sum.amount ?? 0);
+      const fullyPaid = paid.greaterThanOrEqualTo(payment.amount);
+      let status: SalePaymentStatus;
+      if (payment.status === 'WAIVED') status = 'WAIVED';
+      else if (fullyPaid) status = 'PAID';
+      else if (paid.greaterThan(0)) status = 'PARTIALLY_PAID';
+      else status = unpaidStatus(payment);
+      return tx.salePayment.update({
+        where: { id: payment.id },
+        data: {
+          paidAmount: paid,
+          status,
+          paidAt: fullyPaid ? await this.latestReceiptDate(tx, payment.id) : null,
+        },
+      });
+    });
+  }
+
+  private async latestReceiptDate(tx: Prisma.TransactionClient, salePaymentId: string): Promise<Date | null> {
+    const last = await tx.salePaymentReceipt.findFirst({
+      where: { salePaymentId },
+      orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
+      select: { paidAt: true },
+    });
+    return last?.paidAt ?? null;
   }
 
   // ─────── Automation (called by event handlers) ───────
@@ -491,3 +580,31 @@ export const PAYMENT_TEMPLATES = {
     { label: 'Handover', percentOfPrice: 30, trigger: 'ON_HANDOVER' as SalePaymentTrigger },
   ],
 } as const;
+
+/** One payment received, as POST /sales/payments/:paymentId/log takes it. */
+export interface LogPaymentInput {
+  amount: number;
+  /** The day the money arrived. Defaults to now; may be earlier, never later than today. */
+  paidAt?: string;
+  method?: string;
+  reference?: string;
+  notes?: string;
+}
+
+/** A payment date as the client sends it; see parsePastDate. Left out means now. */
+export function parsePaidAt(value?: string): Date {
+  if (!value) return new Date();
+  return parsePastDate(value, 'A payment received cannot be dated in the future');
+}
+
+/**
+ * What an installment with nothing paid against it is, from its dates: overdue once its
+ * due date has passed, due once a milestone or handover has stamped one, otherwise still
+ * scheduled. The same reading the daily payments check applies.
+ */
+function unpaidStatus(p: { dueDate: Date | null; effectiveDueDate: Date | null }): SalePaymentStatus {
+  const due = p.effectiveDueDate ?? p.dueDate;
+  if (due && due < new Date()) return 'OVERDUE';
+  if (p.effectiveDueDate) return 'DUE';
+  return 'SCHEDULED';
+}

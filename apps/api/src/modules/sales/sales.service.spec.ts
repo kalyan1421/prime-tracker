@@ -109,6 +109,9 @@ const mockAudit = { log: jest.fn().mockResolvedValue(undefined) };
 // leases spec: the delete-gate tests below assert against mockPrisma.historicalRecordDeletion.
 const mockHistoricalDeletions = new HistoricalDeletionService(mockPrisma as any);
 
+// Stage history (phase 3) is covered by deal-event.service.spec; here it only has to exist.
+const mockDealEvents = { recordSaleChange: jest.fn() };
+
 function makeService() {
   return new SalesService(
     mockPrisma as any,
@@ -119,6 +122,7 @@ function makeService() {
     mockCommissionInstallments as any,
     mockHistoricalDeletions as any,
     mockAudit as any,
+    mockDealEvents as any,
   );
 }
 
@@ -694,6 +698,31 @@ describe('SalesService — broker commission on close', () => {
 
     expect(mockPrisma.sale.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 30000 }) }),
+    );
+  });
+
+  it("uses the broker's rate at this property before their default rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale());
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.broker.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ projectRates: { where: { projectId: 'pr1' }, select: { ratePct: true } } }),
+    }));
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 30000 }) }),
+    );
+  });
+
+  it("lets the sale's own % win over the broker's property rate", async () => {
+    mockPrisma.sale.findUnique.mockResolvedValue(brokerSale({ brokerCommissionPct: 1 }));
+    mockPrisma.broker.findUnique.mockResolvedValue({ commissionRate: 2, commissionFlat: null, projectRates: [{ ratePct: 3 }] });
+
+    await service.update('s1', { status: 'CLOSED' } as any);
+
+    expect(mockPrisma.sale.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ brokerCommissionAmt: 10000 }) }),
     );
   });
 

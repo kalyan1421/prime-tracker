@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Card, CardBody, CardHeader, Button, Chip, Textarea, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast } from '@heroui/react';
+import { Card, CardBody, CardHeader, Button, Chip, Textarea, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiEye, FiCheck, FiX, FiClock, FiAlertTriangle, FiCalendar, FiRotateCcw } from 'react-icons/fi';
 import { useSiteVisitAttention, useDecideSiteVisit } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

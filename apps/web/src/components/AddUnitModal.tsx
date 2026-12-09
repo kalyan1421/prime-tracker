@@ -15,9 +15,10 @@
  */
 import React, { useEffect, useState } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Button, Input, Select, SelectItem, Switch, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { useCreateUnit, useCustomOptions } from '../hooks/useApi';
 
 const EMPTY = {

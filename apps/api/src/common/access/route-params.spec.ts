@@ -31,6 +31,13 @@ const EXEMPT: Record<string, string> = {
   // These two list the broker's deals, and BrokersService narrows them to member projects.
   'BrokersController.getSalesByBroker:id': 'portfolio-wide broker; service scopes the deals',
   'BrokersController.leasesByBroker:id': 'portfolio-wide broker; service scopes the deals',
+  'BrokersController.brokerDeals:id': 'portfolio-wide broker; service scopes the deals',
+  // The broker beside a resolved ':projectId', ':saleId' or ':leaseId' (or body.projectId).
+  'BrokersController.setRate:id': 'portfolio-wide broker, beside the resolved :projectId',
+  'BrokersController.removeRate:id': 'portfolio-wide broker, beside the resolved :projectId',
+  'BrokersController.tag:id': 'portfolio-wide broker; body.projectId is resolved, service checks units sit in it',
+  'BrokersController.setSaleCommission:id': 'portfolio-wide broker, beside the resolved :saleId',
+  'BrokersController.setLeaseCommission:id': 'portfolio-wide broker, beside the resolved :leaseId',
   // Editing/deleting a comment is author-only (or Founder/Super Admin, who are unscoped).
   'CommentsController.updateUnit:id': 'author-only',
   'CommentsController.updateProject:id': 'author-only',

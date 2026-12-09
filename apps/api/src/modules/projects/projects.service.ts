@@ -10,6 +10,7 @@ import {
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { invoiceVisibility } from '../documents/documents.service';
+import { projectBudgetFigures } from '../budgets/project-budget';
 
 /**
  * Lead statuses that are NOT "open". Mirrors LeadsService's own definition
@@ -406,6 +407,16 @@ export class ProjectsService {
   }
 
   /**
+   * Mark a project as already built, or not. A built project has no budget: its spend is
+   * reported as Expenses and it drops out of budget-used figures (see projectBudgetFigures).
+   * The approved budget and budget lines are kept, so unmarking restores the old figures.
+   */
+  async setAlreadyBuilt(id: string, alreadyBuilt: boolean) {
+    await this.findById(id);
+    return this.prisma.project.update({ where: { id }, data: { alreadyBuilt } });
+  }
+
+  /**
    * Archive — reversible. Hides the project from every list, dashboard, and single-record
    * read (findById now 404s on `deletedAt`), but keeps every row: buildings, units,
    * financials, sales, leases, everything. Restorable via `restore()`.
@@ -593,6 +604,7 @@ export class ProjectsService {
 
     let totalBudget = 0;
     let totalActuals = 0;
+    let totalExpenses = 0;
     let totalInteriorActuals = 0;
     let totalCommitted = 0;
     let totalMonthlyLeaseIncome = 0;
@@ -618,13 +630,18 @@ export class ProjectsService {
     }
 
     for (const p of projects) {
-      const budgetSum = p.budgetLines.reduce(
+      const linesSum = p.budgetLines.reduce(
         (sum, b) => sum + Number(b.revisedAmt ?? b.baselineAmt),
         0,
       );
-      const actualSum = p.actuals
-        .filter((a) => a.interiorProjectId === null)
-        .reduce((sum, a) => sum + Number(a.amount), 0);
+      // Approved budget first; a built project's spend is an expense (projectBudgetFigures).
+      const { budget: budgetSum, budgetActuals: actualSum, expenses } = projectBudgetFigures(
+        p,
+        linesSum,
+        p.actuals
+          .filter((a) => a.interiorProjectId === null)
+          .reduce((sum, a) => sum + Number(a.amount), 0),
+      );
       const interiorSum = p.actuals
         .filter((a) => a.interiorProjectId !== null)
         .reduce((sum, a) => sum + Number(a.amount), 0);
@@ -635,6 +652,7 @@ export class ProjectsService {
 
       totalBudget += budgetSum;
       totalActuals += actualSum;
+      totalExpenses += expenses;
       totalInteriorActuals += interiorSum;
       totalCommitted += commitSum;
 
@@ -742,6 +760,8 @@ export class ProjectsService {
       ? {
           totalBudget,
           totalActuals,
+          /** Spend on projects marked already built — expenses, never part of totalActuals/budgetVariance. */
+          totalExpenses,
           /** Isolated fit-out spend — a separate line, never part of totalActuals/budgetVariance. */
           totalInteriorActuals,
           totalCommitted,

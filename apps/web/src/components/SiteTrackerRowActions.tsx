@@ -22,8 +22,9 @@
 import { useState } from 'react';
 import {
   Button, Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, Tooltip,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiMoreHorizontal } from 'react-icons/fi';
 import { useClearUnitChecklist, useUntrackUnit, useWatchUnit } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';

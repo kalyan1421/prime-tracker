@@ -6,13 +6,14 @@
  *   TotalBudgetBanner      shown while none is set — everywhere a fit-out appears
  *   SetTotalBudgetModal    add / change / remove it
  *   TotalBudgetCard        the total beside what the estimate, POs and bills have done to it
- *   BudgetStatusChip       "No budget" / "Over budget" for list rows
+ *   BudgetStatusChip       "No total budget" / "… over budget" for list rows
  *
  * Every figure is computed on the server (interior-budget.ts → totalBudgetPosition); this
  * only lays it out.
  */
 import { useEffect, useState } from 'react';
-import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Chip, useDisclosure, addToast } from '@heroui/react';
+import { Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Chip, useDisclosure, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle, FiEdit2 } from 'react-icons/fi';
 import { useUpdateInterior } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';
@@ -155,12 +156,27 @@ export function TotalBudgetBanner({ project, compact = false }: {
   );
 }
 
-/** "No budget" / "Over budget" for a list row; nothing when the row is fine. */
+// Which figure went over, worst first. A bare "Over budget" on a fit-out with $0 committed
+// and $0 billed read as money already overspent, when it was the draft estimate
+// (audit, 9 Dec 2026).
+const OVER_LABEL: [alert: string, label: string][] = [
+  ['ACTUAL_OVER', 'Bills over budget'],
+  ['COMMITTED_OVER', 'POs over budget'],
+  ['ESTIMATE_OVER', 'Estimate over budget'],
+];
+
+/** "No total budget" / "… over budget" for a list row; nothing when the row is fine. */
 export function BudgetStatusChip({ row }: {
   row: { hasTotalBudget?: boolean; status?: string | null; costing?: { budgetAlerts?: string[] } | null };
 }) {
-  if (isBudgetMissing(row)) return <Chip size="sm" variant="flat" color="warning">No budget</Chip>;
-  if (row.costing?.budgetAlerts?.length) return <Chip size="sm" variant="flat" color="danger">Over budget</Chip>;
+  // "No total budget", not "No budget": the row's Budget column can still show the
+  // contract value, and "No budget" beside "$3,500,000" read as a contradiction.
+  if (isBudgetMissing(row)) return <Chip size="sm" variant="flat" color="warning">No total budget</Chip>;
+  const alerts = row.costing?.budgetAlerts ?? [];
+  if (alerts.length) {
+    const label = OVER_LABEL.find(([a]) => alerts.includes(a))?.[1] ?? 'Over budget';
+    return <Chip size="sm" variant="flat" color="danger">{label}</Chip>;
+  }
   return null;
 }
 

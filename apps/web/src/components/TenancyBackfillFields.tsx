@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import { Input, Select, SelectItem, addToast } from '@heroui/react';
 import { FiAlertTriangle } from 'react-icons/fi';
-import { fmt } from '../utils/fmt';
+import { fmt, localToday } from '../utils/fmt';
 
 // Must match TERMINATION_REASONS in leases.service.ts. Only the endings that make sense
 // for a record being entered after the fact — RENEWED/RELOCATED describe a continuing
@@ -97,7 +97,7 @@ export function useTenancyBackfillState(leaseStart: string, monthlyRent: string)
     [leaseStart, terminationDate],
   );
   const rent = Number(monthlyRent) || 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   const endsInFuture = !!terminationDate && terminationDate > today;
 
   const reset = () => {

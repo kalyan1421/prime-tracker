@@ -332,7 +332,8 @@ export class TasksService {
                 body: task.title,
                 // 'board' is the slug in ProjectDetailPage's TAB_MAP. Getting this wrong
                 // produces a notification whose link lands on a blank tab.
-                link: `/projects/${task.projectId}/${task.kind === 'CONSTRUCTION' ? 'board' : 'tasks'}`,
+                // The Tasks tab is gone (8 Dec 2026); a plain task opens its project instead.
+                link: task.kind === 'CONSTRUCTION' ? `/projects/${task.projectId}/board` : `/projects/${task.projectId}`,
             });
             await this.prisma.taskAssignment.updateMany({
                 where: { taskId, userId: { in: fresh.map((f) => f.userId) } },
@@ -553,7 +554,8 @@ export class TasksService {
                 type: 'COMMENT_MENTION' as any,
                 title: `${author?.name || 'Someone'} mentioned you on ${task.title}`,
                 body: content.slice(0, 240),
-                link: `/projects/${task.projectId}/${task.kind === 'CONSTRUCTION' ? 'board' : 'tasks'}`,
+                // The Tasks tab is gone (8 Dec 2026); a plain task opens its project instead.
+                link: task.kind === 'CONSTRUCTION' ? `/projects/${task.projectId}/board` : `/projects/${task.projectId}`,
             });
         } catch (err) {
             this.logger.warn(`Task mention notification failed: ${err}`);

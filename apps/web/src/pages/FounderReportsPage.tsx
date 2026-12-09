@@ -1,14 +1,16 @@
 import { useRef, useState } from 'react';
 import { useReactToPrint } from 'react-to-print';
-import { Card, CardHeader, CardBody, Tabs, Tab, Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Switch, Textarea, useDisclosure, addToast } from '@heroui/react';
+import { Card, CardHeader, CardBody, Tabs, Tab, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Switch, Textarea, useDisclosure, addToast } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, AreaChart, Area, CartesianGrid,
 } from 'recharts';
 import { FiPlus, FiTrash2, FiDownload } from 'react-icons/fi';
 import { usePortfolioReport, useDebtReport, useSalesReport, useRevenueReport, useUnitSalesReport, useProjects, useCashFlowForecast, useCreateCashFlowEntry, useDeleteCashFlowEntry } from '../hooks/useApi';
-import { fmt, fmtDate, errMsg } from '../utils/fmt';
+import { fmt, fmtDate, errMsg, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
+import { builtExpensesNote } from '../utils/budget';
 
 function PortfolioPLTab() {
   const { data, isLoading, error } = usePortfolioReport();
@@ -20,7 +22,7 @@ function PortfolioPLTab() {
   return (
     <div>
       <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Investment" value={fmt(d.kpis.totalInvestment)} colorScheme="brand" variant="construction" />
+        <StatCard label="Total Investment" value={fmt(d.kpis.totalInvestment)} helpText={d.kpis.totalExpenses > 0 ? `Budgets ${fmt(d.kpis.totalBudget ?? 0)} + ${fmt(d.kpis.totalExpenses)} spent on built projects` : 'Each project\'s approved budget, or its budget lines'} colorScheme="brand" variant="construction" />
         <StatCard label="Total Revenue" value={fmt(d.kpis.totalRevenue)} colorScheme="green" variant="revenue" />
         <StatCard
           label="Overall ROI"
@@ -41,7 +43,7 @@ function PortfolioPLTab() {
               {/* toFixed(2), not (1) — on this chart's small dollar range (well under $1M
                   per project), 1-decimal rounding collapsed distinct auto-generated ticks
                   into duplicate "$0.1M" labels. */}
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(2)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -72,10 +74,13 @@ function PortfolioPLTab() {
                   <tr key={p.projectId} className="border-b border-gray-50">
                     <td className="py-2 px-2 font-medium">{p.projectName}</td>
                     <td className="py-2 px-2"><StatusBadge status={p.phase} /></td>
-                    <td className="py-2 px-2 text-right">{fmt(p.budget)}</td>
-                    <td className="py-2 px-2 text-right">{fmt(p.actuals)}</td>
-                    <td className={`py-2 px-2 text-right ${p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                      {fmt(p.variance)}
+                    {/* Already built: no budget or variance; what it cost is its expenses. */}
+                    <td className="py-2 px-2 text-right">{p.alreadyBuilt ? <span className="text-gray-500">—</span> : fmt(p.budget)}</td>
+                    <td className="py-2 px-2 text-right">
+                      {p.alreadyBuilt ? <>{fmt(p.expenses)}<div className="text-[11px] text-gray-500">expenses, already built</div></> : fmt(p.actuals)}
+                    </td>
+                    <td className={`py-2 px-2 text-right ${p.alreadyBuilt ? 'text-gray-500' : p.variance >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                      {p.alreadyBuilt ? '—' : fmt(p.variance)}
                     </td>
                     <td className="py-2 px-2 text-center">{p.occupancy}%</td>
                   </tr>
@@ -112,7 +117,7 @@ function DebtFinancingTab() {
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={d.byLoanType}>
               <XAxis dataKey="type" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="totalPrincipal" fill="#3182CE" name="Principal" radius={[4, 4, 0, 0]} />
@@ -203,12 +208,14 @@ function ConstructionCostTab() {
   return (
     <div>
       <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Investment" value={fmt(d.kpis.totalInvestment)} colorScheme="brand" variant="construction" />
+        {/* Budget against spend on it. Built projects' spend is an expense and sits in
+            Total Investment above, not here (client, 8 Dec 2026). */}
+        <StatCard label="Total Budget" value={fmt(d.kpis.totalBudget ?? 0)} helpText={builtExpensesNote(d.kpis.totalExpenses, fmt)} colorScheme="brand" variant="construction" />
         <StatCard label="Total Actuals" value={fmt(d.kpis.totalActuals ?? 0)} colorScheme="orange" variant="construction" />
         <StatCard
           label="Variance"
-          value={fmt((d.kpis.totalInvestment ?? 0) - (d.kpis.totalActuals ?? 0))}
-          colorScheme={((d.kpis.totalInvestment ?? 0) - (d.kpis.totalActuals ?? 0)) >= 0 ? 'green' : 'red'}
+          value={fmt((d.kpis.totalBudget ?? 0) - (d.kpis.totalActuals ?? 0))}
+          colorScheme={((d.kpis.totalBudget ?? 0) - (d.kpis.totalActuals ?? 0)) >= 0 ? 'green' : 'red'}
           variant="construction"
         />
         <StatCard label="Projects" value={String((d.projectComparison || []).length)} colorScheme="gray" variant="neutral" />
@@ -224,7 +231,7 @@ function ConstructionCostTab() {
               {/* toFixed(2), not (1) — on this chart's small dollar range (well under $1M
                   per project), 1-decimal rounding collapsed distinct auto-generated ticks
                   into duplicate "$0.1M" labels. */}
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(2)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="budget" fill="#3182CE" name="Budget" radius={[4, 4, 0, 0]} />
@@ -260,7 +267,7 @@ function RevenueCashFlowTab() {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={d.revenueByProject}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="rentalIncome" fill="#38A169" name="Rental Income" stackId="a" />
@@ -360,7 +367,7 @@ function UnitSalesReportTab() {
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={d.chartData}>
                 <XAxis dataKey="name" fontSize={11} />
-                <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="Sold" fill="#38A169" stackId="a" />

@@ -26,9 +26,10 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Button, Chip, Input, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  Button, Chip, Input, ModalContent, ModalHeader, ModalBody, ModalFooter,
   Progress, Select, SelectItem, Textarea, Tooltip, useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import {
   FiArrowDownLeft, FiArrowUpRight, FiChevronDown, FiChevronRight, FiPlus,
   FiEdit2, FiTrash2, FiSlash, FiCalendar, FiAlertTriangle, FiCornerUpLeft,
@@ -42,7 +43,7 @@ import {
   useRecordObligationPayment,
   useDeleteObligationPayment,
 } from '../hooks/useApi';
-import { errMsg, fmt, fmtDate } from '../utils/fmt';
+import { errMsg, fmt, fmtDate, localToday } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState } from './ui';
 import { FormError } from './FormError';
 
@@ -146,7 +147,7 @@ const PAYMENT_METHODS = ['WIRE', 'CHECK', 'ACH', 'CASH', 'ADJUSTMENT'];
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 
-const todayInput = () => new Date().toISOString().slice(0, 10);
+const todayInput = () => localToday();
 
 function toDateInput(iso?: string | null): string {
   if (!iso) return '';

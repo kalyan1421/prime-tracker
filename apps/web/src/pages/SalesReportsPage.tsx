@@ -8,7 +8,7 @@ import {
 } from 'recharts';
 import api from '../lib/api';
 import { useSalesReport, useRevenueReport, useLeads, useProjects, useUnitSalesReport, useBrokerReport, useBrokerSales, useMarkBrokerCommissionPaid } from '../hooks/useApi';
-import { fmt, fmtDate } from '../utils/fmt';
+import { fmt, fmtDate, fmtAxisMoney } from '../utils/fmt';
 import { StatCard, StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
@@ -37,7 +37,7 @@ function SalesPerformanceTab() {
               <BarChart data={d.dealsByStage}>
                 <XAxis dataKey="stage" fontSize={11} />
                 <YAxis yAxisId="left" allowDecimals={false} />
-                <YAxis yAxisId="right" orientation="right" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis yAxisId="right" orientation="right" tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number, name: string) => name === 'value' ? fmt(v) : v} />
                 <Legend />
                 <Bar yAxisId="left" dataKey="count" fill="#3182CE" name="Count" radius={[4, 4, 0, 0]} />
@@ -53,7 +53,7 @@ function SalesPerformanceTab() {
           <CardBody>
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={d.salesByProject} layout="vertical">
-                <XAxis type="number" tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <XAxis type="number" tickFormatter={fmtAxisMoney} />
                 <YAxis dataKey="name" type="category" fontSize={11} width={100} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Bar dataKey="value" fill="#805AD5" name="Sales Value" radius={[0, 4, 4, 0]} />
@@ -240,7 +240,7 @@ function RevenueProjectionTab() {
           <ResponsiveContainer width="100%" height={280}>
             <BarChart data={r.revenueByProject || []}>
               <XAxis dataKey="name" fontSize={11} />
-              <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Legend />
               <Bar dataKey="rentalIncome" fill="#38A169" name="Rental Income" stackId="a" />
@@ -451,7 +451,7 @@ function UnitSalesReportTab() {
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={d.chartData}>
                 <XAxis dataKey="name" fontSize={11} />
-                <YAxis tickFormatter={(v: number) => `$${(v / 1e6).toFixed(1)}M`} />
+                <YAxis tickFormatter={fmtAxisMoney} />
                 <Tooltip formatter={(v: number) => fmt(v)} />
                 <Legend />
                 <Bar dataKey="Sold" fill="#38A169" stackId="a" />

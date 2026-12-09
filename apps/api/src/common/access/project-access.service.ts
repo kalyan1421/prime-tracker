@@ -70,6 +70,19 @@ const ENTITY_RESOLVERS: Record<string, Resolver> = {
   salePayment: async (p, id) =>
     (await p.salePayment.findUnique({ where: { id }, select: { sale: { select: { projectId: true } } } }))
       ?.sale?.projectId,
+  // DELETE /sales/payments/receipts/:receiptId — one payment received, by its own id.
+  salePaymentReceipt: async (p, id) =>
+    (await p.salePaymentReceipt.findUnique({ where: { id }, select: { sale: { select: { projectId: true } } } }))
+      ?.sale?.projectId,
+  // PATCH/DELETE .../events/:eventId on Sales and Leases — a stage step, by its own id.
+  dealEvent: async (p, id) => {
+    const e = await p.dealEvent.findUnique({
+      where: { id },
+      select: { leaseId: true, sale: { select: { projectId: true } } },
+    });
+    if (!e) return undefined;
+    return e.sale?.projectId ?? (e.leaseId ? leaseProjectId(p, e.leaseId) : undefined);
+  },
   lead: async (p, id) =>
     (await p.lead.findUnique({ where: { id }, select: { projectId: true } }))?.projectId,
   // DELETE /leads/interests/:interestId — the join row's own id, no lead in the path.
@@ -305,11 +318,14 @@ const CONTROLLER_KEY_ENTITY: Record<string, Record<string, string>> = {
     paymentId: 'leaseObligationPayment',
     invoiceId: 'leaseRentInvoice',
     periodId: 'leaseRentPeriod',
+    eventId: 'dealEvent',
   },
   // ":paymentId" is a SalePayment here — the reuse of the name the LeasesController note
   // above predicted. These routes were ':id', which this controller maps to a Sale.
   SalesController: {
     paymentId: 'salePayment',
+    receiptId: 'salePaymentReceipt',
+    eventId: 'dealEvent',
   },
   // ":proposalId" is a slip cascade only here. Scoped rather than global because any
   // future approval queue would reuse the name, and a global entry would then resolve

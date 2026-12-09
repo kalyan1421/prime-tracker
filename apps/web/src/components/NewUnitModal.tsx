@@ -13,8 +13,9 @@
 import { useEffect, useState } from 'react';
 import {
   Button, Input, Select, SelectItem, Switch,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiAlertTriangle } from 'react-icons/fi';
 import {
   useBuildings, useCreateUnit, useCustomOptions, useApplyConstructionTemplate,

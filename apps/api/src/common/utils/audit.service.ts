@@ -82,7 +82,7 @@ const ACTIVITY_EXCLUDED_ACTIONS = new Set([
 /** Past-tense verb per action, so a row reads as a sentence rather than an enum. */
 const ACTIVITY_VERBS: Record<string, string> = {
   CREATE: 'created', UPDATE: 'updated', DELETE: 'deleted',
-  ROLE_CHANGE: 'changed a role on', APPROVE: 'approved', REJECT: 'rejected',
+  ROLE_CHANGE: 'changed a role on', ACCESS_GRANT_CHANGE: 'changed access grants on', APPROVE: 'approved', REJECT: 'rejected',
   LEASE_HISTORY_BACKFILLED: 'backfilled history on',
   SALE_HISTORY_BACKFILLED: 'backfilled sale history on',
   LEASE_TENANCY_ENDED: 'ended a tenancy on',
@@ -218,8 +218,14 @@ const ACTIVITY_SUBJECTS: Record<string, { model: string; select: any; build: (r:
   },
   Tasks: {
     model: 'task',
-    select: { id: true, title: true, projectId: true, ...ASSET_SELECT },
-    build: (r) => ({ label: r.title, context: assetContext(r).context, href: '/tasks' }),
+    select: { id: true, title: true, projectId: true, kind: true, ...ASSET_SELECT },
+    // Work Board items open the board; plain tasks (their page was removed 8 Dec 2026)
+    // open their project.
+    build: (r) => ({
+      label: r.title,
+      context: assetContext(r).context,
+      href: r.projectId ? `/projects/${r.projectId}${r.kind === 'CONSTRUCTION' ? '/board' : ''}` : undefined,
+    }),
   },
   Milestones: {
     model: 'milestone',

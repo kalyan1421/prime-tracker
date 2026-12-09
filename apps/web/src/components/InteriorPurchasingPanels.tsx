@@ -13,14 +13,15 @@
  * fills in a form only to be refused.
  */
 import { Fragment, useMemo, useRef, useState } from 'react';
-import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Button, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast } from '@heroui/react';
+import { Modal } from './AppModal';
 import { FiCheck, FiChevronDown, FiChevronRight, FiPaperclip, FiPlus, FiRotateCcw, FiTrash2, FiUpload, FiX } from 'react-icons/fi';
 import {
   useAddInteriorInvoice, useCreateInteriorChangeOrder, useCreateInteriorPurchaseOrder, useDecideInteriorChangeOrder,
   useInteriorCostCodes, useInteriorCostingSettings, useInteriorDocuments, useInteriorPurchaseOrderAction,
   useUpdateInteriorInvoice, useUploadDocument, useVendors, useVoidInteriorInvoice,
 } from '../hooks/useApi';
-import { errMsg } from '../utils/fmt';
+import { errMsg, localToday } from '../utils/fmt';
 import { apiAssetUrl } from '../lib/api';
 import {
   CO_REASONS, CostCodeSelect, Note, PayerTag, PayerToggle, SectionCard, StatusTag, Tag, TD, TH, NUM,
@@ -660,7 +661,7 @@ function BillFiles({ interiorProjectId, billId, files, canAttach }: {
 
 // ───────────────────────────── bills ─────────────────────────────
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localToday();
 
 /**
  * The add-a-bill form, with the invoice file. Shared by the Bills tab and the purchase-order

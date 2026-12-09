@@ -5,16 +5,18 @@ import { MentionTextarea } from '../components/MentionTextarea';
 import { BuildingFormModal } from '../components/BuildingFormModal';
 import {
   Card, CardBody, CardHeader, Button, Tabs, Tab, Progress, Chip, Switch,
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter,
+  ModalContent, ModalHeader, ModalBody, ModalFooter,
   Input, Select, SelectItem, Textarea, Avatar, Skeleton,
   useDisclosure, addToast,
 } from '@heroui/react';
+import { Modal } from '../components/AppModal';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
 } from 'recharts';
 import { FiArrowLeft, FiMapPin, FiCalendar, FiPlus, FiEdit2, FiTrash2, FiMessageSquare, FiSend, FiTarget, FiPhone, FiMail, FiUpload, FiDownload, FiFile, FiImage, FiFileText, FiCheck, FiX, FiChevronDown, FiChevronUp, FiChevronRight, FiChevronLeft, FiDollarSign, FiSearch, FiUsers, FiAlertTriangle, FiLock, FiHome, FiFlag, FiKey, FiLayers, FiBarChart2, FiActivity, FiCheckSquare, FiMove, FiColumns } from 'react-icons/fi';
 import { SalesTable } from '../components/SalesTable';
 import { SalePaymentPanel } from '../components/SalePaymentPanel';
+import { DealStages } from '../components/DealStages';
 import { ConstructionChecklistRollup } from '../components/ConstructionChecklistRollup';
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
 import { usePagination } from '../hooks/usePagination';
@@ -28,7 +30,11 @@ import { RentCollectionPanel } from '../components/RentCollectionPanel';
 import { CancelSaleModal } from '../components/CancelSaleModal';
 import { TenantProfilePanel } from '../components/TenantProfilePanel';
 import { DocumentGateChip, SALE_STAGE_DOCS } from '../components/DocumentGateChip';
-import { SaleGateDocuments } from '../components/SaleGateDocuments';
+import { SaleGateDocuments, docsRequiredForMove } from '../components/SaleGateDocuments';
+import {
+  DealDocumentsPicker, uploadDealDocuments, coversCategories, failedUploadsMessage,
+  SALE_DOC_CATEGORIES, LEASE_DOC_CATEGORIES, defaultSaleDocCategory, type PendingDealDoc,
+} from '../components/DealDocumentsPicker';
 import { LeadDocumentsPanel } from '../components/LeadDocumentsPanel';
 import { EditLeadActivityModal } from '../components/EditLeadActivityModal';
 import {
@@ -41,7 +47,7 @@ import {
   useCreateLease, useUpdateLease, useDeleteLease,
   useCreateSale, useUpdateSale, useDeleteSale, useApproveSaleDiscount, useBrokers, useCampaigns,
   useCreateCommitment, useUpdateCommitment, useDeleteCommitment,
-  useCreateBudget, useUpdateBudget, useDeleteBudget, useProjectBudgetRevisions, useSetApprovedBudget,
+  useCreateBudget, useUpdateBudget, useDeleteBudget, useProjectBudgetRevisions, useSetApprovedBudget, useSetAlreadyBuilt,
   useUnitComments, useProjectComments, useCreateComment, useDeleteComment,
   useCreateBuilding, useUpdateBuilding, useDeleteBuilding, useReorderBuildings,
   useRestoreBuilding, useHardDeleteBuilding,
@@ -58,7 +64,6 @@ import {
   useSetMilestoneDependency, useMilestonePhotos, useAttachMilestonePhoto, useDeleteMilestonePhoto,
   usePresignedUpload, useProjectDrawSchedules, useCustomOptions,
 } from '../hooks/useApi';
-import { TasksPageInner } from './TasksPage';
 import { HealthScoreRing } from '../components/HealthScoreRing';
 import { ProjectHealthHeader } from '../components/ProjectHealthHeader';
 import { VarianceBar } from '../components/VarianceBar';
@@ -157,7 +162,8 @@ function MilestonePhotoStrip({ milestoneId }: { milestoneId: string }) {
     </div>
   );
 }
-import { fmt, fmtPct, fmtDate, errMsg } from '../utils/fmt';
+import { fmt, fmtPct, fmtDate, errMsg, fmtAxisMoney } from '../utils/fmt';
+import { effectiveBudget } from '../utils/budget';
 import { groupByCombinedDeal, groupUnitsByCombinedDeal, groupSalesByCombinedDeal } from '../utils/tenancy';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
 import { FormError } from '../components/FormError';
@@ -167,7 +173,7 @@ import {
 } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 
-const TAB_MAP = ['overview', 'construction', 'board', 'budget', 'revenue', 'units', 'interior', 'milestones', 'leads', 'draws', 'vendors', 'documents', 'tasks', 'comments', 'activity'];
+const TAB_MAP = ['overview', 'construction', 'board', 'budget', 'revenue', 'units', 'interior', 'milestones', 'leads', 'draws', 'vendors', 'documents', 'comments', 'activity'];
 
 const TAB_TITLE_MAP: Record<string, string> = {
   overview: 'Overview',
@@ -191,7 +197,6 @@ const TAB_TITLE_MAP: Record<string, string> = {
   draws: 'Draws',
   vendors: 'Vendors',
   documents: 'Documents',
-  tasks: 'Tasks',
   comments: 'Comments',
   activity: 'Activity Log',
 };
@@ -230,14 +235,15 @@ const TAB_PERMISSIONS: Record<string, string[]> = {
   draws: ['draw:view'],
   vendors: ['vendor:view'],
   documents: ['document:view'],
-  tasks: ['task:view'],
   comments: ['unit:view'],
   activity: ['audit:view'],
 };
 
 
 import { ConstructionBoard } from '../components/ConstructionBoard';
+import { ScrollableTabStrip } from '../components/ScrollableTabStrip';
 import { ProjectInteriorTab } from '../components/ProjectInteriorTab';
+import { DealCampaignSelect } from '../components/DealCampaignSelect';
 
 export default function ProjectDetailPage() {
   const { id, tab } = useParams<{ id: string; tab?: string }>();
@@ -322,9 +328,13 @@ export default function ProjectDetailPage() {
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   {/* Slice 2: project health ring next to title */}
+                  {/* Phone: the 56px ring, not the 96px one. On a phone the header used to fill
+                      about three-quarters of the first screen on every tab (second audit,
+                      9 Dec 2026). */}
                   {health && (
                     <div className="shrink-0">
-                      <HealthScoreRing score={health.score} size="lg" breakdown={healthBreakdown} />
+                      <span className="sm:hidden"><HealthScoreRing score={health.score} size="md" breakdown={healthBreakdown} /></span>
+                      <span className="hidden sm:block"><HealthScoreRing score={health.score} size="lg" breakdown={healthBreakdown} /></span>
                     </div>
                   )}
                   <div className="min-w-0">
@@ -338,22 +348,32 @@ export default function ProjectDetailPage() {
                       )}
                       {p.acreage && <span className="text-sm text-gray-500">{p.acreage} acres</span>}
                     </div>
+                    {/* Phone: the chips sit under the name, beside the ring, not on a row of their own. */}
+                    <div className="sm:hidden flex items-center gap-2 flex-wrap mt-1.5">
+                      <StatusBadge status={p.status} />
+                      <StatusBadge status={p.phase} />
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="hidden sm:flex items-center gap-2 flex-wrap">
                   <StatusBadge status={p.status} />
                   <StatusBadge status={p.phase} />
                 </div>
               </div>
 
-              <div className="mt-3 max-w-full sm:max-w-[400px]">
+              {/* Not on a phone: the phase chip above already names the phase. */}
+              <div className="hidden sm:block mt-3 max-w-full sm:max-w-[400px]">
                 <PhaseProgress current={p.phase} />
               </div>
             </div>
 
             {/* Right zone — budget / units / leases / loans + inline phase update.
                 Hairline divider: horizontal on mobile, vertical on desktop. */}
-            <div className="w-full lg:w-[440px] lg:shrink-0 border-t lg:border-t-0 lg:border-l border-gray-100">
+            {/* On a phone the budget and units summary shows on Overview only; every other
+                tab opened under it, a screen and a half down. */}
+            <div className={`w-full lg:w-[440px] lg:shrink-0 border-t lg:border-t-0 lg:border-l border-gray-100 ${
+              activeTab === 'overview' ? '' : 'hidden sm:block'
+            }`}>
               <ProjectHealthHeader project={p} />
             </div>
           </div>
@@ -377,10 +397,12 @@ export default function ProjectDetailPage() {
                 {p.name}
               </span>
             )}
-            <div className="flex overflow-x-auto scrollbar-none min-w-0">
+            <ScrollableTabStrip activeKey={activeTab} className="flex-1">
               {visibleTabs.map((tabKey) => (
                 <button
                   key={tabKey}
+                  role="tab"
+                  aria-selected={activeTab === tabKey}
                   onClick={() => navigate(`/projects/${id}/${tabKey}`, { replace: true })}
                   className={`shrink-0 px-3 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors ${activeTab === tabKey
                       ? 'border-blue-600 text-blue-600'
@@ -390,10 +412,8 @@ export default function ProjectDetailPage() {
                   {TAB_TITLE_MAP[tabKey]}
                 </button>
               ))}
-            </div>
+            </ScrollableTabStrip>
           </div>
-          {/* Fade hint that more tabs exist to the right */}
-          <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-gray-50 to-transparent sm:hidden" />
         </div>
       </div>
 
@@ -413,7 +433,6 @@ export default function ProjectDetailPage() {
         {activeTab === 'board' && (
           <ConstructionBoard projectId={id!} canEdit={hasAnyPermission('task:edit')} />
         )}
-        {activeTab === 'tasks' && <TasksPageInner projectId={id!} />}
         {activeTab === 'comments' && <ProjectCommentsTab projectId={id!} />}
         {activeTab === 'activity' && <ProjectActivityTab projectId={id!} />}
       </div>
@@ -1082,7 +1101,9 @@ function OverviewTab({ project: p }: { project: any }) {
   // shown anywhere on Overview before.
   const { data: finSummary } = useFinancialSummary(hasPermission('budget:view') ? p.id : '');
   const fin = (finSummary as any) || { budgetTotal: 0, actualTotal: 0, committedTotal: 0 };
-  const totalBudget = Number(fin.budgetTotal || 0);
+  // A project marked already built has no budget; what it cost shows as Expenses.
+  const isBuilt = !!p.alreadyBuilt;
+  const totalBudget = isBuilt ? 0 : effectiveBudget(p.approvedBudget, fin.budgetTotal);
   const totalActuals = Number(fin.actualTotal || 0);
   const totalCommitted = Number(fin.committedTotal || 0);
   const budgetRemaining = totalBudget - totalActuals;
@@ -1216,14 +1237,16 @@ function OverviewTab({ project: p }: { project: any }) {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Total Budget</p>
-                <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalBudget)}</p>
+                {isBuilt
+                  ? <p className="text-sm font-medium text-gray-500 mt-1.5">None, already built</p>
+                  : <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalBudget)}</p>}
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Committed</p>
                 <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalCommitted)}</p>
               </div>
               <div>
-                <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">Total Spent</p>
+                <p className="text-[11px] uppercase tracking-wide text-gray-500 font-medium">{isBuilt ? 'Expenses' : 'Total Spent'}</p>
                 <p className="text-lg font-semibold text-gray-900 mt-0.5">{fmt(totalActuals)}</p>
               </div>
               <div>
@@ -2034,7 +2057,7 @@ function FinancialsTab({ projectId }: { projectId: string }) {
             <BarChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="category" fontSize={10} angle={-20} textAnchor="end" height={60} />
-              <YAxis tickFormatter={(v) => `$${(v / 1e6).toFixed(1)}M`} />
+              <YAxis tickFormatter={fmtAxisMoney} />
               <Tooltip formatter={(v: number) => fmt(v)} />
               <Bar dataKey="Budget" fill="#3182CE" radius={[2, 2, 0, 0]} />
               {canViewFinancial && <Bar dataKey="Actual" fill="#DD6B20" radius={[2, 2, 0, 0]} />}
@@ -2751,6 +2774,9 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
   const [dealForm, setDealForm] = useState<Record<string, string>>(EMPTY_SALE);
   const [dealErrors, setDealErrors] = useState<Record<string, string>>({});
   const [dealError, setDealError] = useState<string | null>(null);
+  // Paperwork picked in the deal dialog, uploaded once the sale/lease exists.
+  const [dealDocs, setDealDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingDealDocs, setUploadingDealDocs] = useState(false);
 
   const buildings = (buildingsData as any[]) || [];
   const li = leaseIncome as any;
@@ -2955,6 +2981,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
     setDealPrompt(null);
     setDealError(null);
     setDealErrors({});
+    setDealDocs([]);
     onDealClose();
   };
 
@@ -2966,6 +2993,28 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
     addToast({ title: `Status saved. You can add the ${kind} details later from the Revenue tab.`, color: 'default' });
   };
 
+  // After the deal saved: upload the held files and say how it went in one toast.
+  const uploadDealDocsAndReport = async (
+    kind: 'sale' | 'lease',
+    target: Parameters<typeof uploadDealDocuments>[1] | null,
+  ) => {
+    let failed: string[] = [];
+    if (dealDocs.length && target) {
+      setUploadingDealDocs(true);
+      try { failed = await uploadDealDocuments(dealDocs, target); }
+      finally { setUploadingDealDocs(false); }
+    }
+    if (failed.length) {
+      addToast({ title: failedUploadsMessage(kind, failed), color: 'warning' });
+      return;
+    }
+    const base = kind === 'sale' ? 'Sale recorded' : 'Lease recorded';
+    addToast({
+      title: dealDocs.length ? `${base} with ${dealDocs.length} document${dealDocs.length === 1 ? '' : 's'}` : base,
+      color: 'success',
+    });
+  };
+
   const handleDealSave = async () => {
     if (!dealPrompt) return;
     setDealError(null);
@@ -2975,13 +3024,13 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
           setDealError('Please select a reason — why was this deal lost?');
           return;
         }
-        await createSale.mutateAsync(buildSalePayload(dealForm, projectId));
-        addToast({ title: 'Sale recorded', color: 'success' });
+        const created = await createSale.mutateAsync(buildSalePayload(dealForm, projectId));
+        await uploadDealDocsAndReport('sale', created?.id ? { saleId: created.id } : null);
       } else {
         const errs = validateLeaseForm(dealForm);
         if (Object.keys(errs).length) { setDealErrors(errs); return; }
         await createLease.mutateAsync({ ...buildLeasePayload(dealForm), unitId: dealForm.unitId });
-        addToast({ title: 'Lease recorded', color: 'success' });
+        await uploadDealDocsAndReport('lease', { projectId, unitId: dealForm.unitId });
       }
       closeDealPrompt();
     } catch (e) {
@@ -3639,7 +3688,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
 
       {/* Deal capture — opens AFTER a unit flips to SOLD / LEASED. Entirely optional:
           the status change is already persisted, so skipping loses nothing. */}
-      <Modal isOpen={isDealOpen} onClose={skipDealPrompt} size="lg" scrollBehavior="inside">
+      <Modal isOpen={isDealOpen} onClose={skipDealPrompt} size="2xl" scrollBehavior="inside">
         <ModalContent>
           <ModalHeader className="flex flex-col gap-1">
             <span>{dealPrompt?.kind === 'SALE' ? 'Record the sale details' : 'Record the lease details'}</span>
@@ -3679,6 +3728,15 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
                 lockUnit
               />
             ) : null}
+            {dealPrompt && hasPermission('document:upload') && (
+              <DealDocumentsPicker
+                value={dealDocs}
+                onChange={setDealDocs}
+                categories={dealPrompt.kind === 'SALE' ? SALE_DOC_CATEGORIES : LEASE_DOC_CATEGORIES}
+                defaultCategory={dealPrompt.kind === 'SALE' ? defaultSaleDocCategory(dealForm.status) : 'CONTRACT'}
+                isDisabled={createSale.isPending || createLease.isPending || uploadingDealDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={skipDealPrompt}>Skip for now</Button>
@@ -3686,7 +3744,7 @@ function UnitsTab({ projectId, role = '' }: { projectId: string; role?: string }
               size="sm"
               color="primary"
               onPress={handleDealSave}
-              isLoading={createSale.isPending || createLease.isPending}
+              isLoading={createSale.isPending || createLease.isPending || uploadingDealDocs}
             >
               {dealPrompt?.kind === 'SALE' ? 'Save Sale' : 'Save Lease'}
             </Button>
@@ -4200,12 +4258,17 @@ function LeasesTab({ projectId }: { projectId: string }) {
   const [leaseErrors, setLeaseErrors] = useState<Record<string, string>>({});
   const [editId, setEditId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  // Paperwork picked in Add Lease (create only), uploaded once the lease exists.
+  const [leaseDocs, setLeaseDocs] = useState<PendingDealDoc[]>([]);
+  const [uploadingLeaseDocs, setUploadingLeaseDocs] = useState(false);
+  const canUploadDocs = useAuthStore((st) => st.hasPermission('document:upload'));
 
   const units = (unitsData as any[]) || [];
   const buildings = (buildingsData as any[]) || [];
 
   const openCreate = () => {
     setEditId(null);
+    setLeaseDocs([]);
     setForm({ ...EMPTY_LEASE, unitId: units[0]?.id || '' });
     setLeaseErrors({});
     setLeaseFormError(null);
@@ -4230,14 +4293,26 @@ function LeasesTab({ projectId }: { projectId: string }) {
         await updateLease.mutateAsync({ id: editId, data: payload });
         addToast({ title: 'Lease updated', color: 'success' });
       } else {
-        await createLease.mutateAsync({
-          ...payload,
-          // Exactly one of the two — LeasesService refuses both and refuses neither.
-          ...(form.assetType === 'BUILDING'
-            ? { buildingId: form.buildingId }
-            : { unitId: form.unitId }),
-        });
-        addToast({ title: 'Lease created', color: 'success' });
+        // Exactly one of the two — LeasesService refuses both and refuses neither.
+        const asset = form.assetType === 'BUILDING'
+          ? { buildingId: form.buildingId }
+          : { unitId: form.unitId };
+        await createLease.mutateAsync({ ...payload, ...asset });
+        let failed: string[] = [];
+        if (leaseDocs.length) {
+          setUploadingLeaseDocs(true);
+          try { failed = await uploadDealDocuments(leaseDocs, { projectId, ...asset }); }
+          finally { setUploadingLeaseDocs(false); }
+        }
+        if (failed.length) {
+          addToast({ title: failedUploadsMessage('lease', failed), color: 'warning' });
+        } else {
+          addToast({
+            title: leaseDocs.length ? `Lease created with ${leaseDocs.length} document${leaseDocs.length === 1 ? '' : 's'}` : 'Lease created',
+            color: 'success',
+          });
+        }
+        setLeaseDocs([]);
       }
       onFormClose();
     } catch (e) {
@@ -4484,7 +4559,7 @@ function LeasesTab({ projectId }: { projectId: string }) {
       )}
 
       {/* Create / Edit Lease Modal */}
-      <Modal isOpen={isFormOpen} onClose={onFormClose} size="lg">
+      <Modal isOpen={isFormOpen} onClose={onFormClose} size="2xl">
         <ModalContent>
           <ModalHeader>{editId ? 'Edit Lease' : 'Add Lease'}</ModalHeader>
           <ModalBody>
@@ -4498,10 +4573,19 @@ function LeasesTab({ projectId }: { projectId: string }) {
               buildingOptions={buildings}
               lockAsset={!!editId}
             />
+            {!editId && canUploadDocs && (
+              <DealDocumentsPicker
+                value={leaseDocs}
+                onChange={setLeaseDocs}
+                categories={LEASE_DOC_CATEGORIES}
+                defaultCategory="CONTRACT"
+                isDisabled={createLease.isPending || uploadingLeaseDocs}
+              />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={onFormClose}>Cancel</Button>
-            <Button size="sm" color="primary" onPress={handleSave} isLoading={createLease.isPending || updateLease.isPending}>
+            <Button size="sm" color="primary" onPress={handleSave} isLoading={createLease.isPending || updateLease.isPending || uploadingLeaseDocs}>
               {editId ? 'Save Changes' : 'Add Lease'}
             </Button>
           </ModalFooter>
@@ -4556,7 +4640,7 @@ const EMPTY_SALE = {
   unitId: '', buyer: '', salePrice: '', depositAmt: '', status: 'PROSPECT',
   loiDate: '', contractDate: '', closingDate: '', notes: '',
   lostReason: '', lostReasonNote: '', expectedCloseDate: '',
-  brokerId: '', brokerCommissionPct: '',
+  brokerId: '', brokerCommissionPct: '', campaignId: '',
   // PSF is a two-way helper for salePrice (never sent); paymentCount seeds equal installments on create.
   salePsf: '', paymentCount: '',
 };
@@ -4578,6 +4662,8 @@ type SaleInstallmentRow = { label: string; amount: string; dueDate: string; edit
  * hand-edited amounts from `prev` survive a change of count or price, so typing a date and
  * then bumping the count does not wipe it.
  */
+const AUTO_INSTALLMENT_LABEL = /^Payment \d+ of \d+$/;
+
 function splitInstallments(price: number, count: number, prev: SaleInstallmentRow[]): SaleInstallmentRow[] {
   const n = Math.max(0, Math.min(60, Math.floor(count) || 0));
   const cents = Math.round((price > 0 ? price : 0) * 100);
@@ -4586,7 +4672,9 @@ function splitInstallments(price: number, count: number, prev: SaleInstallmentRo
     const old = prev[i];
     const auto = ((i === n - 1 ? cents - base * (n - 1) : base) / 100).toFixed(2);
     return {
-      label: old?.label ?? `Payment ${i + 1} of ${n}`,
+      // A label the user typed survives; the generated "Payment i of n" is regenerated, or
+      // changing 6 payments to 12 left the first six reading "of 6".
+      label: old?.label && !AUTO_INSTALLMENT_LABEL.test(old.label) ? old.label : `Payment ${i + 1} of ${n}`,
       amount: old?.edited ? old.amount : auto,
       dueDate: old?.dueDate ?? '',
       edited: old?.edited,
@@ -4628,6 +4716,9 @@ function buildSalePayload(
     lostReasonNote: form.status === 'CANCELLED' ? (form.lostReasonNote || undefined) : undefined,
     brokerId: form.brokerId || undefined,
     brokerCommissionPct: form.brokerCommissionPct ? parseFloat(form.brokerCommissionPct) : undefined,
+    // null, not undefined: clearing the field on edit must clear the credit. Only sent by
+    // forms that carry the field, so one that doesn't can't clear a credit it never showed.
+    ...('campaignId' in form ? { campaignId: form.campaignId || null } : {}),
     ...(mode === 'create' && installments.length
       ? {
           payments: installments.map((r) => ({
@@ -4818,6 +4909,10 @@ function SaleFormFields({
           description="Blank = broker default; stamped on close"
         />
       )}
+      <DealCampaignSelect
+        value={form.campaignId}
+        onChange={(campaignId) => setForm((f) => ({ ...f, campaignId }))}
+      />
 
       {/* Slice 6: lost-reason picker — only shown when cancelling */}
       {form.status === 'CANCELLED' && (
@@ -4916,6 +5011,10 @@ function SalesTab({ projectId }: { projectId: string }) {
   const [paperworkPrompt, setPaperworkPrompt] = useState<string | null>(null);
   // The payment schedule typed into Add Sale (create only); empty = no schedule.
   const [installments, setInstallments] = useState<SaleInstallmentRow[]>([]);
+  // Paperwork picked in Add Sale (create only), uploaded once the sale exists.
+  const [saleDocs, setSaleDocs] = useState<PendingDealDoc[]>([]);
+  const canUploadDocs = hasPermission('document:upload');
+  const [uploadingSaleDocs, setUploadingSaleDocs] = useState(false);
   const handleSaleFormClose = () => { setSaleFormError(null); onFormClose(); };
   const [editId, setEditId] = useState<string | null>(null);
   // The stage the sale is ALREADY in, kept apart from form.status (the target being
@@ -4942,12 +5041,14 @@ function SalesTab({ projectId }: { projectId: string }) {
     setEditId(null);
     setEditStatus('PROSPECT');
     setInstallments([]);
+    setSaleDocs([]);
     setForm({ ...EMPTY_SALE, unitId: units[0]?.id || '' });
     setSaleFormError(null);
     onFormOpen();
   };
   const openEdit = (s: any) => {
     setInstallments([]);
+    setSaleDocs([]);
     setEditId(s.id);
     setEditStatus(s.status || 'PROSPECT');
     setForm({
@@ -4967,6 +5068,7 @@ function SalesTab({ projectId }: { projectId: string }) {
       notes: s.notes || '',
       brokerId: s.brokerId || '',
       brokerCommissionPct: s.brokerCommissionPct != null ? String(s.brokerCommissionPct) : '',
+      campaignId: s.campaignId || '',
     });
     setSaleFormError(null);
     onFormOpen();
@@ -4997,7 +5099,12 @@ function SalesTab({ projectId }: { projectId: string }) {
       setSaleFormError('Closing date must be after contract date');
       return;
     }
-    await save(false);
+    // Created straight into Closed with the closing paperwork attached in this form: the
+    // server refuses a closed-on-arrival sale because documents can only attach to a sale
+    // that exists, but these upload the moment it does — so there is nothing to confirm.
+    const paperworkAttached = !editId && form.status === 'CLOSED'
+      && coversCategories(saleDocs, docsRequiredForMove('PROSPECT', 'CLOSED'));
+    await save(paperworkAttached);
   };
 
   // The closing paperwork is advisory: the API still refuses a Closed save that lacks it,
@@ -5018,8 +5125,22 @@ function SalesTab({ projectId }: { projectId: string }) {
         await updateSale.mutateAsync({ id: editId, data: payload });
         addToast({ title: 'Sale updated', color: 'success' });
       } else {
-        await createSale.mutateAsync(payload);
-        addToast({ title: 'Sale created', color: 'success' });
+        const created = await createSale.mutateAsync(payload);
+        let failed: string[] = [];
+        if (saleDocs.length && created?.id) {
+          setUploadingSaleDocs(true);
+          try { failed = await uploadDealDocuments(saleDocs, { saleId: created.id }); }
+          finally { setUploadingSaleDocs(false); }
+        }
+        if (failed.length) {
+          addToast({ title: failedUploadsMessage('sale', failed), color: 'warning' });
+        } else {
+          addToast({
+            title: saleDocs.length ? `Sale created with ${saleDocs.length} document${saleDocs.length === 1 ? '' : 's'}` : 'Sale created',
+            color: 'success',
+          });
+        }
+        setSaleDocs([]);
       }
       setPaperworkPrompt(null);
       handleSaleFormClose();
@@ -5273,21 +5394,26 @@ function SalesTab({ projectId }: { projectId: string }) {
       )}
 
       {/* Sale Payment Schedule Modal */}
-      <Modal isOpen={isPayOpen} onClose={onPayClose} size="lg">
+      <Modal isOpen={isPayOpen} onClose={onPayClose} size="lg" scrollBehavior="inside">
         <ModalContent>
           <ModalHeader>
             Payment schedule — {paySale?.buyer || paySale?.buyerName || 'Sale'}
           </ModalHeader>
           <ModalBody className="pb-6">
             {paySale && (
-              <SalePaymentPanel saleId={paySale.id} salePrice={paySale.salePrice ? Number(paySale.salePrice) : undefined} />
+              <>
+                <SalePaymentPanel saleId={paySale.id} salePrice={paySale.salePrice ? Number(paySale.salePrice) : undefined} />
+                <div className="border-t border-gray-100 pt-4 mt-1">
+                  <DealStages scope="sale" id={paySale.id} canEdit={hasPermission('sales:edit')} />
+                </div>
+              </>
             )}
           </ModalBody>
         </ModalContent>
       </Modal>
 
       {/* Create / Edit Sale Modal */}
-      <Modal isOpen={isFormOpen} onClose={handleSaleFormClose} size="lg">
+      <Modal isOpen={isFormOpen} onClose={handleSaleFormClose} size="2xl">
         <ModalContent>
           <ModalHeader>{editId ? 'Edit Sale' : 'Add Sale'}</ModalHeader>
           <ModalBody>
@@ -5303,17 +5429,31 @@ function SalesTab({ projectId }: { projectId: string }) {
               setInstallments={setInstallments}
               formError={saleFormError}
             />
-            {/* The gate's paperwork, where the refusal is read. Renders only when the
-                chosen stage actually owes something. */}
-            <SaleGateDocuments
-              saleId={editId ?? undefined}
-              currentStatus={editStatus}
-              targetStatus={form.status}
-            />
+            {/* The gate's paperwork, where the refusal is read. Editing: upload straight
+                onto the sale. Adding: pick the files now; they upload once it's saved. */}
+            {editId ? (
+              <SaleGateDocuments
+                saleId={editId}
+                currentStatus={editStatus}
+                targetStatus={form.status}
+              />
+            ) : canUploadDocs ? (
+              <DealDocumentsPicker
+                value={saleDocs}
+                onChange={setSaleDocs}
+                categories={SALE_DOC_CATEGORIES}
+                defaultCategory={defaultSaleDocCategory(form.status)}
+                required={docsRequiredForMove('PROSPECT', form.status)}
+                requiredFor={form.status.replace(/_/g, ' ').toLowerCase()}
+                isDisabled={createSale.isPending || uploadingSaleDocs}
+              />
+            ) : (
+              <SaleGateDocuments currentStatus="PROSPECT" targetStatus={form.status} />
+            )}
           </ModalBody>
           <ModalFooter>
             <Button size="sm" variant="light" onPress={handleSaleFormClose}>Cancel</Button>
-            <Button size="sm" color="primary" onPress={handleSave} isLoading={createSale.isPending || updateSale.isPending}>
+            <Button size="sm" color="primary" onPress={handleSave} isLoading={createSale.isPending || updateSale.isPending || uploadingSaleDocs}>
               {editId ? 'Save Changes' : 'Add Sale'}
             </Button>
           </ModalFooter>
@@ -6074,6 +6214,7 @@ function BudgetTab({ projectId }: { projectId: string }) {
   const { data: summary } = useFinancialSummary(projectId);
   const { data: revisions = [] } = useProjectBudgetRevisions(projectId);
   const setApprovedBudget = useSetApprovedBudget();
+  const setAlreadyBuilt = useSetAlreadyBuilt();
   const { isOpen: isApprovedOpen, onOpen: onApprovedOpen, onClose: onApprovedClose } = useDisclosure();
   const [approvedInput, setApprovedInput] = useState('');
   const s = summary as any;
@@ -6088,6 +6229,14 @@ function BudgetTab({ projectId }: { projectId: string }) {
   const remaining = baseTotal - totalActuals - totalCommitted;
   const usedPct = baseTotal > 0 ? Math.round(((totalActuals + totalCommitted) / baseTotal) * 100) : 0;
   const planVsApproved = approvedBudget != null ? planned - approvedBudget : null; // >0 means over-planned
+  // Already built and paid off (client, 8 Dec 2026): its spend is an expense, not budget.
+  const built = !!proj?.alreadyBuilt;
+  const toggleBuilt = async (alreadyBuilt: boolean) => {
+    try {
+      await setAlreadyBuilt.mutateAsync({ id: projectId, alreadyBuilt });
+      addToast({ title: alreadyBuilt ? 'Marked as already built: its spend now shows as Expenses' : 'Budget tracking is back on', color: 'success' });
+    } catch (e) { addToast({ title: errMsg(e, 'Failed to update'), color: 'danger' }); }
+  };
 
   const openApprovedEdit = () => {
     setApprovedInput(approvedBudget != null ? String(approvedBudget) : (planned ? String(planned) : ''));
@@ -6120,9 +6269,11 @@ function BudgetTab({ projectId }: { projectId: string }) {
           <CardBody className="p-5">
             <div className="flex items-center justify-between gap-2 mb-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-                {approvedBudget != null ? 'Approved Budget' : 'Total Project Budget'}
+                {built ? 'Expenses' : approvedBudget != null ? 'Approved Budget' : 'Total Project Budget'}
               </p>
-              {canEditBudget ? (
+              {built ? (
+                <Chip size="sm" variant="flat" className="bg-amber-100 text-amber-800">Already built</Chip>
+              ) : canEditBudget ? (
                 <Button size="sm" color="warning" variant="flat" startContent={<FiEdit2 className="text-[11px]" />} onPress={openApprovedEdit}>
                   {approvedBudget != null ? 'Edit approved budget' : 'Set approved budget'}
                 </Button>
@@ -6132,6 +6283,17 @@ function BudgetTab({ projectId }: { projectId: string }) {
                 </Chip>
               )}
             </div>
+            {built ? (
+              <>
+                {/* Expenses are actuals, so they follow the same financial:view gate. */}
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{canViewFinancial ? fmt(totalActuals) : '—'}</p>
+                <p className="text-xs text-amber-800 mt-2 max-w-2xl">
+                  This project is already built, so what it cost shows as expenses, with no budget. It is left out of
+                  every budget and budget-used figure, and counts toward total investment at what it cost.
+                  {planned > 0 || approvedBudget != null ? ' Its budget lines and approved budget are kept for the record.' : ''}
+                </p>
+              </>
+            ) : (<>
             <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(baseTotal)}</p>
             {approvedBudget == null && (
               <p className="text-[11px] text-amber-700 mt-1">No approved total set — showing the sum of budget lines. {canEditBudget ? 'Set an approved budget to track plan-vs-approved.' : ''}</p>
@@ -6177,6 +6339,18 @@ function BudgetTab({ projectId }: { projectId: string }) {
                 ? 'Approved budget is the top-down control total. The budget lines below are tracked against it — each line change is logged.'
                 : 'Approved budget editing is limited to Admin, Finance and Founder.'}
             </p>
+            </>)}
+            {canEditBudget && (
+              <div className="mt-4 pt-3 border-t border-amber-200/70">
+                <Switch size="sm" isSelected={built} isDisabled={setAlreadyBuilt.isPending} onValueChange={toggleBuilt}>
+                  <span className="text-sm text-gray-800">Already built</span>
+                </Switch>
+                <p className="text-[11px] text-gray-500 mt-1 ml-11">
+                  For a project that is built and paid off: its spend shows as expenses instead of against a budget.
+                  Budget is for work still to come.
+                </p>
+              </div>
+            )}
           </CardBody>
         </Card>
 
@@ -8032,7 +8206,7 @@ function VendorsTab({ projectId }: { projectId: string }) {
         <StatCard label="Original Value" value={fmt(s?.totalOriginal || 0)} />
         <StatCard label="Current (w/ COs)" value={fmt(s?.totalCurrent || 0)} variant="construction" />
         <StatCard label="Paid to Date" value={fmt(s?.totalPaid || 0)} variant="revenue" />
-        <StatCard label="% Complete" value={fmtPct(s?.pctComplete || 0)} variant="neutral" />
+        <StatCard label="% Complete" value={`${Number(s?.pctComplete || 0).toFixed(1)}%`} variant="neutral" />
       </div>
 
       <Card shadow="sm">
@@ -8320,6 +8494,13 @@ function VendorsTab({ projectId }: { projectId: string }) {
 // the asset), Project is the widest scope in this app's document hierarchy — there's
 // no category a project-level document couldn't legitimately be filed under, so this
 // carries the full enum rather than picking a subset that can drift again.
+// Chips and the upload picker showed the raw enum ("BOOKING_AGREEMENT"). LOI and NOC are
+// acronyms and stay in capitals.
+const docCategoryLabel = (c: string) =>
+  c === 'ALL' ? 'All'
+  : c === 'LOI' || c === 'NOC' ? c
+  : c.split('_').map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
+
 const DOC_CATEGORIES = [
   'GENERAL', 'PERMIT', 'CONTRACT', 'FINANCIAL', 'DRAWING', 'PHOTO', 'LEGAL',
   'BROCHURE', 'LOI', 'DEED', 'BOOKING_AGREEMENT', 'RECEIPT', 'NOC',
@@ -8447,7 +8628,7 @@ function DocumentsTab({ projectId }: { projectId: string }) {
               onClick={() => setFilterCat(cat)}
               className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${filterCat === cat ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
             >
-              {cat}
+              {docCategoryLabel(cat)}
             </button>
           ))}
         </div>
@@ -8553,7 +8734,7 @@ function DocumentsTab({ projectId }: { projectId: string }) {
               description="Leave blank to keep the original file name. The file extension is preserved."
             />
             <Select label="Category" selectedKeys={[uploadCategory]} onSelectionChange={(k) => setUploadCategory(Array.from(k)[0] as string)}>
-              {DOC_CATEGORIES.map((c) => <SelectItem key={c}>{c}</SelectItem>)}
+              {DOC_CATEGORIES.map((c) => <SelectItem key={c} textValue={docCategoryLabel(c)}>{docCategoryLabel(c)}</SelectItem>)}
             </Select>
           </ModalBody>
           <ModalFooter>

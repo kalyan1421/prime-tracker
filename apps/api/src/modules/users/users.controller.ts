@@ -5,11 +5,11 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { SetUserPasswordDto } from './dto/set-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserRoleDto, UpdateUserRolesDto, UpdateUserStatusDto } from './dto/update-roles.dto';
+import { UpdateUserRoleDto, UpdateUserRolesDto, UpdateUserStatusDto, UpdateAccessGrantsDto } from './dto/update-roles.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermissions, CurrentUser } from '../../common/decorators/index';
-import { ROLE_PERMISSIONS, ROLE_META, PERMISSION_CATEGORIES } from '@prime-tracker/shared';
+import { ROLE_PERMISSIONS, ROLE_META, PERMISSION_CATEGORIES, ACCESS_GRANTS, ACCESS_GRANT_KEYS } from '@prime-tracker/shared';
 import { UserRole as SharedUserRole } from '@prime-tracker/shared';
 
 @ApiTags('Users')
@@ -51,6 +51,7 @@ export class UsersController {
         permissions: ROLE_PERMISSIONS[role] || [],
       })),
       permissionCategories: PERMISSION_CATEGORIES,
+      accessGrants: ACCESS_GRANT_KEYS.map((key) => ({ key, ...ACCESS_GRANTS[key] })),
     };
   }
 
@@ -102,6 +103,17 @@ export class UsersController {
     @CurrentUser('sub') actorId: string,
   ) {
     return this.usersService.updateRoles(id, body.roles, actorId);
+  }
+
+  @Patch(':id/access-grants')
+  @RequirePermissions('user:manage')
+  @ApiOperation({ summary: 'Set per-person access grants (e.g. Ads & Campaigns view/manage)' })
+  updateAccessGrants(
+    @Param('id') id: string,
+    @Body() body: UpdateAccessGrantsDto,
+    @CurrentUser('sub') actorId: string,
+  ) {
+    return this.usersService.updateAccessGrants(id, body.grants, actorId);
   }
 
   @Patch(':id/status')

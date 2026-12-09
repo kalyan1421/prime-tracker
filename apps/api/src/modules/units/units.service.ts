@@ -124,13 +124,21 @@ export class UnitsService {
         // so the Unit Detail "History" timeline can render the complete story
         // (past tenants, past sale attempts) even after the unit moves on
         // (e.g. gets sold). Soft-deleted rows are excluded, not the record itself.
-        leases: { where: { deletedAt: null }, orderBy: { leaseStart: 'desc' } },
+        // campaign: for "Won via" on the unit header (December plan, phase 2).
+        leases: {
+          where: { deletedAt: null },
+          orderBy: { leaseStart: 'desc' },
+          include: { campaign: { select: { id: true, name: true, channel: true } } },
+        },
         // broker relation included so the unit page can display and edit who
         // brokered a closed sale — sale.broker.name was being read without this.
         sales: {
           where: { deletedAt: null },
           orderBy: { createdAt: 'desc' },
-          include: { broker: { select: { id: true, name: true } } },
+          include: {
+            broker: { select: { id: true, name: true } },
+            campaign: { select: { id: true, name: true, channel: true } },
+          },
         },
         // encryptedFields must be selected — lender/principalAmt live only in the blob.
         // deletedAt filter matches the leases/sales siblings above; a soft-deleted loan

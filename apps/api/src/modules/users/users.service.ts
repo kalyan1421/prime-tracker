@@ -173,6 +173,7 @@ export class UsersService {
     jobTitle: true,
     role: true,
     roles: true,
+    accessGrants: true,
     isActive: true,
     mfaEnabled: true,
     lastLoginAt: true,
@@ -272,6 +273,37 @@ export class UsersService {
       entityId: id,
       oldValues: { roles: user.roles },
       newValues: { roles },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Replace the per-person access grants (ACCESS_GRANTS keys) on a user. Grants only add
+   * permissions — they never touch project scoping — and take effect on the user's next
+   * request, since JwtStrategy re-reads them every time. Audit-logged like a role change.
+   */
+  async updateAccessGrants(id: string, grants: string[], actorId: string) {
+    const user = await this.findById(id);
+    const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: actorId } });
+    if (user.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('Only a Super Admin can modify another Super Admin');
+    }
+
+    const next = [...new Set(grants)].sort();
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: { accessGrants: next },
+      select: this.userSelect,
+    });
+
+    await this.audit.log({
+      userId: actorId,
+      action: 'ACCESS_GRANT_CHANGE',
+      entity: 'User',
+      entityId: id,
+      oldValues: { accessGrants: user.accessGrants },
+      newValues: { accessGrants: next },
     });
 
     return updated;

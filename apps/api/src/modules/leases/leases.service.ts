@@ -13,6 +13,7 @@ import { AuditService } from '../../common/utils/audit.service';
 import { UnitStatusEventService, UnitStatusEventSource } from '../../common/utils/unit-status-event.service';
 import { CommissionInstallmentService } from '../../common/utils/commission-installment.service';
 import { HistoricalDeletionService } from '../../common/utils/historical-deletion.service';
+import { DealEventService } from '../../common/utils/deal-event.service';
 import type { ProjectIdFilter } from '../../common/access/project-access.service';
 
 /**
@@ -265,6 +266,8 @@ export class LeasesService {
     private statusEvents: UnitStatusEventService,
     private commissionInstallments: CommissionInstallmentService,
     private historicalDeletions: HistoricalDeletionService,
+    /** Dated LOI and signing steps (December plan, phase 3). */
+    private dealEvents: DealEventService,
   ) {}
 
   /**
@@ -1688,17 +1691,30 @@ export class LeasesService {
       termMonths: number | null;
       brokerCommissionPct: any;
       brokerCommissionBasis: string | null;
+      unitId?: string | null;
+      buildingId?: string | null;
     },
     data: Record<string, any>,
   ): Promise<number | undefined> {
     const brokerId = (data.brokerId as string | undefined) ?? lease.brokerId ?? undefined;
     if (!brokerId) return undefined;
 
+    // The broker's rate at this lease's project (phase 6). A lease names its unit or its
+    // building, not its project, so the rate is matched through them.
+    const unitId = (data.unitId as string | undefined) ?? lease.unitId ?? undefined;
+    const buildingId = (data.buildingId as string | undefined) ?? lease.buildingId ?? undefined;
+    const place = unitId
+      ? { buildings: { some: { units: { some: { id: unitId } } } } }
+      : buildingId ? { buildings: { some: { id: buildingId } } } : null;
     const broker = await this.prisma.broker.findUnique({
       where: { id: brokerId },
-      select: { commissionRate: true, commissionFlat: true },
+      select: {
+        commissionRate: true, commissionFlat: true,
+        projectRates: place ? { where: { project: place }, select: { ratePct: true }, take: 1 } : false,
+      },
     });
     if (!broker) return undefined;
+    const defaultRate = (broker as any).projectRates?.[0]?.ratePct ?? broker.commissionRate;
 
     const basis =
       (data.brokerCommissionBasis as string | undefined) ?? lease.brokerCommissionBasis ?? null;
@@ -1710,8 +1726,8 @@ export class LeasesService {
 
     const pctCleared = data.brokerCommissionPct === null;
     const pctRaw = pctCleared
-      ? broker.commissionRate
-      : data.brokerCommissionPct ?? lease.brokerCommissionPct ?? broker.commissionRate;
+      ? defaultRate
+      : data.brokerCommissionPct ?? lease.brokerCommissionPct ?? defaultRate;
     if (pctRaw == null) {
       // A percentage basis with no percentage anywhere. Fall back to the flat fee if the
       // broker has one, rather than returning nothing at all.
@@ -2127,6 +2143,11 @@ export class LeasesService {
     if (unitId && buildingId) {
       throw new BadRequestException('Lease cannot reference both a unit and a building');
     }
+    await this.assertDealCampaign(data as Record<string, any>);
+    if (typeof data.leadId === 'string') {
+      const lead = await this.prisma.lead.findUnique({ where: { id: data.leadId }, select: { id: true } });
+      if (!lead) throw new BadRequestException('Lead not found');
+    }
     await this.normaliseTermAndNnn(data as Record<string, any>, {
       leaseStart: data.leaseStart as Date,
       rentStartDate: data.rentStartDate as Date | null,
@@ -2144,6 +2165,8 @@ export class LeasesService {
           termMonths: (data.termMonths as number) ?? null,
           brokerCommissionPct: data.brokerCommissionPct ?? null,
           brokerCommissionBasis: (data.brokerCommissionBasis as string) ?? null,
+          unitId: (data.unitId as string) ?? null,
+          buildingId: (data.buildingId as string) ?? null,
         },
         data as Record<string, any>,
       );
@@ -2208,6 +2231,8 @@ export class LeasesService {
         this.bus.emit({ type: 'lease.activated', leaseId: lease.id, projectId, tenantName: lease.tenantName });
       }
     }
+    // Entered straight as signed: that is its signing step.
+    if (lease.status === 'ACTIVE') await this.dealEvents.recordLeaseSigned(lease.id, null, createdById);
     return lease;
   }
 
@@ -2223,8 +2248,23 @@ export class LeasesService {
     }
   }
 
+  /**
+   * The campaign a deal is credited to must exist and not be archived (December plan,
+   * phase 2). Checked only when it changes, so a campaign archived after the deal was
+   * credited doesn't block every later edit. An empty string from a cleared form field
+   * means "no campaign".
+   */
+  private async assertDealCampaign(data: Record<string, any>, current?: string | null) {
+    if (data.campaignId === '') data.campaignId = null;
+    const id = data.campaignId;
+    if (typeof id !== 'string' || id === current) return;
+    const found = await this.prisma.campaign.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+    if (!found) throw new BadRequestException('Campaign not found or has been deleted');
+  }
+
   async update(id: string, data: Prisma.LeaseUncheckedUpdateInput, updatedById?: string) {
     const before = await this.findById(id);
+    await this.assertDealCampaign(data as Record<string, any>, before.campaignId);
     if (typeof data.leaseStart === 'string') data.leaseStart = new Date(data.leaseStart);
     if (typeof data.leaseEnd === 'string') data.leaseEnd = new Date(data.leaseEnd);
     // Same coercion for freeRentStartDate — it's also @IsDateString(), so a bare
@@ -2372,6 +2412,9 @@ export class LeasesService {
           source: 'MANUAL',
         });
       }
+    }
+    if (data.status === 'ACTIVE' && before.status !== 'ACTIVE' && updated.status === 'ACTIVE') {
+      await this.dealEvents.recordLeaseSigned(id, before.status, updatedById);
     }
     return updated;
   }
