@@ -11,6 +11,9 @@ import { errMsg, fmt } from '../../utils/fmt';
  * of each month; the listing's views and inquiries are typed in from its dashboard.
  */
 
+// The panel is about 33rem wide; the two inputs get a fixed width so a four-digit view count fits.
+const COLS = 'sm:grid-cols-[4.75rem_3.5rem_5.5rem_5.5rem_minmax(0,1fr)_minmax(0,1fr)] sm:gap-x-3 sm:items-center';
+
 const monthLabel = (m: string) =>
   new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
@@ -36,22 +39,20 @@ export default function CampaignMonthsTab({ campaignId }: { campaignId: string }
         The fee is added to spend on the 1st of each month until the campaign ends.
         {canEdit ? ' Type each month\'s listing views and inquiries from the listing dashboard; they save when you leave the box.' : ''}
       </p>
-      <div className="responsive-table-wrap">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-xs text-gray-500 border-b border-gray-100">
-              <th className="text-left py-1.5 pr-3 font-medium">Month</th>
-              <th className="text-right py-1.5 pr-3 font-medium">Spend</th>
-              <th className="text-right py-1.5 pr-3 font-medium">Views</th>
-              <th className="text-right py-1.5 pr-3 font-medium">Inquiries</th>
-              <th className="text-right py-1.5 pr-3 font-medium">Tracker leads</th>
-              <th className="text-right py-1.5 font-medium">Cost per inquiry</th>
-            </tr>
-          </thead>
-          <tbody>
-            {months.map((m) => <MonthRow key={m.month} campaignId={campaignId} row={m} canEdit={canEdit} />)}
-          </tbody>
-        </table>
+      {/* A grid rather than a table: on a phone each month stacks into a small card, where
+          the table hid cost per inquiry off to the right (design check, 9 Dec 2026). */}
+      <div className="text-sm">
+        <div aria-hidden className={`hidden sm:grid ${COLS} sm:items-end text-xs text-gray-500 border-b border-gray-100 py-1.5 font-medium`}>
+          <span>Month</span>
+          <span className="text-right">Spend</span>
+          <span className="text-right">Views</span>
+          <span className="text-right">Inquiries</span>
+          <span className="text-right">Tracker leads</span>
+          <span className="text-right">Cost per inquiry</span>
+        </div>
+        <ul aria-label="Months">
+          {months.map((m) => <MonthRow key={m.month} campaignId={campaignId} row={m} canEdit={canEdit} />)}
+        </ul>
       </div>
     </div>
   );
@@ -85,23 +86,33 @@ function MonthRow({ campaignId, row, canEdit }: { campaignId: string; row: Campa
       aria-label={`${field === 'views' ? 'Listing views' : 'Inquiries'} in ${monthLabel(row.month)}`}
       inputMode="numeric"
       placeholder="—"
-      className="w-24 ml-auto"
+      className="w-full"
       classNames={{ input: 'text-right tabular-nums' }}
       value={value}
       onValueChange={set}
       onBlur={() => commit(field, value)}
     />
-  ) : <span className="tabular-nums">{row[field] ?? <span className="text-gray-500">—</span>}</span>);
+  ) : <span className="block sm:text-right tabular-nums">{row[field] ?? <span className="text-gray-500">—</span>}</span>);
 
+  const perInquiry = row.costPerInquiry != null ? fmt(row.costPerInquiry) : '—';
   return (
-    <tr className="border-b border-gray-50">
-      <td className="py-1.5 pr-3 whitespace-nowrap text-gray-800">{monthLabel(row.month)}</td>
-      <td className="py-1.5 pr-3 text-right tabular-nums">{fmt(row.spend)}</td>
-      <td className="py-1.5 pr-3 text-right">{cell('views', views, setViews)}</td>
-      <td className="py-1.5 pr-3 text-right">{cell('inquiries', inquiries, setInquiries)}</td>
-      <td className="py-1.5 pr-3 text-right tabular-nums">{row.trackerLeads}</td>
-      <td className="py-1.5 text-right tabular-nums text-gray-700">{row.costPerInquiry != null ? fmt(row.costPerInquiry) : '—'}</td>
-    </tr>
+    <li className={`grid grid-cols-2 gap-x-3 gap-y-1.5 py-2.5 sm:py-1.5 sm:gap-y-0 border-b border-gray-100 ${COLS}`}>
+      <span className="font-medium sm:font-normal whitespace-nowrap text-gray-800">{monthLabel(row.month)}</span>
+      <span className="text-right tabular-nums"><span className="sr-only">Spend </span>{fmt(row.spend)}</span>
+      <div>
+        <span className="block text-xs text-gray-500 mb-0.5 sm:sr-only">Views</span>
+        {cell('views', views, setViews)}
+      </div>
+      <div>
+        <span className="block text-xs text-gray-500 mb-0.5 sm:sr-only">Inquiries</span>
+        {cell('inquiries', inquiries, setInquiries)}
+      </div>
+      <span className="col-span-2 sm:hidden text-xs text-gray-600">
+        {row.trackerLeads} tracker {row.trackerLeads === 1 ? 'lead' : 'leads'} · {perInquiry} per inquiry
+      </span>
+      <span className="hidden sm:block text-right tabular-nums"><span className="sr-only">Tracker leads </span>{row.trackerLeads}</span>
+      <span className="hidden sm:block text-right tabular-nums text-gray-700"><span className="sr-only">Cost per inquiry </span>{perInquiry}</span>
+    </li>
   );
 }
 

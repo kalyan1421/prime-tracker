@@ -335,7 +335,8 @@ function BudgetTable({ children }: { children: React.ReactNode }) {
         <span>Monthly budget</span>
         <span className="text-right">Spent this month</span>
         <span>Pace</span>
-        <span className="text-right">Per day needed</span>
+        {/* "Needed" read as a target to hit; it is the most a day can spend and stay on budget. */}
+        <span className="text-right" title="Budget left ÷ days left in the month">Per day left</span>
         <span>Lifetime cap</span>
         <span className="text-right">Spent all time</span>
       </div>
@@ -419,7 +420,7 @@ function BudgetRow({ line, depth, hasChildren, expanded, onToggle, draft, onDraf
             </div>
           ) : <span className="text-sm text-gray-500">—</span>}
         </Field>
-        <Field label="Per day needed" right>
+        <Field label="Per day left" right>
           <span className="text-sm tabular-nums text-gray-800">
             {m && m.dailyNeeded != null ? fmt(m.dailyNeeded) : <span className="text-gray-500">—</span>}
           </span>

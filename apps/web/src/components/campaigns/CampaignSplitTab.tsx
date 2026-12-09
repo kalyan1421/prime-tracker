@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Autocomplete, AutocompleteItem, Button, Chip, Input, Progress, Radio, RadioGroup, Spinner, addToast } from '@heroui/react';
 import { Link } from 'react-router-dom';
-import { FiPlus, FiTrash2, FiX } from 'react-icons/fi';
+import { FiPlus, FiTrash2 } from 'react-icons/fi';
 import { useAuthStore } from '../../store/authStore';
 import {
   PACE_COLOR, PACE_LABEL, useCampaignPlaces, useCampaignSplits, useDeleteCampaignSplit, useSaveCampaignSplit,
@@ -127,7 +127,7 @@ function BudgetSummary({ budget }: { budget?: CampaignBudgetStatus | null }) {
               />
               <p className="text-xs text-gray-600 mt-1.5">
                 {m.pace != null ? `Pace ${Math.round(m.pace * 100)}%` : 'Starts counting tomorrow'}
-                {m.dailyNeeded != null ? ` · ${fmt(m.dailyNeeded)} a day from here` : ''}
+                {m.dailyNeeded != null ? ` · ${fmt(m.dailyNeeded)} a day left` : ''}
               </p>
             </div>
           )}
@@ -335,12 +335,14 @@ function SplitEditor({ campaignId, start, from, onDone }: {
 
       <div className="space-y-2">
         {lines.map((l, i) => (
-          <div key={l.key} className="flex items-start gap-2">
+          // On a phone the place takes the whole row; beside the amount it was cut to
+          // "APARNA · I" and B1 couldn't be told from B2 (design check, 9 Dec 2026).
+          <div key={l.key} className="flex flex-wrap sm:flex-nowrap items-start gap-2 pb-2 border-b border-gray-100 last:border-0 sm:pb-0 sm:border-0">
             <Autocomplete
               size="sm"
               aria-label={`Place ${i + 1}`}
               placeholder={placesQ.isLoading ? 'Loading places…' : 'Project, building or unit'}
-              className="flex-1 min-w-0"
+              className="basis-full sm:basis-auto sm:flex-1 min-w-0"
               defaultItems={options}
               selectedKey={l.place}
               onSelectionChange={(k) => update(l.key, { place: k == null ? null : String(k) })}
@@ -383,7 +385,7 @@ function SplitEditor({ campaignId, start, from, onDone }: {
               isDisabled={lines.length === 1}
               onPress={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}
             >
-              <FiX className="text-gray-500" />
+              <FiTrash2 aria-hidden className="text-gray-500" />
             </Button>
           </div>
         ))}

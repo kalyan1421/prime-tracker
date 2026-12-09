@@ -120,7 +120,7 @@ export default function CampaignsPage() {
           </h1>
           <p className="text-sm text-gray-500 mt-1">Marketing spend, lead attribution, and ROI by campaign — combined across every project.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* One primary action (design audit, 9 Dec 2026): entering the day's numbers is the
               agency's daily job; a new campaign is occasional, so it is the quieter button. */}
           <Button as={Link} to="/campaigns/daily" size="sm" variant={canSpend ? 'solid' : 'flat'} color={canSpend ? 'primary' : 'default'} startContent={<FiCalendar />}>

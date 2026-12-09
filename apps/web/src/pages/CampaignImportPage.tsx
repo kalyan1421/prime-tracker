@@ -131,12 +131,13 @@ export default function CampaignImportPage() {
     <div className={`p-4 sm:p-6 space-y-4 max-w-6xl mx-auto ${plan ? 'pb-28' : ''}`}>
       <div className="min-w-0">
         <Link to="/campaigns/daily" className="text-sm text-blue-700 hover:underline inline-flex items-center gap-1">
-          <FiArrowLeft aria-hidden /> Daily update
+          <FiArrowLeft aria-hidden /> {canImport ? 'Daily update' : 'Daily numbers'}
         </Link>
-        <h1 className="text-2xl font-semibold text-gray-800 mt-1">Import from CSV</h1>
+        <h1 className="text-2xl font-semibold text-gray-800 mt-1">{canImport ? 'Import from CSV' : 'CSV imports'}</h1>
         <p className="text-sm text-gray-500 mt-1 max-w-3xl">
-          Upload a day-by-day export from Meta Ads Manager or Google Ads, or the tracker's template. You'll see what
-          changes before anything is saved, and every import can be undone.
+          {canImport
+            ? 'Upload a day-by-day export from Meta Ads Manager or Google Ads, or the tracker\'s template. You\'ll see what changes before anything is saved, and every import can be undone.'
+            : 'Files the agency has imported from Meta and Google Ads. Only people who enter ad spend can import or undo.'}
         </p>
       </div>
 
@@ -156,8 +157,9 @@ export default function CampaignImportPage() {
             ) : (
               <>
                 <FiUploadCloud aria-hidden className="text-2xl text-gray-400" />
-                <p className="text-sm text-gray-700">Drop a CSV file here, or</p>
-                <Button color="primary" size="sm" onPress={() => input.current?.click()}>Choose file</Button>
+                {/* Phones can't drag a file in, so they get the button alone. */}
+                <p className="hidden sm:block text-sm text-gray-700">Drop a CSV file here, or</p>
+                <Button color="primary" onPress={() => input.current?.click()}>Choose file</Button>
                 <p className="text-xs text-gray-500">.csv up to 3 MB</p>
               </>
             )}
@@ -208,7 +210,8 @@ export default function CampaignImportPage() {
       {plan && (
         <div className="fixed bottom-0 inset-x-0 z-30 border-t border-gray-200 bg-white/95 backdrop-blur px-4 py-3">
           <div className="max-w-6xl mx-auto flex items-center justify-end gap-3 flex-wrap">
-            <p className="text-sm text-gray-600 text-right" aria-live="polite">
+            {/* On a phone the summary takes its own line above the buttons. */}
+            <p className="basis-full sm:basis-auto text-sm text-gray-600 sm:text-right" aria-live="polite">
               {toSave === 0
                 ? 'Nothing to save: every matched day is the same as what is saved.'
                 : <>{plural(toSave, 'day')} will be saved{plan.totals.spendChange !== 0 && <> · spend {plan.totals.spendChange > 0 ? '+' : '−'}{usd2(Math.abs(plan.totals.spendChange))}</>}</>}
@@ -368,7 +371,7 @@ function Preview({
       </div>
 
       <div className="rounded-xl border border-gray-200 bg-white">
-        <div className="flex gap-1 overflow-x-auto overflow-y-hidden px-3 pt-3 border-b border-gray-100" role="tablist" aria-label="Days in the file">
+        <div className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 pt-3 border-b border-gray-100" role="tablist" aria-label="Days in the file">
           {FILTERS.map((f) => {
             const n = f.key === 'update' ? t.update : f.key === 'create' ? t.create : f.key === 'skip' ? t.skip : t.unchanged;
             const on = filter === f.key;
@@ -409,7 +412,12 @@ function DayRow({ row, name }: { row: ImportPlanRow; name: string }) {
           <span className="flex flex-wrap gap-x-3 gap-y-0.5">
             {Object.entries(row.diffs).map(([f, [from, to]]) => (
               <span key={f}>
-                {DIFF_LABEL[f] ?? f} <span className="text-gray-500 line-through decoration-gray-400">{showValue(f, from)}</span> → <span className="font-medium text-gray-900">{showValue(f, to)}</span>
+                {/* A crossed-out "blank" read as a value being removed; an empty cell being filled
+                    in says so instead. */}
+                {DIFF_LABEL[f] ?? f}{' '}
+                {from == null || from === ''
+                  ? <><span className="font-medium text-gray-900">{showValue(f, to)}</span> <span className="text-gray-500">(was empty)</span></>
+                  : <><span className="text-gray-500 line-through decoration-gray-400">{showValue(f, from)}</span> → <span className="font-medium text-gray-900">{showValue(f, to)}</span></>}
               </span>
             ))}
             {row.overManual && <span className="text-amber-700">typed in by hand</span>}

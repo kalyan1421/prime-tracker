@@ -360,12 +360,14 @@ export default function SettingsPage() {
                               />
                             </div>
 
-                            {/* Email — default / always / never */}
+                            {/* Email — default / always / never. A muted type sends no email either
+                                (NotificationsService.send skips muted users), so the choice is greyed
+                                out rather than showing "Default · On" for something that never arrives. */}
                             <EmailChoiceControl
                               value={emailChoice}
                               defaultsTo={defaultsTo}
                               label={row.label}
-                              isDisabled={busy}
+                              isDisabled={busy || !row.enabled}
                               onChange={(choice) =>
                                 save(row.type, {
                                   emailEnabled: choice === 'default' ? null : choice === 'on',
