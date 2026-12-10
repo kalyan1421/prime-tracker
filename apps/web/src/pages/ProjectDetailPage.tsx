@@ -244,7 +244,7 @@ import { ConstructionBoard } from '../components/ConstructionBoard';
 import { ScrollableTabStrip } from '../components/ScrollableTabStrip';
 import { ProjectInteriorTab } from '../components/ProjectInteriorTab';
 import { DealCampaignSelect } from '../components/DealCampaignSelect';
-import { LeadSourcePicker, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourcePicker';
+import { LeadSourceSelect, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourceSelect';
 import { CHANNELS, channelLabel } from '../utils/channels';
 
 export default function ProjectDetailPage() {
@@ -6565,7 +6565,9 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
   const { data: projectUnits } = useUnits(projectId);
   const createLead = useCreateLead();
   const updateLead = useUpdateLead();
-  // Campaigns linked to this project plus portfolio-wide ones, planned or active.
+  // Campaigns attributable from inside a project: those linked to it, plus portfolio-wide
+  // ones. PLANNED counts as well as ACTIVE — a campaign is created PLANNED, so filtering
+  // to ACTIVE alone hid one you had just set up. PAUSED/COMPLETED stay out.
   const leadCampaignOptions = useAttributableCampaigns(projectId);
   const deleteLead = useDeleteLead();
   const addActivity = useAddLeadActivity();
@@ -6589,14 +6591,14 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
 
   const { data: activities } = useLeadActivities(selectedLead?.id || '');
 
-  const [form, setForm] = useState({ name: '', email: '', phone: '', source: '', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', source: 'WEBSITE', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
   const setF = (f: string, v: string) => setForm((prev) => ({ ...prev, [f]: v }));
 
-  const resetForm = () => setForm({ name: '', email: '', phone: '', source: '', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
+  const resetForm = () => setForm({ name: '', email: '', phone: '', source: 'WEBSITE', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
 
   const openNewForm = () => { resetForm(); setEditLead(null); setShowForm(true); };
   const openEditForm = (lead: any) => {
-    setForm({ name: lead.name || '', email: lead.email || '', phone: lead.phone || '', source: lead.source || '', sourceOther: lead.sourceOther || '', status: lead.status || 'NEW', unitId: lead.unitId || '', unitInterest: lead.unitInterest || '', budget: lead.budget ? String(Number(lead.budget)) : '', notes: lead.notes || '', campaignId: lead.campaignId || '' });
+    setForm({ name: lead.name || '', email: lead.email || '', phone: lead.phone || '', source: lead.source || 'WEBSITE', sourceOther: lead.sourceOther || '', status: lead.status || 'NEW', unitId: lead.unitId || '', unitInterest: lead.unitInterest || '', budget: lead.budget ? String(Number(lead.budget)) : '', notes: lead.notes || '', campaignId: lead.campaignId || '' });
     setEditLead(lead);
     setShowForm(true);
   };
@@ -6615,6 +6617,9 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
         unitInterest: form.unitInterest || undefined,
         budget: form.budget ? parseFloat(form.budget) : undefined,
         notes: form.notes || undefined,
+        // Campaign attribution was missing from this form entirely, so a lead created
+        // or edited from inside a project could never be attributed.
+        campaignId: form.campaignId || (editLead ? null : undefined),
       };
       if (editLead) {
         await updateLead.mutateAsync({ id: editLead.id, data: payload });
@@ -7129,18 +7134,11 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
           <ModalHeader>{editLead ? 'Edit Lead' : 'New Lead'}</ModalHeader>
           <ModalBody>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* One Source question: a campaign, or where else it came from. */}
-              <LeadSourcePicker
-                className="sm:col-span-2"
-                campaigns={leadCampaignOptions}
-                current={editLead?.campaign ?? null}
-                value={form}
-                onChange={(v) => setForm((f) => ({ ...f, ...v }))}
-              />
               <Input size="sm" label="Name" value={form.name} onChange={(e) => setF('name', e.target.value)} />
               <Input size="sm" label="Email" type="email" value={form.email} onChange={(e) => setF('email', e.target.value)} />
               <Input size="sm" label="Phone" value={form.phone} onChange={(e) => setF('phone', e.target.value)} />
               <Input size="sm" label="Budget ($)" type="number" value={form.budget} onChange={(e) => setF('budget', e.target.value)} />
+              <LeadSourceSelect value={form} onChange={(v) => setForm((f) => ({ ...f, ...v }))} />
               <Select size="sm" label="Status" selectedKeys={new Set([form.status])} onSelectionChange={(k) => setF('status', Array.from(k)[0] as string)}>
                 {leadStatusOpts.map((o) => <SelectItem key={o.value} textValue={o.label}>{o.label}</SelectItem>)}
               </Select>
@@ -7158,6 +7156,23 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
                 })}
               </Select>
               <Input size="sm" label="Notes on interest" placeholder="e.g. 2BR preference" value={form.unitInterest} onChange={(e) => setF('unitInterest', e.target.value)} className="sm:col-span-2" />
+              <Select
+                size="sm"
+                label="Campaign"
+                placeholder="No specific campaign"
+                className="sm:col-span-2"
+                selectedKeys={form.campaignId ? new Set([form.campaignId]) : new Set()}
+                onSelectionChange={(k) => setF('campaignId', (Array.from(k)[0] as string) || '')}
+                description={leadCampaignOptions.length === 0
+                  ? 'No planned or active campaign is linked to this project yet.'
+                  : undefined}
+              >
+                {leadCampaignOptions.map((c) => (
+                  <SelectItem key={c.id} textValue={c.name}>
+                    {c.name} · {channelLabel(c.channel, c.channelOther, true)}
+                  </SelectItem>
+                ))}
+              </Select>
               <Textarea size="sm" label="Notes" value={form.notes} onChange={(e) => setF('notes', e.target.value)} minRows={2} className="sm:col-span-2" />
             </div>
           </ModalBody>

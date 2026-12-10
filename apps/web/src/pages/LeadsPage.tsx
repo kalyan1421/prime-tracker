@@ -29,7 +29,7 @@ import { LeadAttribution } from '../components/LeadAttribution';
 import { UserSelect } from '../components/UserSelect';
 import { BulkTagLeadsModal } from '../components/BulkTagLeadsModal';
 import { ConvertLeadToLeaseModal } from '../components/ConvertLeadToLeaseModal';
-import { LeadSourcePicker, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourcePicker';
+import { LeadSourceSelect, sourceFromCampaign, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourceSelect';
 import { CHANNELS, channelLabel } from '../utils/channels';
 import { campaignTags, leadCampaignIds, leadSources, mainPlusCount } from '../utils/leadTags';
 import { fmtDate, errMsg } from '../utils/fmt';
@@ -395,7 +395,7 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
         <div className="mb-4 p-3 bg-gray-50 rounded-lg text-xs text-gray-600">{lead.notes}</div>
       )}
 
-      <LeadAttribution lead={lead} />
+      <LeadAttribution lead={lead} sourceLabels={SOURCE_LABELS} allSources={LEAD_SOURCES} />
 
       {/* What the lead turned into, so the thread from lead to deal can be followed from
           here to the unit page rather than reconstructed from the activity log. */}
@@ -682,8 +682,7 @@ function LeadFormModal({
     name: lead?.name || '',
     email: lead?.email || '',
     phone: lead?.phone || '',
-    // No default: the one Source question is answered, not pre-filled with Website.
-    source: lead?.source || '',
+    source: lead?.source || 'WEBSITE',
     sourceOther: lead?.sourceOther || '',
     status: lead?.status || 'NEW',
     unitId: lead?.unitId || '',
@@ -706,6 +705,7 @@ function LeadFormModal({
   const otherCampaignNames = isEdit
     ? campaignTags(lead).filter((t) => !t.isPrimary).map((t) => t.campaign?.name).filter(Boolean) as string[]
     : [];
+  const otherSourceCount = isEdit ? Math.max(0, leadSources(lead).length - 1) : 0;
 
   // Reset form every time the modal opens or switches to a different lead.
   useEffect(() => {
@@ -718,6 +718,10 @@ function LeadFormModal({
   // unit" read as if the building choice did nothing.
   const { data: formUnits } = useUnits(form.projectId || '', form.buildingId || undefined);
   const { data: formBuildings } = useBuildings(form.projectId || '');
+  const campaignSelected = !!form.campaignId;
+  // Campaign options: portfolio-wide campaigns (projectId null) + campaigns tied to
+  // this project, PLANNED or ACTIVE. The picker shows both so a lead on Spur Plaza can
+  // attribute to either a Spur-specific campaign or a brand-wide Prime Developers push.
   const campaignOptions = useAttributableCampaigns(form.projectId);
 
   const set = (field: string, val: string) => {
@@ -740,8 +744,8 @@ function LeadFormModal({
   };
 
   const handleSubmit = async () => {
-    if (!form.projectId) {
-      addToast({ title: 'Project is required', color: 'warning' });
+    if (!form.projectId || !form.source) {
+      addToast({ title: 'Project and Source are required', color: 'warning' });
       return;
     }
     const sourceIssue = sourceProblem(form);
@@ -773,6 +777,7 @@ function LeadFormModal({
         budget: form.budget ? parseFloat(form.budget) : undefined,
         notes: form.notes || undefined,
         assignedTo: form.assignedTo || (isEdit ? null : undefined),
+        campaignId: form.campaignId || (isEdit ? null : undefined),
         // Same clear-on-edit shape as the fields above: '' means "unset it" when editing,
         // and "don't send it" on create. Sending '' would fail IsDateString validation.
         followUpDate: form.followUpDate || (isEdit ? null : undefined),
@@ -800,20 +805,37 @@ function LeadFormModal({
         <ModalHeader>{isEdit ? 'Edit Lead' : 'New Lead'}</ModalHeader>
         <ModalBody>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* One Source question, first: a lead usually arrives FROM a campaign or a
-                channel and the project is worked out afterwards. Campaigns and channels
-                share the list; picking a campaign sets the source from its channel. */}
-            <LeadSourcePicker
+            {/* Campaign leads the form: a lead usually arrives FROM a campaign and the
+                project is worked out afterwards, so asking for the project first inverted
+                the real order and cost the attribution when nobody went back for it.
+                Choosing one also fills in Source with the campaign's channel (the same
+                list), which can still be changed below. */}
+            <Select
+              size="sm"
+              label={otherCampaignNames.length ? 'Main campaign' : 'Campaign'}
+              placeholder="No specific campaign"
+              selectedKeys={form.campaignId ? new Set([form.campaignId]) : new Set()}
+              onSelectionChange={(keys) => {
+                const id = (Array.from(keys)[0] as string) || '';
+                setForm((f) => ({ ...f, campaignId: id, ...(sourceFromCampaign(campaignOptions.find((c) => c.id === id)) ?? {}) }));
+              }}
               className="sm:col-span-2"
-              label={otherCampaignNames.length ? 'Main source' : 'Source'}
-              campaigns={campaignOptions}
-              current={lead?.campaign ?? null}
-              value={form}
-              onChange={(v) => setForm((f) => ({ ...f, ...v }))}
-              description={otherCampaignNames.length
-                ? `Also tagged: ${otherCampaignNames.join(', ')}. Add or remove them in the lead's Source panel.`
-                : undefined}
-            />
+              description={
+                otherCampaignNames.length
+                  ? `Also tagged: ${otherCampaignNames.join(', ')}. Add or remove campaigns in the lead's Attribution panel.`
+                  : campaignOptions.length === 0
+                  ? (form.projectId
+                      ? 'No planned or active campaign is linked to this project yet.'
+                      : 'No portfolio-wide campaign is planned or active. Pick a project to see its own.')
+                  : campaignSelected
+                    ? 'Source is taken from this campaign — change it below only if it differs.'
+                    : undefined
+              }
+            >
+              {campaignOptions.map((c) => (
+                <SelectItem key={c.id} textValue={c.name}>{c.name} · {channelLabel(c.channel, c.channelOther, true)}</SelectItem>
+              ))}
+            </Select>
             {!defaultProjectId && (
               <div className="sm:col-span-2">
                 <Select
@@ -833,6 +855,12 @@ function LeadFormModal({
             <Input size="sm" label="Email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} />
             <Input size="sm" label="Phone" value={form.phone} onChange={(e) => set('phone', e.target.value)} isRequired />
             <Input size="sm" label="Budget ($)" type="number" min={0} value={form.budget} onChange={(e) => set('budget', e.target.value)} />
+            <LeadSourceSelect
+              label={otherSourceCount ? 'Main source' : 'Source'}
+              isRequired={!campaignSelected}
+              value={form}
+              onChange={(v) => setForm((f) => ({ ...f, ...v }))}
+            />
             <Select
               size="sm"
               label="Status"
@@ -1861,6 +1889,8 @@ export default function LeadsPage() {
         isOpen={isBulkOpen}
         onClose={onBulkClose}
         leadIds={[...picked]}
+        sourceLabels={SOURCE_LABELS}
+        allSources={LEAD_SOURCES}
         onDone={stopSelecting}
       />
     </div>

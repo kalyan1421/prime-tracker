@@ -5,26 +5,30 @@ import { useBrokers, useCampaigns, useSetLeadTags, useUpdateLead } from '../hook
 import { useAuthStore } from '../store/authStore';
 import { campaignTags, sourceTags } from '../utils/leadTags';
 import { channelLabel } from '../utils/channels';
-import { SourceSearch } from './LeadSourcePicker';
 import { errMsg } from '../utils/fmt';
 
 /**
- * Where a lead came from: the campaigns and sources it is tagged with, in ONE row, and the
- * broker who brought it.
+ * Where a lead came from: every campaign and source it is tagged with, and the broker who
+ * brought it (December plan, phase 2).
  *
- * One row since 10 Dec 2026 (client: "why do we need two, campaign and source"). A
- * campaign's channel is the lead's source, so a source chip is only shown when it says
- * something a campaign chip doesn't (a lead that came from Meta ads AND a referral).
- *
- * The starred chip is the MAIN one: the main campaign when the lead has one, else the main
- * source. It is what the lead list and form show, and the campaign a sale or lease is
- * credited to when the lead converts. The others still count the lead as theirs on the
+ * The starred chip of each kind is the MAIN one. It is what the lead list, the campaign
+ * filter and the lead form show, and it is the campaign a sale or lease is credited to
+ * when the lead converts. The others still count the lead as one of theirs on the
  * Campaigns page.
+ *
+ * Campaigns and sources stay two rows. They were merged into one "Source" row on 10 Dec
+ * 2026 and split again the same day at the client's request.
  *
  * Every change saves straight away: a tag is one click, and a Save button for one click
  * is a step people forget.
  */
-export function LeadAttribution({ lead }: { lead: any }) {
+export function LeadAttribution({
+  lead, sourceLabels, allSources,
+}: {
+  lead: any;
+  sourceLabels: Record<string, string>;
+  allSources: string[];
+}) {
   const { hasPermission } = useAuthStore();
   const canEdit = hasPermission('lead:edit');
   const setTags = useSetLeadTags();
@@ -33,7 +37,7 @@ export function LeadAttribution({ lead }: { lead: any }) {
   const { data: brokersData } = useBrokers();
   const campaigns: any[] = (campaignsData as any[]) || [];
   const brokers: any[] = (brokersData as any[]) || [];
-  const [adding, setAdding] = useState<null | 'source' | 'broker'>(null);
+  const [adding, setAdding] = useState<null | 'campaign' | 'source' | 'broker'>(null);
 
   const cTags = campaignTags(lead);
   const sTags = sourceTags(lead);
@@ -57,12 +61,12 @@ export function LeadAttribution({ lead }: { lead: any }) {
   };
   const base = { campaignIds: cIds, primaryCampaignId: mainC, sources: sIds, primarySource: mainS };
 
-  const campaignOf = (id: string) => cTags.find((t) => t.campaignId === id)?.campaign ?? campaigns.find((c) => c.id === id);
-  const campaignName = (id: string) => campaignOf(id)?.name ?? 'Campaign';
-  // A source that only repeats a tagged campaign's channel says nothing new.
-  const campaignChannels = new Set(cIds.map((id) => campaignOf(id)?.channel).filter(Boolean));
-  const extraSources = sTags.filter((t) => !campaignChannels.has(t.source));
-  const sourceName = (s: string) => channelLabel(s, s === lead.source ? lead.sourceOther : null, true);
+  const campaignName = (t: any) =>
+    t.campaign?.name ?? campaigns.find((c) => c.id === t.campaignId)?.name ?? 'Campaign';
+  const addableCampaigns = campaigns
+    .filter((c) => !cIds.includes(c.id))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const addableSources = allSources.filter((s) => !sIds.includes(s));
 
   const setBroker = async (brokerId: string) => {
     try {
@@ -75,28 +79,27 @@ export function LeadAttribution({ lead }: { lead: any }) {
   };
 
   return (
-    <section className="mb-4 rounded-lg border border-gray-200 p-3" aria-label="Where this lead came from">
+    <section className="mb-4 rounded-lg border border-gray-200 p-3" aria-label="Attribution">
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Where it came from</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Attribution</p>
         <p className="text-[11px] text-gray-500">
           <FiStar className="inline w-3 h-3 -mt-0.5 text-amber-500 fill-current" aria-hidden="true" /> = main
         </p>
       </div>
 
-      <Row label="Source">
+      <Row label="Campaigns">
+        {cTags.length === 0 && <span className="text-xs text-gray-500">None</span>}
         {cTags.map((t) => {
-          const c = campaignOf(t.campaignId!);
-          const name = campaignName(t.campaignId!);
+          const name = campaignName(t);
           const isMain = t.campaignId === mainC;
           return (
             <TagChip
-              key={`c:${t.campaignId}`}
+              key={t.campaignId}
               label={t.campaign?.deletedAt ? `${name} (archived)` : name}
-              hint={c?.channel ? `Campaign · ${channelLabel(c.channel, c.channelOther, true)}` : 'Campaign'}
+              kind="campaign"
               isMain={isMain}
-              canMakeMain
               canEdit={canEdit && !busy}
-              onMakeMain={() => save({ ...base, primaryCampaignId: t.campaignId }, `${name} is now the main source`)}
+              onMakeMain={() => save({ ...base, primaryCampaignId: t.campaignId }, `${name} is now the main campaign`)}
               onRemove={() => {
                 const rest = cIds.filter((id) => id !== t.campaignId);
                 save(
@@ -107,16 +110,37 @@ export function LeadAttribution({ lead }: { lead: any }) {
             />
           );
         })}
-        {extraSources.map((t) => {
-          const name = sourceName(t.source!);
+        {canEdit && addableCampaigns.length > 0 && adding !== 'campaign' && (
+          <AddButton label="Add campaign" onPress={() => setAdding('campaign')} />
+        )}
+      </Row>
+      {adding === 'campaign' && (
+        <Picker
+          label="Add a campaign"
+          options={addableCampaigns.map((c) => ({
+            key: c.id,
+            label: `${c.name}${c.channel ? ` · ${channelLabel(c.channel, c.channelOther, true)}` : ''}`,
+          }))}
+          onPick={(id) => {
+            const name = campaigns.find((c) => c.id === id)?.name ?? 'campaign';
+            save({ ...base, campaignIds: [...cIds, id], primaryCampaignId: mainC ?? id }, `Tagged ${name}`);
+          }}
+          onCancel={() => setAdding(null)}
+          busy={busy}
+        />
+      )}
+
+      <Row label="Sources">
+        {sTags.map((t) => {
+          const name = t.source === 'OTHER' && t.source === lead.source && lead.sourceOther
+            ? lead.sourceOther
+            : sourceLabels[t.source!] || t.source!;
           return (
             <TagChip
-              key={`s:${t.source}`}
+              key={t.source}
               label={name}
-              hint="Source"
-              // With a campaign, the main source is that campaign's channel.
-              isMain={!mainC && t.source === mainS}
-              canMakeMain={!mainC}
+              kind="source"
+              isMain={t.source === mainS}
               canEdit={canEdit && !busy}
               onMakeMain={() => save({ ...base, primarySource: t.source! }, `${name} is now the main source`)}
               // A lead always has a source, so the last one can't be removed.
@@ -130,29 +154,18 @@ export function LeadAttribution({ lead }: { lead: any }) {
             />
           );
         })}
-        {canEdit && adding !== 'source' && (
-          <AddButton label="Add a campaign or source" onPress={() => setAdding('source')} />
+        {canEdit && addableSources.length > 0 && adding !== 'source' && (
+          <AddButton label="Add source" onPress={() => setAdding('source')} />
         )}
       </Row>
       {adding === 'source' && (
-        <div className="flex items-center gap-1.5 pl-[5rem] pb-1">
-          <SourceSearch
-            className="flex-1"
-            autoFocus
-            campaigns={campaigns}
-            exclude={[...cIds.map((id) => `c:${id}`), ...sIds.map((s) => `s:${s}`)]}
-            isDisabled={busy}
-            onPick={(p) => {
-              if ('campaignId' in p) {
-                save({ ...base, campaignIds: [...cIds, p.campaignId], primaryCampaignId: mainC ?? p.campaignId },
-                  `Tagged ${campaigns.find((c) => c.id === p.campaignId)?.name ?? 'campaign'}`);
-              } else {
-                save({ ...base, sources: [...sIds, p.source] }, `Tagged ${channelLabel(p.source, null, true)}`);
-              }
-            }}
-          />
-          <Button size="sm" variant="light" className="min-w-0 px-2" onPress={() => setAdding(null)}>Cancel</Button>
-        </div>
+        <Picker
+          label="Add a source"
+          options={addableSources.map((s) => ({ key: s, label: sourceLabels[s] || s }))}
+          onPick={(s) => save({ ...base, sources: [...sIds, s] }, `Tagged ${sourceLabels[s] || s}`)}
+          onCancel={() => setAdding(null)}
+          busy={busy}
+        />
       )}
 
       {(brokers.length > 0 || lead.broker) && (
@@ -198,13 +211,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 function TagChip({
-  label, hint, isMain, canMakeMain, canEdit, onMakeMain, onRemove,
+  label, kind, isMain, canEdit, onMakeMain, onRemove,
 }: {
   label: string;
-  /** "Campaign · Meta" or "Source": shown on hover and read out. */
-  hint: string;
+  kind: 'campaign' | 'source';
   isMain: boolean;
-  canMakeMain: boolean;
   canEdit: boolean;
   onMakeMain: () => void;
   onRemove?: () => void;
@@ -215,31 +226,26 @@ function TagChip({
         isMain ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-white border-gray-200 text-gray-700'
       }`}
     >
-      {isMain || !canEdit || !canMakeMain ? (
-        (isMain || canMakeMain) && (
-          <span className="pl-1.5" title={isMain ? 'Main source' : undefined}>
-            <FiStar
-              className={`w-3 h-3 ${isMain ? 'text-amber-500 fill-current' : 'text-gray-300'}`}
-              aria-label={isMain ? 'Main source' : undefined}
-              aria-hidden={isMain ? undefined : true}
-            />
-          </span>
-        )
+      {isMain || !canEdit ? (
+        <span className="pl-1.5" title={isMain ? `Main ${kind}` : undefined}>
+          <FiStar
+            className={`w-3 h-3 ${isMain ? 'text-amber-500 fill-current' : 'text-gray-300'}`}
+            aria-label={isMain ? `Main ${kind}` : undefined}
+            aria-hidden={isMain ? undefined : true}
+          />
+        </span>
       ) : (
         <button
           type="button"
           onClick={onMakeMain}
           className="pl-1.5 pr-0.5 py-0.5 rounded-l-md text-gray-500 hover:text-gray-800"
-          aria-label={`Make ${label} the main source`}
-          title="Make main source"
+          aria-label={`Make ${label} the main ${kind}`}
+          title={`Make main ${kind}`}
         >
           <FiStar className="w-3 h-3" aria-hidden="true" />
         </button>
       )}
-      <span className="px-1.5 py-0.5 truncate max-w-[11rem]" title={`${label} (${hint})`}>
-        {label}
-        <span className="sr-only"> ({hint})</span>
-      </span>
+      <span className="px-1.5 py-0.5 truncate max-w-[11rem]" title={label}>{label}</span>
       {canEdit && onRemove && (
         <button
           type="button"
