@@ -38,7 +38,9 @@ const timeToMin = (v: string) => {
 };
 const minToTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
-export default function VisitAvailabilityPage() {
+/** `embedded`: shown as a tab on the Admin page, which already names it, so it drops the
+ * page padding and uses a smaller heading. */
+export default function VisitAvailabilityPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user, hasPermission } = useAuthStore();
   const canManage = hasPermission('availability:manage');
   const { data: policy } = useVisitPolicy();
@@ -253,12 +255,16 @@ export default function VisitAvailabilityPage() {
   );
 
   return (
-    <div className="p-6 space-y-4 max-w-4xl mx-auto">
+    <div className={embedded ? 'space-y-4 max-w-4xl' : 'p-6 space-y-4 max-w-4xl mx-auto'}>
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-800 flex items-center gap-2">
-            <FiCalendar className="text-blue-600" aria-hidden="true" /> Site Visit Availability
-          </h1>
+          {embedded ? (
+            <h2 className="text-lg font-semibold text-gray-800">Site visit availability</h2>
+          ) : (
+            <h1 className="text-2xl font-semibold text-gray-800 flex items-center gap-2">
+              <FiCalendar className="text-blue-600" aria-hidden="true" /> Site Visit Availability
+            </h1>
+          )}
           <p className="text-sm text-gray-500 mt-1">
             {canManage
               ? 'Publish when you can show properties. Sales books against these windows and you confirm each request.'

@@ -55,9 +55,6 @@ const BASE_NAV_ITEMS = [
   { label: 'Fit-Out & Payments', icon: FiGrid, path: '/interior', permission: 'interior:view' },
   { label: 'Cash Flow', icon: FiTrendingUp, path: '/cashflow', permission: 'financial:view' },
   { label: 'Leads', icon: FiTarget, path: '/leads', permission: 'lead:view' },
-  // Named for what it opens: the visit-availability settings, not a list of visits (UI
-  // audit, 8 Dec 2026). Requested visits surface on the dashboards' attention card.
-  { label: 'Visit Availability', icon: FiCalendar, path: '/settings/availability', permission: 'siteVisit:view' },
   { label: 'Ads & Campaigns', icon: FiBarChart2, path: '/campaigns', permission: 'campaign:view' },
   { label: 'Investors', icon: FiBriefcase, path: '/investors', permission: 'investor:view' },
   { label: 'Brokers', icon: FiUsers, path: '/brokers', permission: 'broker:view' },
@@ -385,7 +382,7 @@ function Sidebar({
 function TopBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, logout } = useAuthStore();
+  const { user, logout, hasPermission } = useAuthStore();
   const { isOpen: isMfaOpen, onOpen: onMfaOpen, onClose: onMfaClose } = useDisclosure();
   const { data: notifData } = useNotifications(20);
   useNotificationsSocket(); // establishes real-time push; falls back to stale polling silently
@@ -469,21 +466,31 @@ function TopBar({ onToggleSidebar }: { onToggleSidebar: () => void }) {
             </button>
           </DropdownTrigger>
           <DropdownMenu aria-label="User menu">
-            <DropdownItem key="profile" startContent={<FiUser />} onPress={() => navigate('/profile')}>
-              My Profile
-            </DropdownItem>
-            <DropdownItem key="mfa" startContent={<FiShield />} onPress={onMfaOpen}>
-              {user?.mfaEnabled ? 'MFA Settings' : 'Set Up MFA'}
-              {user?.mfaEnabled && (
-                <Chip size="sm" color="success" variant="flat" className="ml-2 text-[11px]">Active</Chip>
-              )}
-            </DropdownItem>
-            <DropdownItem key="notif-settings" startContent={<FiBell />} onPress={() => navigate('/settings/notifications')}>
-              Notification Settings
-            </DropdownItem>
-            <DropdownItem key="signout" startContent={<FiLogOut />} onPress={handleLogout} color="danger">
-              Sign Out
-            </DropdownItem>
+            {[
+              <DropdownItem key="profile" startContent={<FiUser />} onPress={() => navigate('/profile')}>
+                My Profile
+              </DropdownItem>,
+              <DropdownItem key="mfa" startContent={<FiShield />} onPress={onMfaOpen}>
+                {user?.mfaEnabled ? 'MFA Settings' : 'Set Up MFA'}
+                {user?.mfaEnabled && (
+                  <Chip size="sm" color="success" variant="flat" className="ml-2 text-[11px]">Active</Chip>
+                )}
+              </DropdownItem>,
+              <DropdownItem key="notif-settings" startContent={<FiBell />} onPress={() => navigate('/settings/notifications')}>
+                Notification Settings
+              </DropdownItem>,
+              // Out of the sidebar since 10 Dec 2026: admins manage everyone's hours on the
+              // Admin page, and each host sets their own here. (A list, because the menu's
+              // children can't be a conditional `false`.)
+              ...(hasPermission('siteVisit:view') ? [
+                <DropdownItem key="availability" startContent={<FiCalendar />} onPress={() => navigate('/settings/availability')}>
+                  My Visit Availability
+                </DropdownItem>,
+              ] : []),
+              <DropdownItem key="signout" startContent={<FiLogOut />} onPress={handleLogout} color="danger">
+                Sign Out
+              </DropdownItem>,
+            ]}
           </DropdownMenu>
         </Dropdown>
       </div>
