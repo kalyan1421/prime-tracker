@@ -11,7 +11,7 @@
 #   aws sso login --profile prime-client
 #   aws ssm send-command --profile prime-client --region us-east-1 \
 #     --instance-ids i-0412241c8f6d080a1 --document-name AWS-RunShellScript \
-#     --parameters commands="$(jq -Rs . < infra/scripts/nginx-compression.sh | jq -c '[.]')" \
+#     --parameters "$(jq -Rs '{commands: [.]}' < infra/scripts/nginx-compression.sh)" \
 #     --comment "nginx compression"
 set -eu
 CONF=/etc/nginx/conf.d/prime-compression.conf

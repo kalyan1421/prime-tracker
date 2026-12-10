@@ -132,6 +132,21 @@ gzip_comp_level 6;
 gzip_min_length 1024;
 gzip_types text/css application/javascript text/javascript application/json application/manifest+json image/svg+xml text/plain;
 NGINX
+# Cache rules for the app. Without them index.html had no Cache-Control, browsers cached
+# it heuristically, and after a deploy an open or returning browser kept running the old
+# app (found 2026-12-10). index.html (every app route falls back to it) is revalidated on
+# each load; /assets/* carry a content hash, so they are cached for good; everything else
+# (API included) is untouched. `expires`, not add_header, because an http-level add_header
+# is dropped by any block that has its own. The live box got the same file from
+# infra/scripts/nginx-cache.sh.
+cat >/etc/nginx/conf.d/prime-cache.conf <<'NGINX'
+map $uri $prime_expires {
+    default      off;
+    /index.html  -1;
+    ~^/assets/   max;
+}
+expires $prime_expires;
+NGINX
 
 # certbot --nginx rewrites this file in place to add :443 and the http->https redirect.
 ln -sf /etc/nginx/sites-available/prime-web /etc/nginx/sites-enabled/prime-web
