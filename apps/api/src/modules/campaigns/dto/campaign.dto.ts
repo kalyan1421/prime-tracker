@@ -16,6 +16,10 @@ export class CreateCampaignDto {
   @IsEnum(CampaignChannel)
   channel!: CampaignChannel;
 
+  /** The channel's name when channel is OTHER ("Radio"). */
+  @IsOptional() @IsString() @MaxLength(60)
+  channelOther?: string | null;
+
   @IsOptional() @IsString() @MaxLength(200)
   externalId?: string;
 
@@ -65,6 +69,9 @@ export class UpdateCampaignDto {
 
   @IsOptional() @IsEnum(CampaignChannel)
   channel?: CampaignChannel;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  channelOther?: string | null;
 
   @IsOptional() @IsString() @MaxLength(200)
   externalId?: string;

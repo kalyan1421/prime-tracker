@@ -9,7 +9,7 @@
 import { useRef, useState } from 'react';
 import {
   Button, Chip, Input, ModalBody, ModalContent, ModalHeader, Progress,
-  Select, SelectItem, Textarea, Tooltip, addToast,
+  Textarea, Tooltip, addToast,
 } from '@heroui/react';
 import { Modal } from './AppModal';
 import {
@@ -19,6 +19,7 @@ import {
 import { useAddSnag, useResolveSnag, useUpdateSnag, useAssignableUsers, usePresignedUpload } from '../hooks/useApi';
 import { errMsg, fmtDate } from '../utils/fmt';
 import { FormError } from './FormError';
+import { UserSelect } from './UserSelect';
 
 // ─── types ────────────────────────────────────────────────────────────────────
 
@@ -289,21 +290,16 @@ export function SnagPanel({
               value={form.room} onChange={set('room')}
               startContent={<FiMapPin size={13} className="text-gray-400" />}
             />
-            <Select
+            <UserSelect
               size="sm"
               label="Assignee"
-              aria-label="Assignee"
+              ariaLabel="Assignee"
               placeholder="Unassigned"
-              selectedKeys={form.assigneeId ? [form.assigneeId] : []}
-              onChange={set('assigneeId')}
+              users={users}
+              value={form.assigneeId}
+              onChange={(id) => setForm((f) => ({ ...f, assigneeId: id ?? '' }))}
               startContent={<FiUser size={13} className="text-gray-400" />}
-            >
-              {users.map((u) => (
-                <SelectItem key={u.id} textValue={u.name || u.email}>
-                  {u.name || u.email}
-                </SelectItem>
-              ))}
-            </Select>
+            />
           </div>
 
           <div className="flex gap-2 items-end">

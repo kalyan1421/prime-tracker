@@ -23,7 +23,7 @@ export type PlaceKind = 'project' | 'building' | 'unit';
 export type DayPin = { kind: PlaceKind; id: string };
 
 export type DaysSheetRow = {
-  campaign: { id: string; name: string; channel: string; status: string; startDate: string | null; endDate: string | null };
+  campaign: { id: string; name: string; channel: string; channelOther?: string | null; status: string; startDate: string | null; endDate: string | null };
   days: Record<string, DayValue | null>;
   expected: Record<string, boolean>;
   trackerLeads: Record<string, number>;
@@ -218,7 +218,7 @@ export type BudgetLine = {
   label: string;
   parentKey: string | null;
   key: string;
-  meta: { channel?: string; status?: string; unitCount?: number } | null;
+  meta: { channel?: string; channelOther?: string | null; status?: string; unitCount?: number } | null;
   monthly: (Pacing & { alert80At: string | null; alert100At: string | null }) | null;
   lifetime: { amount: number; spent: number; used: number; alert80At: string | null; alert100At: string | null } | null;
   spentMonth: number;
@@ -449,7 +449,7 @@ export type ImportPlan = {
   campaigns: ImportFileCampaign[];
   rows: ImportPlanRow[];
   totals: { create: number; update: number; unchanged: number; skip: number; overManual: number; fileSpend: number; spendChange: number };
-  trackerCampaigns: { id: string; name: string; channel: string; externalId: string | null }[];
+  trackerCampaigns: { id: string; name: string; channel: string; channelOther?: string | null; externalId: string | null }[];
 };
 
 export type ImportResult = { batchId: string | null; created: number; updated: number; unchanged: number; skipped: number };

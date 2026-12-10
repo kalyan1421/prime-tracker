@@ -36,6 +36,7 @@ import {
 import { useCollapsibleGroups } from '../hooks/useCollapsibleGroups';
 import { errMsg, fmtDate, localToday } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, chipColor } from './ui';
+import { UserSelect } from './UserSelect';
 import { wideSelectProps } from './ui';
 
 const KIND = 'CONSTRUCTION';
@@ -196,17 +197,14 @@ export function ConstructionBoard({ projectId, canEdit }: { projectId: string; c
             <SelectItem key={b.id} textValue={b.name}>{b.name}</SelectItem>
           ))}
         </Select>
-        <Select
+        <UserSelect
           size="sm"
           label="Assignee"
           className="max-w-[200px]"
-          selectedKeys={assigneeFilter ? [assigneeFilter] : []}
-          onSelectionChange={(k) => setAssigneeFilter(String(Array.from(k)[0] ?? ''))}
-        >
-          {(Array.isArray(users) ? users : []).map((u: any) => (
-            <SelectItem key={u.id} textValue={u.name || u.email}>{u.name || u.email}</SelectItem>
-          ))}
-        </Select>
+          users={Array.isArray(users) ? users : []}
+          value={assigneeFilter}
+          onChange={(id) => setAssigneeFilter(id ?? '')}
+        />
         {(buildingFilter || assigneeFilter) && (
           <Button size="sm" variant="light" onPress={() => { setBuildingFilter(''); setAssigneeFilter(''); }}>
             Clear

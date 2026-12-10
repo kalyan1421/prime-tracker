@@ -9,7 +9,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { LeasesService } from '../leases/leases.service';
 import { DealEventService } from '../../common/utils/deal-event.service';
-import { LeadSource, LeadActivityType, LeadQuality, LeadTagKind, Prisma } from '@prisma/client';
+import { normalizeSource, otherName, sourceOfChannel } from '../../common/channels/channels';
+import { CampaignChannel, LeadSource, LeadActivityType, LeadQuality, LeadTagKind, Prisma } from '@prisma/client';
 
 /** A lead's full set of tags: every campaign and source, with the main one of each. */
 export type LeadTagSet = {
@@ -26,7 +27,7 @@ export type LeadTagSet = {
  */
 const TAGS_INCLUDE = {
   orderBy: [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }],
-  include: { campaign: { select: { id: true, name: true, channel: true, deletedAt: true } } },
+  include: { campaign: { select: { id: true, name: true, channel: true, channelOther: true, deletedAt: true } } },
 };
 
 type TagRow = {
@@ -117,16 +118,30 @@ export class LeadsService {
     tx: Prisma.TransactionClient, leadId: string, next: LeadTagSet, userId?: string,
   ) {
     const campaignIds = [...new Set(next.campaignIds)];
-    const sources = [...new Set(next.sources)];
-    if (sources.length === 0) throw new BadRequestException('A lead needs at least one source');
+    const sources = [...new Set(next.sources.map(normalizeSource))];
     const primaryCampaignId = campaignIds.length === 0 ? null : (next.primaryCampaignId ?? campaignIds[0]);
     if (primaryCampaignId && !campaignIds.includes(primaryCampaignId)) {
       throw new BadRequestException("The main campaign must be one of the lead's campaigns");
     }
-    const primarySource = next.primarySource ?? sources[0];
+    // One list for channels and sources (client, 10 Dec 2026): a lead with a main campaign
+    // came from that campaign's channel, so that is its main source. Nobody picks it twice.
+    let primarySource = normalizeSource(next.primarySource) ?? sources[0];
+    let sourceOther: string | null | undefined;
+    if (primaryCampaignId) {
+      const main = await tx.campaign.findUnique({
+        where: { id: primaryCampaignId }, select: { channel: true, channelOther: true },
+      });
+      if (main) {
+        primarySource = sourceOfChannel(main.channel);
+        sourceOther = main.channel === 'OTHER' ? main.channelOther : null;
+        if (!sources.includes(primarySource)) sources.unshift(primarySource);
+      }
+    }
+    if (sources.length === 0) throw new BadRequestException('A lead needs at least one source');
     if (!sources.includes(primarySource)) {
       throw new BadRequestException("The main source must be one of the lead's sources");
     }
+    if (sourceOther === undefined && primarySource !== 'OTHER') sourceOther = null;
 
     const lead = await tx.lead.findUnique({
       where: { id: leadId },
@@ -169,7 +184,10 @@ export class LeadsService {
       },
       data: { isPrimary: true },
     });
-    await tx.lead.update({ where: { id: leadId }, data: { campaignId: primaryCampaignId, source: primarySource } });
+    await tx.lead.update({
+      where: { id: leadId },
+      data: { campaignId: primaryCampaignId, source: primarySource, ...(sourceOther !== undefined ? { sourceOther } : {}) },
+    });
   }
 
   /** PUT /leads/:id/tags — replace the whole set. */
@@ -215,7 +233,7 @@ export class LeadsService {
     viewer?: { userId: string; role: string; roles?: string[] },
   ) {
     const campaignIds = [...new Set(input.campaignIds ?? [])];
-    const sources = [...new Set(input.sources ?? [])];
+    const sources = [...new Set((input.sources ?? []).map(normalizeSource))];
     if (campaignIds.length === 0 && sources.length === 0) {
       throw new BadRequestException('Pick at least one campaign or source to add');
     }
@@ -232,10 +250,17 @@ export class LeadsService {
     if (leads.length !== leadIds.length) {
       throw new NotFoundException('Some of these leads were not found, or are on projects you are not on');
     }
+    let first: { channel: CampaignChannel; channelOther: string | null } | null = null;
     if (campaignIds.length) {
-      const live = await this.prisma.campaign.count({ where: { id: { in: campaignIds }, deletedAt: null } });
-      if (live !== campaignIds.length) throw new BadRequestException('Campaign not found or has been deleted');
+      const live = await this.prisma.campaign.findMany({
+        where: { id: { in: campaignIds }, deletedAt: null }, select: { id: true, channel: true, channelOther: true },
+      });
+      if (live.length !== campaignIds.length) throw new BadRequestException('Campaign not found or has been deleted');
+      first = live.find((c) => c.id === campaignIds[0]) ?? null;
     }
+    // A lead with no campaign yet takes the first one as its main, and so that campaign's
+    // channel as its main source (shared list, 10 Dec 2026).
+    const firstSource = first ? sourceOfChannel(first.channel) : null;
 
     const createdBy = viewer?.userId ?? null;
     const seen = new Set<string>();
@@ -255,6 +280,7 @@ export class LeadsService {
         leadId: l.id, kind: LeadTagKind.CAMPAIGN, campaignId,
         isPrimary: !l.campaignId && i === 0, createdBy,
       }));
+      if (firstSource && !l.campaignId) push({ leadId: l.id, kind: LeadTagKind.SOURCE, source: firstSource, isPrimary: true, createdBy });
       for (const source of sources) push({ leadId: l.id, kind: LeadTagKind.SOURCE, source, isPrimary: false, createdBy });
     }
 
@@ -264,8 +290,18 @@ export class LeadsService {
       if (campaignIds.length && noCampaign.length) {
         await tx.lead.updateMany({
           where: { id: { in: noCampaign }, campaignId: null },
-          data: { campaignId: campaignIds[0] },
+          data: {
+            campaignId: campaignIds[0],
+            ...(first ? { source: sourceOfChannel(first.channel), sourceOther: first.channel === 'OTHER' ? first.channelOther : null } : {}),
+          },
         });
+        // The old main source stays as one of the lead's sources, no longer the main one.
+        if (firstSource) {
+          await tx.leadTag.updateMany({
+            where: { leadId: { in: noCampaign }, kind: LeadTagKind.SOURCE, source: { not: firstSource } },
+            data: { isPrimary: false },
+          });
+        }
       }
     });
     return { updated: leads.length };
@@ -377,7 +413,7 @@ export class LeadsService {
         project: { select: { id: true, name: true } },
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
-        campaign: { select: { id: true, name: true, channel: true } },
+        campaign: { select: { id: true, name: true, channel: true, channelOther: true } },
         tags: TAGS_INCLUDE,
         broker: { select: { id: true, name: true } },
         assignedUser: { select: { id: true, name: true, avatarUrl: true } },
@@ -441,7 +477,7 @@ export class LeadsService {
         project: { select: { id: true, name: true } },
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
-        campaign: { select: { id: true, name: true, channel: true } },
+        campaign: { select: { id: true, name: true, channel: true, channelOther: true } },
         tags: TAGS_INCLUDE,
         broker: { select: { id: true, name: true } },
         // What this lead turned into, for the "Won via" side of the thread.
@@ -545,7 +581,10 @@ export class LeadsService {
     name?: string;
     email?: string;
     phone?: string;
-    source: LeadSource;
+    /** Optional when a campaign is given: the lead then came from the campaign's channel. */
+    source?: LeadSource;
+    /** The source's name when it is OTHER. */
+    sourceOther?: string | null;
     status?: string;
     unitId?: string;
     buildingId?: string;
@@ -567,7 +606,7 @@ export class LeadsService {
     via?: string | null;
     brokerId?: string;
   }) {
-    const { budget, unitId, buildingId, campaignId, followUpDate, ...rest } = data;
+    const { budget, unitId, buildingId, campaignId, followUpDate, source: sentSource, sourceOther: sentOther, ...rest } = data;
     await this.assertBroker(data.brokerId);
     if (unitId && buildingId) {
       throw new BadRequestException('A lead can attach to either a unit or a building, not both');
@@ -583,12 +622,25 @@ export class LeadsService {
       });
       if (match) resolvedCampaignId = match.id;
     }
+    // Where it came from: the campaign's channel when there is a campaign (one list for
+    // both, 10 Dec 2026), else the source picked. A source sent alongside a campaign is
+    // kept as a second source tag rather than dropped.
+    let source = normalizeSource(sentSource);
+    let sourceOther: string | null;
+    let extraSource: LeadSource | null = null;
     if (resolvedCampaignId) {
       const campaign = await this.prisma.campaign.findFirst({
         where: { id: resolvedCampaignId, deletedAt: null },
-        select: { id: true },
+        select: { id: true, channel: true, channelOther: true },
       });
       if (!campaign) throw new BadRequestException('Campaign not found or has been deleted');
+      const fromCampaign = sourceOfChannel(campaign.channel);
+      if (source && source !== fromCampaign) extraSource = source;
+      source = fromCampaign;
+      sourceOther = campaign.channel === 'OTHER' ? campaign.channelOther : null;
+    } else {
+      if (!source) throw new BadRequestException('Pick where the lead came from: a campaign or a source');
+      sourceOther = otherName('source', source, undefined, sentOther) ?? null;
     }
     if (unitId) {
       const unit = await this.prisma.unit.findFirst({
@@ -607,6 +659,8 @@ export class LeadsService {
     const created = await this.prisma.lead.create({
       data: {
         ...rest,
+        source,
+        sourceOther,
         unitId: unitId ?? null,
         buildingId: buildingId ?? null,
         campaignId: resolvedCampaignId ?? null,
@@ -617,7 +671,8 @@ export class LeadsService {
         // backfill them later.
         tags: {
           create: [
-            { kind: LeadTagKind.SOURCE, source: data.source, isPrimary: true, createdBy: data.createdBy },
+            { kind: LeadTagKind.SOURCE, source, isPrimary: true, createdBy: data.createdBy },
+            ...(extraSource ? [{ kind: LeadTagKind.SOURCE, source: extraSource, isPrimary: false, createdBy: data.createdBy }] : []),
             ...(resolvedCampaignId
               ? [{ kind: LeadTagKind.CAMPAIGN, campaignId: resolvedCampaignId, isPrimary: true, createdBy: data.createdBy }]
               : []),
@@ -628,7 +683,7 @@ export class LeadsService {
         project: { select: { id: true, name: true } },
         unit: { select: { id: true, unitNumber: true, buildingId: true } },
         building: { select: { id: true, name: true } },
-        campaign: { select: { id: true, name: true, channel: true } },
+        campaign: { select: { id: true, name: true, channel: true, channelOther: true } },
         tags: TAGS_INCLUDE,
         broker: { select: { id: true, name: true } },
         assignedUser: { select: { id: true, name: true } },
@@ -644,6 +699,7 @@ export class LeadsService {
     email?: string;
     phone?: string;
     source?: LeadSource;
+    sourceOther?: string | null;
     status?: string;
     unitId?: string | null;
     buildingId?: string | null;
@@ -659,7 +715,8 @@ export class LeadsService {
     brokerId?: string | null;
   }, userId?: string) {
     const existing = await this.findById(id);
-    const { budget, unitId, buildingId, followUpDate, campaignId, source, ...rest } = data;
+    const { budget, unitId, buildingId, followUpDate, campaignId, source: sentSource, sourceOther: sentOther, ...rest } = data;
+    const source = normalizeSource(sentSource);
     if (data.brokerId && data.brokerId !== existing.brokerId) await this.assertBroker(data.brokerId);
 
     // The form's single Campaign and Source fields edit the MAIN tag. Changing one swaps
@@ -702,6 +759,7 @@ export class LeadsService {
       if (!building) throw new BadRequestException('Building does not belong to this lead\'s project');
     }
     const updated = await this.prisma.$transaction(async (tx) => {
+      let mainCampaign: string | null = existing.campaignId ?? null;
       if (campaignChanged || sourceChanged) {
         const set = await this.readTagSet(tx, id);
         if (campaignChanged) {
@@ -715,11 +773,16 @@ export class LeadsService {
           set.primarySource = source!;
         }
         await this.writeTagSet(tx, id, set, userId);
+        mainCampaign = set.primaryCampaignId ?? (set.campaignIds[0] || null);
       }
+      // The typed name for Other, when the source was picked rather than taken from a
+      // main campaign (writeTagSet copied the campaign's then).
+      const named = mainCampaign ? undefined : otherName('source', source, existing.source, sentOther);
       return tx.lead.update({
         where: { id },
         data: {
           ...rest,
+          ...(named !== undefined ? { sourceOther: named } : {}),
           ...(nextUnitId !== undefined ? { unitId: nextUnitId } : {}),
           ...(nextBuildingId !== undefined ? { buildingId: nextBuildingId } : {}),
           budget: budget !== undefined ? budget : undefined,
@@ -734,7 +797,7 @@ export class LeadsService {
           project: { select: { id: true, name: true } },
           unit: { select: { id: true, unitNumber: true, buildingId: true } },
           building: { select: { id: true, name: true } },
-          campaign: { select: { id: true, name: true, channel: true } },
+          campaign: { select: { id: true, name: true, channel: true, channelOther: true } },
           tags: TAGS_INCLUDE,
           broker: { select: { id: true, name: true } },
           assignedUser: { select: { id: true, name: true } },

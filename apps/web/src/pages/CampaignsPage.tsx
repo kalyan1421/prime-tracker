@@ -17,22 +17,12 @@ import CampaignDailyTab from '../components/campaigns/CampaignDailyTab';
 import CampaignSplitTab from '../components/campaigns/CampaignSplitTab';
 import CampaignMonthsTab from '../components/campaigns/CampaignMonthsTab';
 import LeadQualityBar from '../components/campaigns/LeadQualityBar';
+import { AddLeadsToCampaignModal } from '../components/campaigns/AddLeadsToCampaignModal';
 import { PACE_COLOR, PACE_LABEL } from '../hooks/useCampaignDays';
+import { CHANNELS, CHANNEL_FILL, OTHER_NAME_MAX, channelLabel } from '../utils/channels';
 
-const CHANNELS = ['META', 'GOOGLE_ADS', 'NEWSPAPER', 'BROKER', 'EMAIL', 'SIGNAGE', 'EVENT', 'OTHER'];
 const STATUSES = ['PLANNED', 'ACTIVE', 'PAUSED', 'COMPLETED'];
 
-// Stable color per channel so chart/chip colors don't reshuffle between renders.
-const CHANNEL_FILL: Record<string, string> = {
-  META:       '#3b82f6',
-  GOOGLE_ADS: '#10b981',
-  NEWSPAPER:  '#f59e0b',
-  BROKER:     '#a855f7',
-  EMAIL:      '#06b6d4',
-  SIGNAGE:    '#ef4444',
-  EVENT:      '#84cc16',
-  OTHER:      '#94a3b8',
-};
 
 const STATUS_COLOR: Record<string, 'default' | 'primary' | 'success' | 'warning' | 'danger'> = {
   PLANNED: 'default',
@@ -242,7 +232,7 @@ export default function CampaignsPage() {
                             aria-hidden
                           />
                         }>
-                        {String(c.channel).replace('_', ' ')}
+                        {channelLabel(c.channel, c.channelOther, true)}
                       </Chip>
                     </td>
                     <td className="py-2 pr-3">
@@ -357,7 +347,7 @@ function feeNote(fees?: { added: number; removed: number }) {
 }
 
 const EMPTY_CAMPAIGN_FORM = {
-  name: '', channel: 'META', projectIds: [] as string[], lifetimeCap: '', status: 'ACTIVE', startDate: '', endDate: '',
+  name: '', channel: 'META', channelOther: '', projectIds: [] as string[], lifetimeCap: '', status: 'ACTIVE', startDate: '', endDate: '',
   externalId: '', notes: '', cadence: 'DAILY', monthlyFee: '', monthlyFeeFrom: '',
 };
 
@@ -377,6 +367,7 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
     setForm(campaign ? {
       name: campaign.name ?? '',
       channel: campaign.channel ?? 'META',
+      channelOther: campaign.channelOther ?? '',
       projectIds: ((campaign.projects as any[]) || []).map((cp) => cp.project?.id ?? cp.projectId).filter(Boolean),
       lifetimeCap: campaign.lifetimeCap != null ? String(campaign.lifetimeCap) : '',
       status: campaign.status ?? 'ACTIVE',
@@ -395,6 +386,10 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
       addToast({ title: 'Name and channel are required', color: 'warning' });
       return;
     }
+    if (form.channel === 'OTHER' && !form.channelOther.trim()) {
+      addToast({ title: 'Type the channel’s name', color: 'warning' });
+      return;
+    }
     if (form.startDate && form.endDate && new Date(form.startDate) > new Date(form.endDate)) {
       addToast({ title: 'End date must be after start date', color: 'warning' });
       return;
@@ -407,6 +402,7 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
     const shared = {
       name: form.name.trim(),
       channel: form.channel,
+      channelOther: form.channel === 'OTHER' ? form.channelOther.trim() : null,
       // null clears the cap on edit; on create, leave it out.
       lifetimeCap: form.lifetimeCap ? parseFloat(form.lifetimeCap) : (isEdit ? null : undefined),
       cadence: form.cadence,
@@ -458,9 +454,19 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
             >
               {projects.map((p) => <SelectItem key={p.id} textValue={p.name}>{p.name}</SelectItem>)}
             </Select>
-            <Select size="sm" label="Channel *" selectedKeys={new Set([form.channel])} onSelectionChange={(k) => set('channel', Array.from(k)[0] as string)}>
-              {CHANNELS.map((c) => <SelectItem key={c}>{c.replace('_', ' ')}</SelectItem>)}
+            {/* Where the ads run. The same list as a lead's source, so a lead tagged with
+                this campaign came from this channel without anyone picking it twice. */}
+            <Select size="sm" label="Channel *" selectedKeys={new Set([form.channel])}
+              onSelectionChange={(k) => { const v = Array.from(k)[0] as string | undefined; if (v) set('channel', v); }}
+              description="Leads from this campaign get it as their source."
+              renderValue={(items) => items.map((i) => channelLabel(String(i.key), null, true)).join(', ')}>
+              {CHANNELS.map((c) => <SelectItem key={c} textValue={channelLabel(c)}>{channelLabel(c)}</SelectItem>)}
             </Select>
+            {form.channel === 'OTHER' && (
+              <Input size="sm" label="Channel name *" placeholder="e.g. Radio, billboard on I-35" autoFocus
+                value={form.channelOther} maxLength={OTHER_NAME_MAX}
+                onChange={(e) => set('channelOther', e.target.value)} />
+            )}
             <Select size="sm" label="Status" selectedKeys={new Set([form.status])} onSelectionChange={(k) => set('status', Array.from(k)[0] as string)}>
               {STATUSES.map((s) => <SelectItem key={s}>{s}</SelectItem>)}
             </Select>
@@ -581,7 +587,8 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
   const canJudge = useAuthStore((s) => s.hasPermission)('lead:edit');
   const monthlyCadence = row?.cadence === 'MONTHLY';
   const [panelTab, setPanelTab] = useState('leads');
-  useEffect(() => { setPanelTab('leads'); }, [id]);
+  const [addingLeads, setAddingLeads] = useState(false);
+  useEffect(() => { setPanelTab('leads'); setAddingLeads(false); }, [id]);
   const leadsQ = useCampaignLeads(id);
   const detailQ = useCampaign(id ?? '');
   const { data: statusOpts = [] } = useCustomOptions('lead_status');
@@ -596,6 +603,14 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
   const hiddenDeals = leadsQ.data?.hiddenDealCount ?? 0;
 
   return (
+    <>
+    {id && (
+      <AddLeadsToCampaignModal
+        isOpen={addingLeads}
+        onClose={() => setAddingLeads(false)}
+        campaign={{ id, name: row?.name ?? 'this campaign', channel: row?.channel, channelOther: row?.channelOther }}
+      />
+    )}
     <Drawer isOpen={!!row} onClose={onClose} placement="right" size="xl" scrollBehavior="inside">
       <DrawerContent>
         {() => (
@@ -603,7 +618,7 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
             <DrawerHeader className="flex flex-col gap-2 border-b border-gray-100">
               <span className="text-lg font-semibold text-gray-900 pr-8">{row?.name}</span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Chip size="sm" variant="flat" className="text-[11px]">{String(row?.channel ?? '').replace('_', ' ')}</Chip>
+                <Chip size="sm" variant="flat" className="text-[11px]">{channelLabel(row?.channel, row?.channelOther, true)}</Chip>
                 <Chip size="sm" variant="flat" color={STATUS_COLOR[row?.status] || 'default'} className="text-[11px]">{row?.status}</Chip>
                 {(row?.projects as any[])?.length
                   ? row.projects.map((p: any) => <Chip key={p.id} size="sm" variant="flat" color="secondary" className="text-[11px]">{p.name}</Chip>)
@@ -650,9 +665,16 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               </div>
 
               <section>
-                <h3 className="text-sm font-semibold text-gray-800">
-                  Leads {leadsQ.data ? <span className="text-gray-500 font-normal">({leads.length})</span> : null}
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-gray-800">
+                    Leads {leadsQ.data ? <span className="text-gray-500 font-normal">({leads.length})</span> : null}
+                  </h3>
+                  {canJudge && id && (
+                    <Button size="sm" variant="flat" color="primary" startContent={<FiPlus aria-hidden />} onPress={() => setAddingLeads(true)}>
+                      Add leads
+                    </Button>
+                  )}
+                </div>
                 <p className="text-xs text-gray-500 mb-2">
                   {canJudge
                     ? 'Mark each lead good fit, not a fit, spam or duplicate. Spam and duplicates leave the lead count and cost per lead.'
@@ -828,6 +850,7 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
         )}
       </DrawerContent>
     </Drawer>
+    </>
   );
 }
 

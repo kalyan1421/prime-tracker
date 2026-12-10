@@ -30,7 +30,7 @@ export interface BudgetLine {
   parentKey: string | null;
   key: string;
   /** Campaign rows: channel and status. */
-  meta: { channel?: string; status?: string; unitCount?: number } | null;
+  meta: { channel?: string; channelOther?: string | null; status?: string; unitCount?: number } | null;
   monthly: (Pacing & { alert80At: string | null; alert100At: string | null }) | null;
   lifetime: { amount: number; spent: number; used: number; alert80At: string | null; alert100At: string | null } | null;
   spentMonth: number;
@@ -120,7 +120,7 @@ export class CampaignBudgetsService {
       this.prisma.campaign.findMany({
         where: { deletedAt: null },
         orderBy: { name: 'asc' },
-        select: { id: true, name: true, channel: true, status: true },
+        select: { id: true, name: true, channel: true, channelOther: true, status: true },
       }),
       this.prisma.marketingBudget.findMany({ where: { OR: [{ month: dbDate(firstOf(m)) }, { month: null }] } }),
       this.spendByScope(firstOf(m), lastOf(m)),
@@ -160,7 +160,7 @@ export class CampaignBudgetsService {
         for (const u of units) line('UNIT', u.id, `Unit ${u.unitNumber}`, `building:${b.id}`);
       }
     }
-    for (const c of campaigns) line('CAMPAIGN', c.id, c.name, null, { channel: c.channel, status: c.status });
+    for (const c of campaigns) line('CAMPAIGN', c.id, c.name, null, { channel: c.channel, channelOther: c.channelOther, status: c.status });
 
     // Children's budgets beside each parent's, so a mismatch shows.
     const byKey = new Map(lines.map((l) => [l.key, l]));

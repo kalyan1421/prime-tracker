@@ -28,8 +28,13 @@ export class CreateLeadDto {
   @IsOptional() @IsString() @MaxLength(40)
   phone?: string;
 
-  @IsEnum(LeadSource)
-  source!: LeadSource;
+  /** Optional when campaignId is given: the lead then came from the campaign's channel. */
+  @IsOptional() @IsEnum(LeadSource)
+  source?: LeadSource;
+
+  /** The source's name when source is OTHER ("Radio"). */
+  @IsOptional() @IsString() @MaxLength(60)
+  sourceOther?: string | null;
 
   @IsOptional() @IsString()
   status?: string;
@@ -103,6 +108,9 @@ export class UpdateLeadDto {
 
   @IsOptional() @IsEnum(LeadSource)
   source?: LeadSource;
+
+  @IsOptional() @IsString() @MaxLength(60)
+  sourceOther?: string | null;
 
   @IsOptional() @IsString()
   status?: string;

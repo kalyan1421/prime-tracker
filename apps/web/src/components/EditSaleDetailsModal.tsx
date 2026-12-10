@@ -11,7 +11,7 @@
  */
 import { useState } from 'react';
 import {
-  Button, Input, Select, SelectItem,
+  Button, Input, Autocomplete, AutocompleteItem,
   ModalContent, ModalHeader, ModalBody, ModalFooter, addToast,
 } from '@heroui/react';
 import { Modal } from './AppModal';
@@ -35,6 +35,9 @@ export interface EditableSale {
   campaignId?: string | null;
   campaign?: { id: string; name: string } | null;
 }
+
+// Autocomplete keys can't be '' reliably, so the "none" row gets a sentinel.
+const NONE_KEY = '__none__';
 
 const toFormDate = (d?: string | null) => (d ? d.slice(0, 10) : '');
 // Prisma DateTime needs a full ISO string, not a bare "YYYY-MM-DD" — same coercion the
@@ -65,6 +68,10 @@ export function EditSaleDetailsModal({ sale, isOpen, onClose }: {
   const updateSale = useUpdateSale();
   const { data: brokersData } = useBrokers();
   const brokers = (brokersData as any[]) || [];
+  const brokerOptions = [
+    { key: NONE_KEY, label: '— none —' },
+    ...brokers.map((b: any) => ({ key: b.id as string, label: `${b.name}${b.company ? ` · ${b.company}` : ''}` })),
+  ];
 
   const [form, setForm] = useState<Record<string, string>>(() => saleToForm(sale));
   const [formError, setFormError] = useState<string | null>(null);
@@ -112,18 +119,17 @@ export function EditSaleDetailsModal({ sale, isOpen, onClose }: {
             <Input size="sm" type="date" label="LOI Date" value={form.loiDate} onChange={set('loiDate')} />
             <Input size="sm" type="date" label="Contract Date" value={form.contractDate} onChange={set('contractDate')} />
             <Input size="sm" type="date" label="Closing Date" value={form.closingDate} onChange={set('closingDate')} />
-            <Select
+            <Autocomplete
               size="sm"
               label="Broker (optional)"
-              selectedKeys={form.brokerId ? [form.brokerId] : []}
-              onSelectionChange={(keys) => setForm((f) => ({ ...f, brokerId: (Array.from(keys)[0] as string) || '' }))}
+              placeholder="Type a name or company"
+              defaultItems={brokerOptions}
+              selectedKey={form.brokerId || NONE_KEY}
+              onSelectionChange={(k) => setForm((f) => ({ ...f, brokerId: k == null || k === NONE_KEY ? '' : String(k) }))}
+              listboxProps={{ emptyContent: 'No broker matches' }}
             >
-              {[{ id: '', name: '— none —', company: '' }, ...brokers].map((b: any) => (
-                <SelectItem key={b.id} textValue={b.id ? `${b.name}${b.company ? ` · ${b.company}` : ''}` : '— none —'}>
-                  {b.id ? `${b.name}${b.company ? ` · ${b.company}` : ''}` : '— none —'}
-                </SelectItem>
-              ))}
-            </Select>
+              {(o) => <AutocompleteItem key={o.key} textValue={o.label}>{o.label}</AutocompleteItem>}
+            </Autocomplete>
             {form.brokerId && (
               <Input
                 size="sm" type="number" label="Commission % override"

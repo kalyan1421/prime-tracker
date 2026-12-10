@@ -184,7 +184,7 @@ export class CampaignDaysService {
     const [campaigns, rows] = await Promise.all([
       this.prisma.campaign.findMany({
         where: { deletedAt: null },
-        select: { id: true, name: true, channel: true, status: true, startDate: true, endDate: true, stoppedOn: true, cadence: true },
+        select: { id: true, name: true, channel: true, channelOther: true, status: true, startDate: true, endDate: true, stoppedOn: true, cadence: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.campaignDay.findMany({
@@ -231,7 +231,7 @@ export class CampaignDaysService {
         const leads = leadCounts.get(c.id);
         return {
           campaign: {
-            id: c.id, name: c.name, channel: c.channel, status: c.status,
+            id: c.id, name: c.name, channel: c.channel, channelOther: c.channelOther, status: c.status,
             startDate: c.startDate ? dayOfDb(c.startDate) : null,
             endDate: c.endDate ? dayOfDb(c.endDate) : null,
           },

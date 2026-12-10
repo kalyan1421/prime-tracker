@@ -128,7 +128,7 @@ export class CampaignImportService {
 
     const campaigns = await this.prisma.campaign.findMany({
       where: { deletedAt: null },
-      select: { id: true, name: true, externalId: true, channel: true, status: true },
+      select: { id: true, name: true, externalId: true, channel: true, channelOther: true, status: true },
       orderBy: { name: 'asc' },
     });
     const byId = new Map(campaigns.map((c) => [c.id, c]));
@@ -248,7 +248,7 @@ export class CampaignImportService {
         fileSpend: money(parsed.rows.reduce((s, r) => s + r.spend, 0)),
         spendChange: newSpend,
       },
-      trackerCampaigns: campaigns.map((c) => ({ id: c.id, name: c.name, channel: c.channel, externalId: c.externalId })),
+      trackerCampaigns: campaigns.map((c) => ({ id: c.id, name: c.name, channel: c.channel, channelOther: c.channelOther, externalId: c.externalId })),
     };
   }
 
