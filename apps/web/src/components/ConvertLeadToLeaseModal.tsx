@@ -82,7 +82,7 @@ export function ConvertLeadToLeaseModal({
         <ModalHeader>Convert lead to lease</ModalHeader>
         <ModalBody>
           <p className="text-xs text-gray-600">
-            Creates the lease and marks the lead Converted.
+            Creates the lease and marks the lead Won.
             {mainCampaign ? <> It is credited to <span className="font-medium">{mainCampaign}</span></> : ' No campaign is credited'}
             {lead?.broker ? <> and broker <span className="font-medium">{lead.broker.name}</span>.</> : '.'}
             {' '}Rent steps, deposit and commission are added on the lease afterwards.

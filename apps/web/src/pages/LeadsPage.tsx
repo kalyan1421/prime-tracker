@@ -247,7 +247,7 @@ function ConvertToSaleModal({ isOpen, onClose, lead }: { isOpen: boolean; onClos
         <ModalBody>
           <div className="space-y-3">
             <p className="text-xs text-gray-500">
-              This will create a new sale record and mark the lead as Converted.
+              This will create a new sale record and mark the lead as Won.
               {(() => {
                 const main = campaignTags(lead ?? {}).find((t) => t.isPrimary)?.campaign?.name ?? lead?.campaign?.name;
                 return main ? <> The sale is credited to <span className="font-medium">{main}</span>.</> : null;

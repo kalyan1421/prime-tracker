@@ -56,7 +56,8 @@ const SYSTEM_DEFAULTS: Record<string, { value: string; label: string; color?: st
     { value: 'QUALIFIED',     label: 'Qualified',     color: 'warning'   },
     { value: 'PROPOSAL_SENT', label: 'Proposal Sent', color: 'primary'   },
     { value: 'NEGOTIATING',   label: 'Negotiating',   color: 'warning'   },
-    { value: 'CONVERTED',     label: 'Converted',     color: 'success'   },
+    // Shown as "Won" since 9 Dec 2026 (Prime): the code stays CONVERTED so nothing moves.
+    { value: 'CONVERTED',     label: 'Won',           color: 'success'   },
     { value: 'LOST',          label: 'Lost',          color: 'danger'    },
     { value: 'DEAD',          label: 'Dead',          color: 'default'   },
   ],

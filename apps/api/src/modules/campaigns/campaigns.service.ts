@@ -1,16 +1,20 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
-import { Prisma, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@prisma/client';
+import { Prisma, CampaignCadence, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@prisma/client';
+import { isExpected } from './campaign-days.service';
+import { addDays, centralToday, dayOfDb, dbDate } from './central-time';
 
 // Stage probabilities (matches the May 5 walkthrough's sales pipeline weighting).
 // Lead status → win-probability used in CPL/CPA calculations. NEGOTIATING is the
 // highest active stage; CONVERTED leads are a separate path through sales.
 /** A lease that was actually signed. DRAFT is agreed but not signed; OWNER_OCCUPIED isn't a deal. */
-const SIGNED_LEASE_STATUSES = ['ACTIVE', 'EXPIRED', 'TERMINATED'];
+export const SIGNED_LEASE_STATUSES = ['ACTIVE', 'EXPIRED', 'TERMINATED'];
+/** Sales still open: pipeline, not return (R11). */
+export const OPEN_SALE_STATUSES = ['LOI_SIGNED', 'UNDER_CONTRACT'];
 
 /** A lease's first-year rent, the figure campaign ROI credits it with. */
-function firstYearRent(l: { monthlyRent: unknown; termMonths: number | null }): number {
+export function firstYearRent(l: { monthlyRent: unknown; termMonths: number | null }): number {
   const months = l.termMonths && l.termMonths > 0 ? Math.min(12, l.termMonths) : 12;
   return Number(l.monthlyRent ?? 0) * months;
 }
@@ -45,6 +49,18 @@ export interface CampaignViewer {
  * Individual leads are still project data: leads() below scopes them to the viewer's
  * member projects and reports how many it held back.
  */
+/**
+ * `stoppedOn` after a status change: today (Central) when a running campaign is paused or
+ * completed, null when it runs again, unchanged otherwise (PAUSED → COMPLETED keeps the
+ * day it actually stopped).
+ */
+export function stoppedOnAfter(was: CampaignStatus, next: CampaignStatus | undefined, current: Date | null): Date | null | undefined {
+  if (!next || next === was) return undefined;
+  const stopped = (s: CampaignStatus) => s === 'PAUSED' || s === 'COMPLETED';
+  if (!stopped(next)) return null;
+  return stopped(was) && current ? undefined : dbDate(centralToday());
+}
+
 @Injectable()
 export class CampaignsService {
   constructor(private prisma: PrismaService, private access: ProjectAccessService) {}
@@ -63,15 +79,44 @@ export class CampaignsService {
     if (params.status) where.status = params.status;
     if (params.channel) where.channel = params.channel;
 
-    return this.prisma.campaign.findMany({
+    const campaigns = await this.prisma.campaign.findMany({
       where,
       include: {
         projects: { include: { project: { select: { id: true, name: true } } } },
         createdByUser: { select: { id: true, name: true } },
         _count: { select: { leads: true, spend: true } },
+        // The two latest days are enough to tell whether yesterday is in: days are unique
+        // per campaign and none is later than today.
+        days: { select: { date: true }, orderBy: { date: 'desc' }, take: 2 },
       },
       orderBy: { updatedAt: 'desc' },
     });
+
+    // The "No update for yesterday" chip on the campaign list (PRD R6).
+    const today = centralToday();
+    const yesterday = addDays(today, -1);
+    return campaigns.map(({ days, ...c }) => {
+      const recent = days.map((d) => dayOfDb(d.date));
+      return {
+        ...c,
+        lastDayDate: recent[0] ?? null,
+        missingYesterday: isExpected(c, yesterday, yesterday) && !recent.includes(yesterday),
+      };
+    });
+  }
+
+  /** Daily-update spend per campaign, optionally within [from, to] (days, inclusive). */
+  private async daySpendByCampaign(campaignIds: string[], from?: string, to?: string) {
+    if (campaignIds.length === 0) return new Map<string, number>();
+    const sums = await this.prisma.campaignDay.groupBy({
+      by: ['campaignId'],
+      where: {
+        campaignId: { in: campaignIds },
+        ...(from || to ? { date: { ...(from ? { gte: dbDate(from.slice(0, 10)) } : {}), ...(to ? { lte: dbDate(to.slice(0, 10)) } : {}) } } : {}),
+      },
+      _sum: { spend: true },
+    });
+    return new Map(sums.map((r) => [r.campaignId, Number(r._sum.spend ?? 0)]));
   }
 
   async findById(id: string) {
@@ -96,11 +141,13 @@ export class CampaignsService {
     name: string;
     channel: CampaignChannel;
     externalId?: string;
-    plannedBudget?: number;
     status?: CampaignStatus;
     startDate?: string;
     endDate?: string;
     notes?: string;
+    cadence?: CampaignCadence;
+    monthlyFee?: number | null;
+    monthlyFeeFrom?: string | null;
     createdBy: string;
   }) {
     const projectIds = Array.from(new Set(data.projectIds ?? []));
@@ -116,8 +163,11 @@ export class CampaignsService {
         name: data.name,
         channel: data.channel,
         externalId: data.externalId,
-        plannedBudget: data.plannedBudget,
         status: data.status ?? 'PLANNED',
+        stoppedOn: data.status === 'PAUSED' || data.status === 'COMPLETED' ? dbDate(centralToday()) : null,
+        cadence: data.cadence ?? 'DAILY',
+        monthlyFee: data.monthlyFee ?? null,
+        monthlyFeeFrom: data.monthlyFeeFrom ? dbDate(data.monthlyFeeFrom.slice(0, 10)) : null,
         startDate: data.startDate ? new Date(data.startDate) : null,
         endDate: data.endDate ? new Date(data.endDate) : null,
         notes: data.notes,
@@ -136,13 +186,15 @@ export class CampaignsService {
     name?: string;
     channel?: CampaignChannel;
     externalId?: string;
-    plannedBudget?: number;
     status?: CampaignStatus;
     startDate?: string;
     endDate?: string;
     notes?: string;
+    cadence?: CampaignCadence;
+    monthlyFee?: number | null;
+    monthlyFeeFrom?: string | null;
   }) {
-    await this.findById(id);
+    const current = await this.findById(id);
 
     // projectIds is a full replacement of the link set, not a merge: whatever the
     // caller sends becomes the campaign's projects. `undefined` leaves them alone,
@@ -161,6 +213,7 @@ export class CampaignsService {
       }
     }
 
+    const addingFee = (scalars.monthlyFee ?? 0) > 0 && !(Number(current.monthlyFee ?? 0) > 0);
     const scalarData = {
       ...scalars,
       startDate: scalars.startDate !== undefined
@@ -169,6 +222,15 @@ export class CampaignsService {
       endDate: scalars.endDate !== undefined
         ? (scalars.endDate ? new Date(scalars.endDate) : null)
         : undefined,
+      monthlyFeeFrom: scalars.monthlyFeeFrom
+        ? dbDate(scalars.monthlyFeeFrom.slice(0, 10))
+        // Adding a fee to a campaign that had none, with "Fee starts" empty: bill from this
+        // month, not back to a start date that may be years ago (Ads review, 10 Dec 2026).
+        : addingFee && !current.monthlyFeeFrom
+          ? dbDate(`${centralToday().slice(0, 7)}-01`)
+          : scalars.monthlyFeeFrom === undefined ? undefined : null,
+      // When it stopped running: the daily reminder stops chasing it after that day.
+      stoppedOn: stoppedOnAfter(current.status, scalars.status, current.stoppedOn),
     };
 
     // Swap the join rows and the scalars together — a half-applied re-link would
@@ -263,17 +325,36 @@ export class CampaignsService {
     const campaignWhere: Prisma.CampaignWhereInput = { deletedAt: null };
     if (params.projectId) campaignWhere.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
 
-    const spend = await this.prisma.campaignSpend.findMany({
-      where: {
-        spentOn: { gte: startMonth },
-        campaign: campaignWhere,
-      },
-      select: {
-        amount: true,
-        spentOn: true,
-        campaign: { select: { channel: true } },
-      },
-    });
+    const [ledger, days] = await Promise.all([
+      this.prisma.campaignSpend.findMany({
+        where: {
+          spentOn: { gte: startMonth },
+          campaign: campaignWhere,
+        },
+        select: {
+          amount: true,
+          spentOn: true,
+          campaign: { select: { channel: true } },
+        },
+      }),
+      // Daily-update rows count too (phase 1, 9 Dec 2026). Their date is a calendar day.
+      this.prisma.campaignDay.findMany({
+        where: {
+          date: { gte: dbDate(`${startMonth.getFullYear()}-${String(startMonth.getMonth() + 1).padStart(2, '0')}-01`) },
+          campaign: campaignWhere,
+        },
+        select: { spend: true, date: true, campaign: { select: { channel: true } } },
+      }),
+    ]);
+    const spend = [
+      ...ledger,
+      ...days.map((d) => ({
+        amount: d.spend,
+        // Noon UTC keeps getMonth() on the right month in any server time zone.
+        spentOn: new Date(`${dayOfDb(d.date)}T12:00:00.000Z`),
+        campaign: d.campaign,
+      })),
+    ];
 
     // Bucket by (YYYY-MM, channel) summing amounts.
     const buckets = new Map<string, Map<string, number>>(); // month → channel → total
@@ -309,7 +390,7 @@ export class CampaignsService {
    * buckets, last N months only), this always includes every campaign so it's
    * visible even before any spend has been logged.
    */
-  async spendByCampaign(params: { projectId?: string } = {}) {
+  async spendByCampaign(params: { projectId?: string; from?: string; to?: string } = {}) {
     const where: Prisma.CampaignWhereInput = { deletedAt: null };
     // `project: { deletedAt: null }` alongside the projectId match — a campaign linked
     // only to an archived project otherwise kept showing in the filtered/scoped views.
@@ -319,10 +400,20 @@ export class CampaignsService {
       where.projects = { some: { projectId: params.projectId, project: { deletedAt: null } } };
     }
 
+    const spentOn = params.from || params.to
+      ? {
+        ...(params.from ? { gte: new Date(params.from) } : {}),
+        ...(params.to ? { lte: new Date(params.to) } : {}),
+      }
+      : undefined;
     const campaigns = await this.prisma.campaign.findMany({
       where,
-      select: { id: true, name: true, channel: true, status: true, spend: { select: { amount: true } } },
+      select: {
+        id: true, name: true, channel: true, status: true,
+        spend: { where: spentOn ? { spentOn } : undefined, select: { amount: true } },
+      },
     });
+    const daySpend = await this.daySpendByCampaign(campaigns.map((c) => c.id), params.from, params.to);
 
     return campaigns
       .map((c) => ({
@@ -330,7 +421,7 @@ export class CampaignsService {
         name: c.name,
         channel: c.channel,
         status: c.status,
-        totalSpend: c.spend.reduce((sum, s) => sum + Number(s.amount), 0),
+        totalSpend: c.spend.reduce((sum, s) => sum + Number(s.amount), 0) + (daySpend.get(c.id) ?? 0),
       }))
       .sort((a, b) => b.totalSpend - a.totalSpend);
   }
@@ -387,6 +478,8 @@ export class CampaignsService {
           source: true,
           via: true,
           campaignId: true,
+          quality: true,
+          qualityReason: true,
           createdAt: true,
           project: { select: { id: true, name: true } },
           unit: { select: { id: true, unitNumber: true, building: { select: { id: true, name: true } } } },
@@ -469,7 +562,7 @@ export class CampaignsService {
 
   /**
    * Performance summary — leads + qualified + converted + revenue + spend + CPL + CPA + ROI.
-   * Optionally scoped to a project and a date range. Spend is summed from the ledger
+   * Optionally scoped to a project and a date range. Spend is the ledger plus the daily-update rows
    * (never overwritten).
    *
    * Since the December tags (phase 2): a lead counts once for EVERY campaign it is tagged
@@ -499,34 +592,50 @@ export class CampaignsService {
             },
           },
         } : true,
-        leads: { select: { id: true, status: true } },
-        leadTags: { select: { lead: { select: { id: true, status: true } } } },
-        sales: { where: { status: 'CLOSED', deletedAt: null }, select: { salePrice: true } },
+        // Main-campaign leads (Lead.campaignId mirrors the main tag) and every tagged lead.
+        leads: { where: { project: { deletedAt: null } }, select: { id: true, status: true, quality: true } },
+        leadTags: { where: { lead: { project: { deletedAt: null } } }, select: { lead: { select: { id: true, campaignId: true } } } },
+        // Closed sales are won; LOI and under-contract sales are pipeline (R11).
+        sales: { where: { status: { in: ['CLOSED', ...OPEN_SALE_STATUSES] }, deletedAt: null }, select: { salePrice: true, status: true } },
+        // Signed leases are won; draft leases are pipeline at first-year rent.
         leases: {
-          where: { status: { in: SIGNED_LEASE_STATUSES }, deletedAt: null },
-          select: { monthlyRent: true, termMonths: true },
+          where: { status: { in: [...SIGNED_LEASE_STATUSES, 'DRAFT'] }, deletedAt: null },
+          select: { monthlyRent: true, termMonths: true, status: true },
         },
         projects: { include: { project: { select: { id: true, name: true } } } },
       },
     });
+    // Daily-update rows (phase 1) add to the ledger's spend.
+    const daySpend = await this.daySpendByCampaign(campaigns.map((c) => c.id), params.from, params.to);
 
     return campaigns.map((c) => {
-      const totalSpend = c.spend.reduce((sum, s) => sum + Number(s.amount), 0);
-      // Main-campaign leads and tagged leads, each lead once.
-      const leadsById = new Map<string, { id: string; status: string }>();
-      for (const l of c.leads ?? []) leadsById.set(l.id, l);
-      for (const t of c.leadTags ?? []) leadsById.set(t.lead.id, t.lead);
-      const leadCount = leadsById.size;
+      const totalSpend = c.spend.reduce((sum, s) => sum + Number(s.amount), 0) + (daySpend.get(c.id) ?? 0);
+      // R15: a lead counts for its main campaign; other campaigns it carries show it as
+      // assisted, never added. R10: spam and duplicates leave the count and cost per lead.
+      const main = c.leads ?? [];
+      const isJunk = (q: string | null) => q === 'SPAM' || q === 'DUPLICATE';
+      const counted = main.filter((l) => !isJunk(l.quality));
+      const leadCount = counted.length;
+      const assistedCount = new Set((c.leadTags ?? []).filter((t) => t.lead.campaignId !== c.id).map((t) => t.lead.id)).size;
+      const junkCount = main.length - counted.length;
+      const reviewedCount = main.filter((l) => l.quality).length;
+      const goodCount = main.filter((l) => l.quality === 'GOOD_FIT').length;
       const byStatus: Record<string, number> = {};
       let weightedLeads = 0;
-      for (const l of leadsById.values()) {
+      for (const l of counted) {
         byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
         weightedLeads += LEAD_STAGE_PROBABILITY[l.status] ?? 0;
       }
-      const closedSales = (c.sales ?? []).length;
-      const saleRevenue = (c.sales ?? []).reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0);
-      const signedLeases = (c.leases ?? []).length;
-      const leaseRevenue = (c.leases ?? []).reduce((sum, d) => sum + firstYearRent(d), 0);
+      const closed = (c.sales ?? []).filter((d) => d.status === 'CLOSED');
+      const openSales = (c.sales ?? []).filter((d) => d.status !== 'CLOSED');
+      const signed = (c.leases ?? []).filter((d) => d.status !== 'DRAFT');
+      const draft = (c.leases ?? []).filter((d) => d.status === 'DRAFT');
+      const closedSales = closed.length;
+      const saleRevenue = closed.reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0);
+      const signedLeases = signed.length;
+      const leaseRevenue = signed.reduce((sum, d) => sum + firstYearRent(d), 0);
+      const pipelineValue = openSales.reduce((sum, d) => sum + Number(d.salePrice ?? 0), 0) + draft.reduce((sum, d) => sum + firstYearRent(d), 0);
+      const pipelineDeals = openSales.length + draft.length;
       const convertedCount = closedSales + signedLeases;
       const convertedRevenue = saleRevenue + leaseRevenue;
       return {
@@ -535,9 +644,21 @@ export class CampaignsService {
         channel: c.channel,
         status: c.status,
         projects: c.projects.map((cp) => cp.project),
-        plannedBudget: c.plannedBudget ? Number(c.plannedBudget) : null,
+        cadence: c.cadence,
+        monthlyFee: c.monthlyFee == null ? null : Number(c.monthlyFee),
         totalSpend,
         leadCount,
+        assistedCount,
+        junkCount,
+        reviewedCount,
+        goodCount,
+        qualityRate: reviewedCount > 0 ? goodCount / reviewedCount : null,
+        cpgl: goodCount > 0 && totalSpend > 0 ? totalSpend / goodCount : null,
+        // Open deals at their value, per dollar spent, beside closed return (R11). A deal is
+        // open or closed, never both, so the two never count the same deal.
+        pipelineValue,
+        pipelineDeals,
+        pipelineRoi: totalSpend > 0 && pipelineValue > 0 ? pipelineValue / totalSpend : null,
         byStatus,
         convertedCount,
         convertedRevenue,

@@ -1,19 +1,23 @@
 import { useState, useEffect } from 'react';
-import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tooltip as HTooltip } from '@heroui/react';
+import { Card, CardBody, CardHeader, Chip, Button, ModalContent, ModalHeader, ModalBody, ModalFooter, Input, Select, SelectItem, Textarea, useDisclosure, addToast, Drawer, DrawerContent, DrawerHeader, DrawerBody, Spinner, Tab, Tabs, Tooltip as HTooltip } from '@heroui/react';
 import { Modal } from '../components/AppModal';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FiBarChart2, FiPlus, FiEdit2, FiTrash2, FiChevronRight, FiUser, FiCalendar, FiTarget, FiDollarSign } from 'react-icons/fi';
 import {
-  BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
-} from 'recharts';
-import { FiBarChart2, FiPlus, FiEdit2, FiTrash2, FiChevronRight, FiUser } from 'react-icons/fi';
-import {
-  useCampaigns, useCampaignPerformance, useCampaignSpendByCampaign, useCampaignSpendTrend,
+  useCampaigns, useCampaignPerformance,
   useCreateCampaign, useUpdateCampaign, useDeleteCampaign, useRecordCampaignSpend, useProjects,
   useCampaign, useCampaignLeads, useCustomOptions,
 } from '../hooks/useApi';
-import { LoadingState, ErrorState, StatCard, EmptyState } from '../components/ui';
+import { LoadingState, ErrorState, EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 import { fmt, errMsg, fmtDate, localToday } from '../utils/fmt';
+import CampaignOverview from '../components/campaigns/CampaignOverview';
+import CampaignCharts from '../components/campaigns/CampaignCharts';
+import CampaignDailyTab from '../components/campaigns/CampaignDailyTab';
+import CampaignSplitTab from '../components/campaigns/CampaignSplitTab';
+import CampaignMonthsTab from '../components/campaigns/CampaignMonthsTab';
+import LeadQualityBar from '../components/campaigns/LeadQualityBar';
+import { PACE_COLOR, PACE_LABEL } from '../hooks/useCampaignDays';
 
 const CHANNELS = ['META', 'GOOGLE_ADS', 'NEWSPAPER', 'BROKER', 'EMAIL', 'SIGNAGE', 'EVENT', 'OTHER'];
 const STATUSES = ['PLANNED', 'ACTIVE', 'PAUSED', 'COMPLETED'];
@@ -37,6 +41,9 @@ const STATUS_COLOR: Record<string, 'default' | 'primary' | 'success' | 'warning'
   COMPLETED: 'primary',
 };
 
+/** 2.4× — the same return format as the Overview tiles. */
+const times = (n: number) => `${n >= 10 ? n.toFixed(0) : n.toFixed(1)}×`;
+
 export default function CampaignsPage() {
   const { hasPermission } = useAuthStore();
   const canCreate = hasPermission('campaign:create');
@@ -47,11 +54,15 @@ export default function CampaignsPage() {
   const { data: projects } = useProjects();
   // No project filter — always combined across every project (portfolio + project-specific).
   const { data: performance, isLoading: perfLoading } = useCampaignPerformance();
-  const trendQ = useCampaignSpendTrend();
-  const trendSeries: any[] = (trendQ.data as any)?.series ?? [];
-  const trendChannels: string[] = (trendQ.data as any)?.channels ?? [];
   const { data: campaigns } = useCampaigns();
-  const { data: spendByCampaign } = useCampaignSpendByCampaign();
+  // Overview (each role's headline numbers) or Campaigns (the list, charts and spend).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'campaigns' ? 'campaigns' : 'overview';
+  const setTab = (t: string) => {
+    const p = new URLSearchParams(searchParams);
+    if (t === 'campaigns') p.set('tab', 'campaigns'); else p.delete('tab');
+    setSearchParams(p, { replace: true });
+  };
 
   const formModal = useDisclosure();
   const spendModal = useDisclosure();
@@ -66,7 +77,6 @@ export default function CampaignsPage() {
   if (perfLoading) return <LoadingState />;
 
   const perf = (performance as any[]) || [];
-  const byCampaign = (spendByCampaign as any[]) || [];
 
   // KPI rollup across the full performance table.
   const totalSpend = perf.reduce((s, c) => s + c.totalSpend, 0);
@@ -83,6 +93,11 @@ export default function CampaignsPage() {
   const openCreate = () => { setEditTarget(null); formModal.onOpen(); };
   const openEdit = (c: any) => { setEditTarget(campaignsById.get(c.campaignId) ?? null); formModal.onOpen(); };
   const openDelete = (c: any) => { setDeleteTarget(c); deleteModal.onOpen(); };
+  // The overview names a campaign by id; the side panel reads its performance row.
+  const openCampaign = (campaignId: string) => {
+    const row = perf.find((c) => c.campaignId === campaignId);
+    if (row) setOpenRow(row);
+  };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -105,21 +120,48 @@ export default function CampaignsPage() {
           </h1>
           <p className="text-sm text-gray-500 mt-1">Marketing spend, lead attribution, and ROI by campaign — combined across every project.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* One primary action (design audit, 9 Dec 2026): entering the day's numbers is the
+              agency's daily job; a new campaign is occasional, so it is the quieter button. */}
+          <Button as={Link} to="/campaigns/daily" size="sm" variant={canSpend ? 'solid' : 'flat'} color={canSpend ? 'primary' : 'default'} startContent={<FiCalendar />}>
+            {canSpend ? 'Daily update' : 'Daily numbers'}
+          </Button>
+          <Button as={Link} to="/campaigns/budgets" size="sm" variant="bordered" startContent={<FiTarget />}>
+            Budgets
+          </Button>
           {canCreate && (
-            <Button size="sm" color="primary" startContent={<FiPlus />} onPress={openCreate}>
+            <Button size="sm" variant="bordered" startContent={<FiPlus />} onPress={openCreate}>
               New Campaign
             </Button>
           )}
         </div>
       </div>
 
-      {/* KPI tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label="Active campaigns" value={activeCount.toString()} />
-        <StatCard label="Total spend" value={fmt(totalSpend)} />
-        <StatCard label="Leads / conversions" value={`${totalLeads} / ${totalConverted}`} />
-        <StatCard label="Overall ROI" value={overallRoi != null ? `${overallRoi.toFixed(2)}x` : '—'} />
+      <Tabs aria-label="Ads & Campaigns" selectedKey={tab} onSelectionChange={(k) => setTab(String(k))} variant="underlined">
+        <Tab key="overview" title="Overview" />
+        <Tab key="campaigns" title="Campaigns" />
+      </Tabs>
+
+      {tab === 'overview' ? (
+        <CampaignOverview onOpenCampaign={openCampaign} />
+      ) : (
+      <>
+      {/* All-time summary, drawn like the Overview tiles so the two tabs read as one page. It
+          used to say "conversions" for what are deals, and gave no hint it was all-time next to
+          a "This month" overview (design audit, 9 Dec 2026). */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-200 border border-gray-200 rounded-xl overflow-hidden">
+        {[
+          { label: 'Active campaigns', value: activeCount.toString(), sub: 'Running now' },
+          { label: 'Spend', value: fmt(totalSpend), sub: 'All time' },
+          { label: 'Leads / deals', value: `${totalLeads} / ${totalConverted}`, sub: 'All time' },
+          { label: 'Return on spend', value: overallRoi != null ? times(overallRoi) : '—', sub: 'All time' },
+        ].map((t) => (
+          <div key={t.label} className="bg-white px-4 py-3">
+            <span className="block text-xs text-gray-500">{t.label}</span>
+            <span className="block text-2xl font-semibold text-gray-900 tabular-nums mt-1 whitespace-nowrap">{t.value}</span>
+            <span className="block text-xs text-gray-500 mt-1">{t.sub}</span>
+          </div>
+        ))}
       </div>
 
       {/* Performance table */}
@@ -142,15 +184,20 @@ export default function CampaignsPage() {
               <thead>
                 <tr className="text-xs text-gray-500 border-b border-gray-100">
                   <th className="text-left py-2 pr-3">Campaign</th>
-                  <th className="text-left py-2 pr-3">Projects</th>
                   <th className="text-left py-2 pr-3">Channel</th>
                   <th className="text-left py-2 pr-3">Status</th>
                   <th className="text-right py-2 pr-3">Spend</th>
+                  <th className="text-left py-2 pr-3">This month</th>
                   <th className="text-right py-2 pr-3">Leads</th>
-                  <th className="text-right py-2 pr-3">Converted</th>
+                  <th className="text-right py-2 pr-3">Deals</th>
                   <th className="text-right py-2 pr-3">CPL</th>
                   <th className="text-right py-2 pr-3">CPA</th>
                   <th className="text-right py-2 pr-3">ROI</th>
+                  <th className="text-right py-2 pr-3">
+                    <HTooltip size="sm" content="Open deals (LOI, under contract, draft leases) per dollar spent">
+                      <span className="underline decoration-dotted underline-offset-2 cursor-help">Pipeline</span>
+                    </HTooltip>
+                  </th>
                   <th className="text-right py-2"></th>
                 </tr>
               </thead>
@@ -161,7 +208,7 @@ export default function CampaignsPage() {
                     className="border-b border-gray-50 hover:bg-gray-50 cursor-pointer"
                     onClick={() => setOpenRow(c)}
                   >
-                    <td className="py-2 pr-3 font-medium text-gray-800">
+                    <td className="py-2 pr-3 font-medium text-gray-800 min-w-[10rem]">
                       {/* A real button so the panel opens from the keyboard too; the row
                           click is a convenience for the mouse. */}
                       <button
@@ -171,16 +218,13 @@ export default function CampaignsPage() {
                       >
                         {c.name}
                       </button>
-                    </td>
-                    <td className="py-2 pr-3">
-                      {(c.projects as any[])?.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {c.projects.map((p: any) => (
-                            <Chip key={p.id} size="sm" variant="flat" color="secondary" className="text-[11px]">{p.name}</Chip>
-                          ))}
-                        </div>
-                      ) : (
-                        <Chip size="sm" variant="flat" className="text-[11px]">All Projects</Chip>
+                      {/* Projects under the name: a column of chips pushed the table past a
+                          laptop's width once budget and pipeline joined it (phase 2). */}
+                      <span className="block text-[11px] font-normal text-gray-500 mt-0.5">
+                        {(c.projects as any[])?.length > 0 ? c.projects.map((p: any) => p.name).join(', ') : 'All projects'}
+                      </span>
+                      {campaignsById.get(c.campaignId)?.missingYesterday && (
+                        <Chip size="sm" variant="flat" color="warning" className="text-[11px] mt-1 flex">No update for yesterday</Chip>
                       )}
                     </td>
                     <td className="py-2 pr-3">
@@ -207,23 +251,46 @@ export default function CampaignsPage() {
                       </Chip>
                     </td>
                     <td className="py-2 pr-3 text-right tabular-nums">{fmt(c.totalSpend)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{c.leadCount}</td>
+                    <td className="py-2 pr-3 whitespace-nowrap">
+                      {c.budget?.monthly ? (
+                        <div className="flex flex-col items-start gap-0.5">
+                          <Chip size="sm" variant="flat" color={PACE_COLOR[c.budget.monthly.status as keyof typeof PACE_COLOR]} className="text-[11px]">
+                            {PACE_LABEL[c.budget.monthly.status as keyof typeof PACE_LABEL]}
+                          </Chip>
+                          <span className="text-[11px] text-gray-600 tabular-nums">{fmt(c.budget.monthly.spent)} of {fmt(c.budget.monthly.amount)}</span>
+                        </div>
+                      ) : <span className="text-gray-500">—</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {c.leadCount}
+                      {c.assistedCount > 0 && <span className="block text-[11px] text-gray-500">+{c.assistedCount} assisted</span>}
+                    </td>
                     <td className="py-2 pr-3 text-right tabular-nums">{c.convertedCount}</td>
                     <td className="py-2 pr-3 text-right tabular-nums text-gray-600">{c.cpl != null ? fmt(c.cpl) : '—'}</td>
                     <td className="py-2 pr-3 text-right tabular-nums text-gray-600">{c.cpa != null ? fmt(c.cpa) : '—'}</td>
                     <td className="py-2 pr-3 text-right tabular-nums font-medium">
                       {c.roi != null ? (
                         <span className={c.roi >= 1 ? 'text-emerald-700' : 'text-rose-700'}>
-                          {c.roi.toFixed(2)}x
+                          {times(c.roi)}
                         </span>
+                      ) : '—'}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-gray-700">
+                      {c.pipelineRoi != null ? (
+                        <>
+                          {times(c.pipelineRoi)}
+                          <span className="block text-[11px] text-gray-500">{fmt(c.pipelineValue)}</span>
+                        </>
                       ) : '—'}
                     </td>
                     <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
                         {canSpend && (
-                          <Button size="sm" variant="light" onPress={() => { setSpendTarget(c); spendModal.onOpen(); }}>
-                            + Spend
-                          </Button>
+                          <HTooltip size="sm" content="Log a one-off spend">
+                            <Button size="sm" variant="light" isIconOnly aria-label={`Log a one-off spend for ${c.name}`} onPress={() => { setSpendTarget(c); spendModal.onOpen(); }}>
+                              <FiDollarSign className="text-xs text-gray-500" />
+                            </Button>
+                          </HTooltip>
                         )}
                         {canEdit && (
                           <Button size="sm" variant="light" isIconOnly onPress={() => openEdit(c)} aria-label="Edit campaign">
@@ -245,66 +312,16 @@ export default function CampaignsPage() {
         </CardBody>
       </Card>
 
-      {/* Spend by campaign — always includes every campaign, even ones with $0
-          spend so far, so nothing is silently missing from the visualization. */}
-      <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Spend by campaign</p>
-        </CardHeader>
-        <CardBody className="pt-0">
-          {byCampaign.length === 0 ? (
-            <div className="text-sm text-gray-500 text-center py-12">No campaigns yet.</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={Math.max(200, byCampaign.length * 36)}>
-              <BarChart data={byCampaign} layout="vertical" margin={{ top: 8, right: 24, bottom: 0, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 12 }} tickFormatter={(n) => `$${n.toLocaleString()}`} />
-                <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={140} />
-                <Tooltip formatter={(v: number) => fmt(v)} />
-                <Bar dataKey="totalSpend" radius={[0, 4, 4, 0]}>
-                  {byCampaign.map((c: any) => (
-                    <Cell key={c.campaignId} fill={CHANNEL_FILL[c.channel] || '#94a3b8'} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </CardBody>
-      </Card>
+      <CampaignCharts />
+      </>
+      )}
 
-      {/* Spend over time, split by channel. The endpoint returned six months of
-          channel-bucketed series and nothing plotted it — "Spend by campaign" above
-          answers who, and this answers when, which is the question a monthly budget
-          conversation actually starts from. */}
-      <Card shadow="sm">
-        <CardHeader className="pb-2">
-          <p className="font-semibold text-sm text-gray-700">Spend over time</p>
-        </CardHeader>
-        <CardBody className="pt-0">
-          {trendSeries.length === 0 || trendChannels.length === 0 ? (
-            <div className="py-12 text-center text-sm text-gray-500">No spend recorded in the last six months.</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={trendSeries} margin={{ top: 8, right: 24, bottom: 0, left: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={(n) => `$${n.toLocaleString()}`} />
-                <Tooltip formatter={(v: number) => fmt(v)} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                {trendChannels.map((ch: string) => (
-                  <Bar
-                    key={ch} dataKey={ch} stackId="spend"
-                    fill={CHANNEL_FILL[ch] || '#94a3b8'}
-                    name={ch.replace(/_/g, ' ')}
-                  />
-                ))}
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </CardBody>
-      </Card>
-
-      <CampaignLeadsDrawer row={openRow} onClose={() => setOpenRow(null)} />
+      {/* The latest performance row, so marking a lead or saving a split refreshes the panel's
+          figures; the row from the click is only a fallback while the table reloads. */}
+      <CampaignLeadsDrawer
+        row={openRow ? perf.find((c) => c.campaignId === openRow.campaignId) ?? openRow : null}
+        onClose={() => setOpenRow(null)}
+      />
       <CampaignFormModal isOpen={formModal.isOpen} onClose={() => { formModal.onClose(); setEditTarget(null); }} projects={(projects as any[]) || []} campaign={editTarget} />
       {spendTarget && (
         <RecordSpendModal isOpen={spendModal.isOpen} onClose={() => { spendModal.onClose(); setSpendTarget(null); }} campaign={spendTarget} />
@@ -330,7 +347,19 @@ export default function CampaignsPage() {
 
 // ---- New / Edit Campaign modal ----
 
-const EMPTY_CAMPAIGN_FORM = { name: '', channel: 'META', projectIds: [] as string[], plannedBudget: '', status: 'ACTIVE', startDate: '', endDate: '', externalId: '', notes: '' };
+/** " · 3 monthly fees added · 2 fee months removed" after a save, or ''. */
+function feeNote(fees?: { added: number; removed: number }) {
+  if (!fees) return '';
+  const parts: string[] = [];
+  if (fees.added) parts.push(`${fees.added} monthly fee${fees.added === 1 ? '' : 's'} added`);
+  if (fees.removed) parts.push(`${fees.removed} fee month${fees.removed === 1 ? '' : 's'} removed`);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
+}
+
+const EMPTY_CAMPAIGN_FORM = {
+  name: '', channel: 'META', projectIds: [] as string[], lifetimeCap: '', status: 'ACTIVE', startDate: '', endDate: '',
+  externalId: '', notes: '', cadence: 'DAILY', monthlyFee: '', monthlyFeeFrom: '',
+};
 
 function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: boolean; onClose: () => void; projects: any[]; campaign?: any }) {
   const create = useCreateCampaign();
@@ -349,12 +378,15 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
       name: campaign.name ?? '',
       channel: campaign.channel ?? 'META',
       projectIds: ((campaign.projects as any[]) || []).map((cp) => cp.project?.id ?? cp.projectId).filter(Boolean),
-      plannedBudget: campaign.plannedBudget != null ? String(campaign.plannedBudget) : '',
+      lifetimeCap: campaign.lifetimeCap != null ? String(campaign.lifetimeCap) : '',
       status: campaign.status ?? 'ACTIVE',
       startDate: campaign.startDate ? String(campaign.startDate).slice(0, 10) : '',
       endDate: campaign.endDate ? String(campaign.endDate).slice(0, 10) : '',
       externalId: campaign.externalId ?? '',
       notes: campaign.notes ?? '',
+      cadence: campaign.cadence ?? 'DAILY',
+      monthlyFee: campaign.monthlyFee != null ? String(campaign.monthlyFee) : '',
+      monthlyFeeFrom: campaign.monthlyFeeFrom ? String(campaign.monthlyFeeFrom).slice(0, 10) : '',
     } : EMPTY_CAMPAIGN_FORM);
   }, [isOpen, campaign]);
 
@@ -367,10 +399,19 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
       addToast({ title: 'End date must be after start date', color: 'warning' });
       return;
     }
+    const monthly = form.cadence === 'MONTHLY';
+    if (monthly && !(parseFloat(form.monthlyFee) > 0)) {
+      addToast({ title: 'Enter the monthly fee', color: 'warning' });
+      return;
+    }
     const shared = {
       name: form.name.trim(),
       channel: form.channel,
-      plannedBudget: form.plannedBudget ? parseFloat(form.plannedBudget) : undefined,
+      // null clears the cap on edit; on create, leave it out.
+      lifetimeCap: form.lifetimeCap ? parseFloat(form.lifetimeCap) : (isEdit ? null : undefined),
+      cadence: form.cadence,
+      monthlyFee: monthly ? parseFloat(form.monthlyFee) : (isEdit ? null : undefined),
+      monthlyFeeFrom: monthly && form.monthlyFeeFrom ? form.monthlyFeeFrom : (isEdit ? null : undefined),
       status: form.status,
       startDate: form.startDate || undefined,
       endDate: form.endDate || undefined,
@@ -381,11 +422,11 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
       if (isEdit) {
         // projectIds always sent on edit: the service treats it as a full replacement,
         // and an empty array is a meaningful value here (back to portfolio-wide).
-        await update.mutateAsync({ id: campaign.id, data: { ...shared, projectIds: form.projectIds } });
-        addToast({ title: 'Campaign updated', color: 'success' });
+        const res = await update.mutateAsync({ id: campaign.id, data: { ...shared, projectIds: form.projectIds } });
+        addToast({ title: `Campaign updated${feeNote(res?.fees)}`, color: 'success' });
       } else {
-        await create.mutateAsync({ ...shared, projectIds: form.projectIds });
-        addToast({ title: 'Campaign created', color: 'success' });
+        const res = await create.mutateAsync({ ...shared, projectIds: form.projectIds });
+        addToast({ title: `Campaign created${feeNote(res?.fees)}`, color: 'success' });
       }
       onClose();
     } catch (err) {
@@ -425,8 +466,36 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
             </Select>
             <Input size="sm" label="Start date" type="date" value={form.startDate} onChange={(e) => set('startDate', e.target.value)} />
             <Input size="sm" label="End date" type="date" value={form.endDate} onChange={(e) => set('endDate', e.target.value)} />
-            <Input size="sm" label="Planned budget" type="number" min={0} value={form.plannedBudget} onChange={(e) => set('plannedBudget', e.target.value)} />
-            <Input size="sm" label="External ID" placeholder="Meta ad set / Google ID" value={form.externalId} onChange={(e) => set('externalId', e.target.value)} />
+            <Select
+              size="sm"
+              label="How it is paid"
+              className="sm:col-span-2"
+              selectedKeys={new Set([form.cadence])}
+              onSelectionChange={(k) => set('cadence', (Array.from(k)[0] as string) ?? 'DAILY')}
+              description={form.cadence === 'MONTHLY'
+                ? 'The fee is added to spend on the 1st of each month until the end date. No daily numbers are asked for.'
+                : 'Spend is entered each day in the daily update.'}
+            >
+              <SelectItem key="DAILY">Daily ad spend (Meta, Google)</SelectItem>
+              <SelectItem key="MONTHLY">Fixed monthly fee (listing, event, broker)</SelectItem>
+            </Select>
+            {form.cadence === 'MONTHLY' && (
+              <>
+                <Input size="sm" label="Monthly fee *" type="number" min={0} startContent={<span className="text-gray-500 text-sm">$</span>} value={form.monthlyFee} onChange={(e) => set('monthlyFee', e.target.value)} />
+                <Input size="sm" label="Fee starts" type="date" value={form.monthlyFeeFrom} onChange={(e) => set('monthlyFeeFrom', e.target.value)} description={isEdit && !(Number(campaign?.monthlyFee) > 0) ? 'Leave empty to start this month' : 'Leave empty to start with the start date'} />
+              </>
+            )}
+            <Input
+              size="sm"
+              label="Lifetime cap"
+              type="number"
+              min={0}
+              startContent={<span className="text-gray-500 text-sm">$</span>}
+              value={form.lifetimeCap}
+              onChange={(e) => set('lifetimeCap', e.target.value)}
+              description="Alerts at 80% and 100%. Monthly budgets are on the Budgets page."
+            />
+            <Input size="sm" label="External ID" placeholder="Meta ad set / Google ID" value={form.externalId} onChange={(e) => set('externalId', e.target.value)} description="Matches rows when importing a CSV" />
             <Textarea size="sm" label="Notes" value={form.notes} onChange={(e) => set('notes', e.target.value)} minRows={2} className="sm:col-span-2" />
           </div>
         </ModalBody>
@@ -509,6 +578,10 @@ const SALE_STATUS_LABEL: Record<string, string> = {
  */
 function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () => void }) {
   const id: string | undefined = row?.campaignId;
+  const canJudge = useAuthStore((s) => s.hasPermission)('lead:edit');
+  const monthlyCadence = row?.cadence === 'MONTHLY';
+  const [panelTab, setPanelTab] = useState('leads');
+  useEffect(() => { setPanelTab('leads'); }, [id]);
   const leadsQ = useCampaignLeads(id);
   const detailQ = useCampaign(id ?? '');
   const { data: statusOpts = [] } = useCustomOptions('lead_status');
@@ -538,17 +611,53 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               </div>
             </DrawerHeader>
             <DrawerBody className="py-4 space-y-5">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Tabs aria-label="Campaign panel" variant="underlined" size="sm" selectedKey={panelTab} onSelectionChange={(k) => setPanelTab(String(k))}>
+                <Tab key="leads" title="Leads & deals" />
+                {monthlyCadence ? <Tab key="months" title="Monthly" /> : <Tab key="daily" title="Daily" />}
+                <Tab key="budget" title="Budget & split" />
+              </Tabs>
+              {panelTab === 'daily' && id ? <CampaignDailyTab campaignId={id} />
+                : panelTab === 'months' && id ? <CampaignMonthsTab campaignId={id} />
+                : panelTab === 'budget' && id ? <CampaignSplitTab campaignId={id} budget={row?.budget} />
+                : (
+              <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <Stat label="Spend" value={fmt(row?.totalSpend ?? 0)} />
-                <Stat label="Leads" value={String(row?.leadCount ?? 0)} />
-                <Stat label="Deals won" value={String(row?.convertedCount ?? 0)} />
-                <Stat label="Revenue" value={fmt(row?.convertedRevenue ?? 0)} />
+                <Stat
+                  label="Leads"
+                  value={String(row?.leadCount ?? 0)}
+                  sub={[
+                    row?.assistedCount ? `+${row.assistedCount} assisted` : null,
+                    row?.junkCount ? `${row.junkCount} spam or duplicate left out` : null,
+                  ].filter(Boolean).join(' · ') || undefined}
+                />
+                <Stat
+                  label="Cost per lead"
+                  value={row?.cpl != null ? fmt(row.cpl) : '—'}
+                  sub={row?.cpgl != null ? `${fmt(row.cpgl)} per good lead` : undefined}
+                />
+                <Stat
+                  label="Good leads"
+                  value={row?.qualityRate != null ? `${Math.round(row.qualityRate * 100)}%` : '—'}
+                  sub={row?.reviewedCount ? `${row.goodCount} of ${row.reviewedCount} marked` : 'None marked yet'}
+                />
+                <Stat label="Deals · revenue" value={`${row?.convertedCount ?? 0} · ${fmt(row?.convertedRevenue ?? 0)}`} sub={row?.roi != null ? `${times(row.roi)} return` : undefined} />
+                <Stat
+                  label="Pipeline"
+                  value={fmt(row?.pipelineValue ?? 0)}
+                  sub={row?.pipelineDeals ? `${row.pipelineDeals} open ${row.pipelineDeals === 1 ? 'deal' : 'deals'}${row?.pipelineRoi != null ? ` · ${times(row.pipelineRoi)} spend` : ''}` : 'No open deals'}
+                />
               </div>
 
               <section>
-                <h3 className="text-sm font-semibold text-gray-800 mb-2">
+                <h3 className="text-sm font-semibold text-gray-800">
                   Leads {leadsQ.data ? <span className="text-gray-500 font-normal">({leads.length})</span> : null}
                 </h3>
+                <p className="text-xs text-gray-500 mb-2">
+                  {canJudge
+                    ? 'Mark each lead good fit, not a fit, spam or duplicate. Spam and duplicates leave the lead count and cost per lead.'
+                    : 'A lead counts for its main campaign. "Also tagged" leads are shown as assisted and never added.'}
+                </p>
                 {leadsQ.isLoading ? (
                   <div className="py-8 flex justify-center"><Spinner size="sm" /></div>
                 ) : leadsQ.isError ? (
@@ -563,15 +672,16 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                       const asset = l.unit
                         ? `${l.unit.building?.name ? `${l.unit.building.name} · ` : ''}Unit ${l.unit.unitNumber}`
                         : l.building?.name ?? null;
+                      const leadName = l.name || l.email || l.phone || 'Unnamed lead';
                       return (
                         <li key={l.id}>
                           <Link
                             to={`/leads?lead=${l.id}`}
-                            className="flex items-start gap-3 px-3 py-2.5 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500"
+                            className="flex items-start gap-3 px-3 pt-2.5 pb-2 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-500"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="font-medium text-gray-900 break-words">{l.name || l.email || l.phone || 'Unnamed lead'}</span>
+                                <span className="font-medium text-gray-900 break-words">{leadName}</span>
                                 <Chip size="sm" variant="flat" className="text-[11px]">{statusLabel(l.status)}</Chip>
                                 {l.isMain === false && (
                                   <HTooltip size="sm" content="Tagged with this campaign, but another campaign is the lead's main one">
@@ -595,6 +705,9 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                             </div>
                             <FiChevronRight aria-hidden className="text-gray-400 mt-1 shrink-0" />
                           </Link>
+                          <div className="px-3 pb-2.5">
+                            <LeadQualityBar leadId={l.id} quality={l.quality ?? null} reason={l.qualityReason ?? null} canEdit={canJudge} leadName={leadName} />
+                          </div>
                         </li>
                       );
                     })}
@@ -673,11 +786,18 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
               </section>
 
               <section>
-                <h3 className="text-sm font-semibold text-gray-800 mb-2">Spend entries</h3>
+                {/* It said "No spend recorded" beside a Spend figure built from daily numbers
+                    (design audit, 9 Dec 2026). This list is only the one-off entries. */}
+                <h3 className="text-sm font-semibold text-gray-800">One-off spend entries</h3>
+                <p className="text-xs text-gray-500 mb-2">
+                  {monthlyCadence
+                    ? 'The monthly fee (added on the 1st), print, events and other costs.'
+                    : 'Monthly fees, print, events. Day-by-day ad spend is on the Daily tab.'}
+                </p>
                 {detailQ.isLoading ? (
                   <div className="py-4 flex justify-center"><Spinner size="sm" /></div>
                 ) : spend.length === 0 ? (
-                  <p className="text-sm text-gray-500">No spend recorded.</p>
+                  <p className="text-sm text-gray-500">None yet.</p>
                 ) : (
                   <table className="w-full text-sm">
                     <thead>
@@ -701,6 +821,8 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
                   </table>
                 )}
               </section>
+              </>
+              )}
             </DrawerBody>
           </>
         )}
@@ -709,11 +831,12 @@ function CampaignLeadsDrawer({ row, onClose }: { row: any | null; onClose: () =>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-lg bg-gray-50 px-3 py-2">
       <p className="text-[11px] uppercase tracking-wide text-gray-500">{label}</p>
       <p className="text-base font-semibold text-gray-900 tabular-nums">{value}</p>
+      {sub && <p className="text-[11px] text-gray-600 mt-0.5">{sub}</p>}
     </div>
   );
 }

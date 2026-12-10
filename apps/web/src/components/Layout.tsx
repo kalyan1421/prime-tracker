@@ -22,6 +22,28 @@ import MfaSetupModal from './MfaSetupModal';
 import MfaStepUpModal from './MfaStepUpModal';
 import { useNotifications, useMarkNotificationsRead, useNotificationsSocket } from '../hooks/useApi';
 
+const roleLabel = (r: string) => r.replace(/_/g, ' ');
+
+/**
+ * The person's main role, plus a count of the other roles they hold. Showing only the main
+ * role made a Viewer who also holds Sales and Marketing look read-only, while every edit
+ * button in the app was (rightly) shown to them (9 Dec 2026).
+ */
+function RoleBadge({ role, roles }: { role: string; roles?: string[] }) {
+  const others = (roles ?? []).filter((r) => r !== role);
+  const chip = (
+    <Chip size="sm" variant="flat" color="primary">
+      {roleLabel(role)}{others.length > 0 && <span className="tabular-nums"> +{others.length}</span>}
+    </Chip>
+  );
+  if (others.length === 0) return chip;
+  return (
+    <Tooltip content={`Also: ${others.map(roleLabel).join(', ')}`}>
+      <span tabIndex={0} aria-label={`Roles: ${[role, ...others].map(roleLabel).join(', ')}`}>{chip}</span>
+    </Tooltip>
+  );
+}
+
 const BASE_NAV_ITEMS = [
   { label: 'Dashboard', icon: FiHome, pathKey: 'dashboard' },
   { label: 'Projects', icon: FiFolder, path: '/projects' },
@@ -265,7 +287,7 @@ function Sidebar({
     // always visible and never overlaps, which is what the mobile drawer already did.
     <div className="shrink-0 px-4 pt-3 pb-4 border-t border-gray-200 bg-white">
       <div className="flex items-center gap-2 flex-wrap">
-        <Chip size="sm" variant="flat" color="primary">{user.role.replace('_', ' ')}</Chip>
+        <RoleBadge role={user.role} roles={user.roles} />
         {user.mfaEnabled && (
           <Tooltip content="MFA enabled">
             <span><FiShield className="text-green-500 text-xs" /></span>
@@ -349,7 +371,7 @@ function Sidebar({
           {user && (
             <div className="px-4 py-3 border-t border-gray-100" style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0.75rem)' }}>
               <div className="flex items-center gap-2 flex-wrap">
-                <Chip size="sm" variant="flat" color="primary">{user.role.replace('_', ' ')}</Chip>
+                <RoleBadge role={user.role} roles={user.roles} />
                 {user.mfaEnabled && <FiShield className="text-green-500 text-xs" aria-label="MFA enabled" />}
               </div>
             </div>
@@ -475,7 +497,9 @@ function MfaBanner() {
   const { user } = useAuthStore();
   const { isOpen, onOpen, onClose } = useDisclosure();
 
-  const shouldPrompt = !user?.mfaEnabled && ['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING'].includes(user?.role ?? '');
+  // MARKETING since 9 Dec 2026: Prime's ad agency signs in with Marketing accounts from
+  // outside the company and enters the spend figures, so it gets the same nudge.
+  const shouldPrompt = !user?.mfaEnabled && ['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING', 'MARKETING'].includes(user?.role ?? '');
 
   // The modal must stay mounted even after shouldPrompt flips false mid-flow: enabling
   // MFA updates user.mfaEnabled immediately (so the banner can disappear without a

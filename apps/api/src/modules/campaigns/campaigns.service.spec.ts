@@ -1,9 +1,12 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { CampaignsService } from './campaigns.service';
+import { CampaignsService, stoppedOnAfter } from './campaigns.service';
+import { centralToday, dbDate } from './central-time';
 
 const mockPrisma: any = {
   campaign: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
   campaignSpend: { findMany: jest.fn() },
+  // Daily-update rows (phase 1): none unless a test says otherwise.
+  campaignDay: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
   lead: { findMany: jest.fn(), count: jest.fn() },
   sale: { findMany: jest.fn(), count: jest.fn() },
   lease: { findMany: jest.fn(), count: jest.fn() },
@@ -170,40 +173,65 @@ describe('CampaignsService', () => {
       expect(row.totalSpend).toBe(0);
     });
 
-    it('credits only CLOSED sales and signed leases on the campaign', async () => {
+    it('banks closed sales only; open sales and draft leases are pipeline, never both (R11)', async () => {
       mockPrisma.campaign.findMany.mockResolvedValue([campaign({
         spend: [{ amount: 1000 }],
         leads: [{ id: 'l1', status: 'CONVERTED' }, { id: 'l2', status: 'CONVERTED' }, { id: 'l3', status: 'NEW' }],
-        sales: [{ salePrice: 50000 }],
+        sales: [{ salePrice: 50000, status: 'CLOSED' }, { salePrice: 80000, status: 'UNDER_CONTRACT' }],
+        leases: [{ monthlyRent: 1500, termMonths: 36, status: 'DRAFT' }],
       })]);
 
       const [row]: any = await service.performance();
-      // An open sale isn't banked: the query asks for CLOSED only.
       const include = mockPrisma.campaign.findMany.mock.calls[0][0].include;
-      expect(include.sales.where).toEqual({ status: 'CLOSED', deletedAt: null });
-      expect(include.leases.where).toEqual({ status: { in: ['ACTIVE', 'EXPIRED', 'TERMINATED'] }, deletedAt: null });
+      expect(include.sales.where).toEqual({ status: { in: ['CLOSED', 'LOI_SIGNED', 'UNDER_CONTRACT'] }, deletedAt: null });
+      expect(include.leases.where).toEqual({ status: { in: ['ACTIVE', 'EXPIRED', 'TERMINATED', 'DRAFT'] }, deletedAt: null });
       expect(row.leadCount).toBe(3);
       expect(row.convertedCount).toBe(1);
       expect(row.convertedRevenue).toBe(50000);
       expect(row.cpl).toBeCloseTo(1000 / 3);
       expect(row.cpa).toBe(1000);
       expect(row.roi).toBe(50);
+      expect(row.pipelineValue).toBe(80000 + 1500 * 12);
+      expect(row.pipelineDeals).toBe(2);
+      expect(row.pipelineRoi).toBe(98);
     });
 
-    it('counts a tagged lead once, even when the campaign is also its main one', async () => {
+    it('counts a lead for its main campaign only; other tagged campaigns show it as assisted (R15)', async () => {
       mockPrisma.campaign.findMany.mockResolvedValue([campaign({
-        leads: [{ id: 'l1', status: 'NEW' }],
-        leadTags: [{ lead: { id: 'l1', status: 'NEW' } }, { lead: { id: 'l2', status: 'QUALIFIED' } }],
+        leads: [{ id: 'l1', status: 'NEW', quality: null }],
+        leadTags: [{ lead: { id: 'l1', campaignId: 'c1' } }, { lead: { id: 'l2', campaignId: 'c2' } }],
       })]);
       const [row]: any = await service.performance();
-      expect(row.leadCount).toBe(2);
-      expect(row.byStatus).toEqual({ NEW: 1, QUALIFIED: 1 });
+      expect(row.leadCount).toBe(1);
+      expect(row.assistedCount).toBe(1);
+      expect(row.byStatus).toEqual({ NEW: 1 });
+    });
+
+    it('drops spam and duplicates out of the lead count and cost per lead (R10)', async () => {
+      mockPrisma.campaign.findMany.mockResolvedValue([campaign({
+        spend: [{ amount: 600 }],
+        leads: [
+          { id: 'l1', status: 'NEW', quality: 'GOOD_FIT' },
+          { id: 'l2', status: 'NEW', quality: 'NOT_A_FIT' },
+          { id: 'l3', status: 'NEW', quality: 'SPAM' },
+          { id: 'l4', status: 'NEW', quality: 'DUPLICATE' },
+          { id: 'l5', status: 'NEW', quality: null },
+        ],
+      })]);
+      const [row]: any = await service.performance();
+      expect(row.leadCount).toBe(3);
+      expect(row.junkCount).toBe(2);
+      expect(row.cpl).toBe(200);
+      expect(row.reviewedCount).toBe(4);
+      expect(row.goodCount).toBe(1);
+      expect(row.qualityRate).toBe(0.25);
+      expect(row.cpgl).toBe(600);
     });
 
     it('credits a signed lease with its first year of rent', async () => {
       mockPrisma.campaign.findMany.mockResolvedValue([campaign({
-        sales: [{ salePrice: 100000 }],
-        leases: [{ monthlyRent: 2000, termMonths: 60 }, { monthlyRent: 1000, termMonths: 6 }],
+        sales: [{ salePrice: 100000, status: 'CLOSED' }],
+        leases: [{ monthlyRent: 2000, termMonths: 60, status: 'ACTIVE' }, { monthlyRent: 1000, termMonths: 6, status: 'EXPIRED' }],
       })]);
       const [row]: any = await service.performance();
       expect(row.closedSales).toBe(1);
@@ -261,9 +289,9 @@ describe('CampaignsService', () => {
     });
 
     it('keeps a portfolio-wide campaign in the list', async () => {
-      const portfolioWide = { id: 'c-loopnet', name: 'Loopnet', projects: [] };
-      mockPrisma.campaign.findMany.mockResolvedValue([portfolioWide]);
-      await expect(service.findAll()).resolves.toEqual([portfolioWide]);
+      const portfolioWide = { id: 'c-loopnet', name: 'Loopnet', status: 'PLANNED', startDate: null, endDate: null, projects: [] };
+      mockPrisma.campaign.findMany.mockResolvedValue([{ ...portfolioWide, days: [] }]);
+      await expect(service.findAll()).resolves.toEqual([{ ...portfolioWide, lastDayDate: null, missingYesterday: false }]);
     });
   });
 
@@ -351,5 +379,32 @@ describe('CampaignsService', () => {
       const res = await service.leads('c1');
       expect(res.leads[0].convertedToSale?.salePrice).toBe(335400);
     });
+  });
+});
+
+describe('stoppedOnAfter (Ads review, 10 Dec 2026)', () => {
+  const today = dbDate(centralToday());
+  const earlier = dbDate('2026-12-01');
+
+  it('records today when a running campaign is paused or completed', () => {
+    expect(stoppedOnAfter('ACTIVE', 'PAUSED', null)).toEqual(today);
+    expect(stoppedOnAfter('ACTIVE', 'COMPLETED', null)).toEqual(today);
+    expect(stoppedOnAfter('PLANNED', 'PAUSED', null)).toEqual(today);
+  });
+
+  it('clears it when the campaign runs again', () => {
+    expect(stoppedOnAfter('PAUSED', 'ACTIVE', earlier)).toBeNull();
+    expect(stoppedOnAfter('COMPLETED', 'PLANNED', earlier)).toBeNull();
+  });
+
+  it('keeps the day it really stopped when a paused campaign is completed', () => {
+    expect(stoppedOnAfter('PAUSED', 'COMPLETED', earlier)).toBeUndefined();
+    // A campaign paused before the column existed gets today.
+    expect(stoppedOnAfter('PAUSED', 'COMPLETED', null)).toEqual(today);
+  });
+
+  it('leaves it alone when the status is not changing', () => {
+    expect(stoppedOnAfter('PAUSED', undefined, earlier)).toBeUndefined();
+    expect(stoppedOnAfter('PAUSED', 'PAUSED', earlier)).toBeUndefined();
   });
 });

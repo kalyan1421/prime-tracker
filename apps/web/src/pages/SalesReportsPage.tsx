@@ -321,7 +321,7 @@ function LeadMarketingTab() {
       <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <StatCard label="Total Leads" value={String(leads.length)} variant="marketing" colorScheme="purple" />
         <StatCard label="Active Leads" value={String(active)} variant="marketing" colorScheme="brand" />
-        <StatCard label="Converted" value={String(converted)} variant="revenue" colorScheme="green" />
+        <StatCard label="Won" value={String(converted)} variant="revenue" colorScheme="green" />
         <StatCard label="Conversion Rate" value={`${convRate}%`} colorScheme="orange" variant="revenue" />
       </div>
 
