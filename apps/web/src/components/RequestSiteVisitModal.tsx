@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Select, SelectItem,
+  ModalContent, ModalHeader, ModalBody, ModalFooter, Button,
   Textarea, Chip, addToast,
 } from '@heroui/react';
 import { Modal } from './AppModal';
@@ -11,6 +11,7 @@ import {
 } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 import { LoadingState } from './ui';
+import { UserSelect } from './UserSelect';
 
 /**
  * Book an open slot against a host's published availability.
@@ -106,6 +107,17 @@ export function RequestSiteVisitModal({
     [users],
   );
 
+  // The "no hours published" hint rides in the email slot, which UserSelect shows as the
+  // second line under the name (and matches when searching).
+  const hostOptions = useMemo(
+    () => hosts.map((u: any) => ({
+      id: u.id as string,
+      name: u.name as string,
+      email: hostsWithHours.has(u.id) ? null : 'no hours published',
+    })),
+    [hosts, hostsWithHours],
+  );
+
   const hostName = hosts.find((h: any) => h.id === hostId)?.name as string | undefined;
 
   const range = useMemo(() => {
@@ -189,33 +201,18 @@ export function RequestSiteVisitModal({
           </span>
         </ModalHeader>
         <ModalBody className="gap-3">
-          <Select
+          <UserSelect
             size="sm"
             label="Host"
             labelPlacement="outside"
             placeholder="Who will show the property?"
-            selectedKeys={hostId ? new Set([hostId]) : new Set()}
-            onSelectionChange={(keys) => { setHostId((Array.from(keys)[0] as string) || ''); setPicked(null); }}
+            users={hostOptions}
+            value={hostId}
+            onChange={(id) => { setHostId(id || ''); setPicked(null); }}
             isRequired
             isDisabled={isReschedule}
             description={isReschedule ? 'Moving a visit keeps the same host.' : undefined}
-          >
-            {hosts.map((u: any) => {
-              const published = hostsWithHours.has(u.id);
-              return (
-                // textValue is mandatory — multi-expression children otherwise render a
-                // blank trigger.
-                <SelectItem key={u.id} textValue={u.name}>
-                  <span className="flex items-center justify-between gap-2">
-                    {u.name}
-                    {!published && (
-                      <span className="text-[11px] text-gray-500">no hours published</span>
-                    )}
-                  </span>
-                </SelectItem>
-              );
-            })}
-          </Select>
+          />
 
           {hostId && (
             <div className="flex items-center justify-between">

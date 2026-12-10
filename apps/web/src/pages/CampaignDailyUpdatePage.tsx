@@ -9,6 +9,7 @@ import {
 import { addDays, centralToday, daysBetween, fmtDayLong, fmtDayShort, isDay } from '../utils/centralTime';
 import { cleanNumber, toSaveRow } from '../utils/dayDrafts';
 import { errMsg } from '../utils/fmt';
+import { channelLabel } from '../utils/channels';
 
 /**
  * Daily update (PRD R2, 9 Dec 2026). Prime's agency enters yesterday's numbers from Meta
@@ -331,7 +332,7 @@ function CampaignCell({ r }: { r: DaysSheetRow }) {
     <td className="py-2 pl-3 pr-3 sticky left-0 bg-white z-10 min-w-[8rem] sm:min-w-[9.5rem] max-w-[16rem]">
       <span className="block font-medium text-gray-900 break-words">{r.campaign.name}</span>
       <span className="text-[11px] text-gray-500">
-        {r.campaign.channel.replace(/_/g, ' ')}{r.campaign.status !== 'ACTIVE' ? ` · ${r.campaign.status.toLowerCase()}` : ''}
+        {channelLabel(r.campaign.channel, r.campaign.channelOther, true)}{r.campaign.status !== 'ACTIVE' ? ` · ${r.campaign.status.toLowerCase()}` : ''}
       </span>
     </td>
   );
@@ -359,7 +360,7 @@ function DayCards({ rows, day, nothingRan, isDraft, ...props }: CellProps & {
               <div className="min-w-0">
                 <p className="font-medium text-gray-900 break-words">{r.campaign.name}</p>
                 <p className="text-[11px] text-gray-500">
-                  {r.campaign.channel.replace(/_/g, ' ')} · {r.trackerLeads[day] ?? 0} tracker {(r.trackerLeads[day] ?? 0) === 1 ? 'lead' : 'leads'}
+                  {channelLabel(r.campaign.channel, r.campaign.channelOther, true)} · {r.trackerLeads[day] ?? 0} tracker {(r.trackerLeads[day] ?? 0) === 1 ? 'lead' : 'leads'}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1 shrink-0">

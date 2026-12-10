@@ -8,6 +8,7 @@ import { useCampaignFunnel } from '../../hooks/useCampaignDays';
 import { addDays, centralToday, fmtDayMonth, fmtMonth, startOfMonth, startOfWeek } from '../../utils/centralTime';
 import { errMsg, fmt, fmtAxisMoney } from '../../utils/fmt';
 import DateRangePicker, { defaultRange, type DateRange } from './DateRangePicker';
+import { CHANNEL_FILL } from '../../utils/channels';
 
 /**
  * The two Campaigns-tab charts (PRD R5). "Spend by campaign" used to list every campaign
@@ -16,10 +17,6 @@ import DateRangePicker, { defaultRange, type DateRange } from './DateRangePicker
  * week or month, with leads drawn over the bars.
  */
 
-const CHANNEL_FILL: Record<string, string> = {
-  META: '#3b82f6', GOOGLE_ADS: '#10b981', NEWSPAPER: '#f59e0b', BROKER: '#a855f7',
-  EMAIL: '#06b6d4', SIGNAGE: '#ef4444', EVENT: '#84cc16', OTHER: '#94a3b8',
-};
 
 const NAME_CHARS = 24;
 

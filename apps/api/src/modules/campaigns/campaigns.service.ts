@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
+import { otherName } from '../../common/channels/channels';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { Prisma, CampaignCadence, CampaignChannel, CampaignStatus, CampaignSpendSource } from '@prisma/client';
@@ -140,6 +141,7 @@ export class CampaignsService {
     projectIds?: string[];
     name: string;
     channel: CampaignChannel;
+    channelOther?: string | null;
     externalId?: string;
     status?: CampaignStatus;
     startDate?: string;
@@ -162,6 +164,7 @@ export class CampaignsService {
       data: {
         name: data.name,
         channel: data.channel,
+        channelOther: otherName('channel', data.channel, undefined, data.channelOther) ?? null,
         externalId: data.externalId,
         status: data.status ?? 'PLANNED',
         stoppedOn: data.status === 'PAUSED' || data.status === 'COMPLETED' ? dbDate(centralToday()) : null,
@@ -185,6 +188,7 @@ export class CampaignsService {
     projectIds?: string[];
     name?: string;
     channel?: CampaignChannel;
+    channelOther?: string | null;
     externalId?: string;
     status?: CampaignStatus;
     startDate?: string;
@@ -231,6 +235,7 @@ export class CampaignsService {
           : scalars.monthlyFeeFrom === undefined ? undefined : null,
       // When it stopped running: the daily reminder stops chasing it after that day.
       stoppedOn: stoppedOnAfter(current.status, scalars.status, current.stoppedOn),
+      channelOther: otherName('channel', scalars.channel, current.channel, scalars.channelOther),
     };
 
     // Swap the join rows and the scalars together — a half-applied re-link would
@@ -409,7 +414,7 @@ export class CampaignsService {
     const campaigns = await this.prisma.campaign.findMany({
       where,
       select: {
-        id: true, name: true, channel: true, status: true,
+        id: true, name: true, channel: true, channelOther: true, status: true,
         spend: { where: spentOn ? { spentOn } : undefined, select: { amount: true } },
       },
     });
@@ -420,6 +425,7 @@ export class CampaignsService {
         campaignId: c.id,
         name: c.name,
         channel: c.channel,
+        channelOther: c.channelOther,
         status: c.status,
         totalSpend: c.spend.reduce((sum, s) => sum + Number(s.amount), 0) + (daySpend.get(c.id) ?? 0),
       }))
@@ -642,6 +648,7 @@ export class CampaignsService {
         campaignId: c.id,
         name: c.name,
         channel: c.channel,
+        channelOther: c.channelOther,
         status: c.status,
         projects: c.projects.map((cp) => cp.project),
         cadence: c.cadence,

@@ -71,6 +71,15 @@ describe('InteriorPortfolioPage — property blocks', () => {
  * listbox that fireEvent cannot drive. Each filter carries a `name` so the right hidden
  * select can be found without depending on render order.
  */
+/** The PM filter is a searchable combobox now (not a native select): open it and click a row. */
+function pickPm(optionText: string) {
+  const input = screen.getByRole('combobox', { name: /PM/ });
+  fireEvent.focus(input);
+  fireEvent.click(input);
+  fireEvent.mouseDown(input);
+  fireEvent.click(screen.getByRole('option', { name: new RegExp(optionText) }));
+}
+
 function setFilter(name: string, value: string) {
   const el = document.querySelector<HTMLSelectElement>(`select[name="${name}"]`);
   if (!el) throw new Error(`no filter select named ${name}`);
@@ -158,9 +167,8 @@ describe('InteriorPortfolioPage — filters', () => {
       row({ id: 'b', pm: null }),
     ];
     renderPage();
-    const options = Array.from(
-      document.querySelectorAll<HTMLSelectElement>('select[name="pm"]')[0].querySelectorAll('option'),
-    ).map((o) => o.textContent);
+    fireEvent.click(screen.getByRole('combobox', { name: /PM/ }));
+    const options = screen.getAllByRole('option').map((o) => o.textContent);
     expect(options).toContain('Asha Rao');
     expect(options).not.toContain('Ben Cole');
   });
@@ -171,7 +179,7 @@ describe('InteriorPortfolioPage — filters', () => {
       row({ id: 'b', name: 'Nobody assigned', pm: null }),
     ];
     renderPage();
-    setFilter('pm', 'UNASSIGNED');
+    pickPm('Unassigned');
     expect(visibleNames()).toEqual(['Nobody assigned']);
   });
 
@@ -305,7 +313,7 @@ describe('InteriorPortfolioPage — money is gated', () => {
       row({ id: 'b', contractValue: 9000, pm: { id: 'p2', name: 'Ben Cole' } }),
     ];
     renderPage();
-    setFilter('pm', 'p1');
+    pickPm('Asha Rao');
     // Asha's book is 1,000. The portfolio is 10,000 and must appear nowhere — not in the
     // summary strip, and not (since her row is the only one left) in the table.
     expect(screen.getAllByText('$1,000').length).toBeGreaterThan(0);

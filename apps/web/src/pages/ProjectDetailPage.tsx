@@ -244,6 +244,8 @@ import { ConstructionBoard } from '../components/ConstructionBoard';
 import { ScrollableTabStrip } from '../components/ScrollableTabStrip';
 import { ProjectInteriorTab } from '../components/ProjectInteriorTab';
 import { DealCampaignSelect } from '../components/DealCampaignSelect';
+import { LeadSourcePicker, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourcePicker';
+import { CHANNELS, channelLabel } from '../utils/channels';
 
 export default function ProjectDetailPage() {
   const { id, tab } = useParams<{ id: string; tab?: string }>();
@@ -552,8 +554,15 @@ function TeamMembersCard({ projectId }: { projectId: string }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [removeTarget, setRemoveTarget] = useState<any>(null);
   const [savingRoleFor, setSavingRoleFor] = useState<string | null>(null);
+  // Search the roster itself once it is long (client, 10 Dec 2026: "search where possible").
+  const [rosterSearch, setRosterSearch] = useState('');
 
   const memberList = members as any[];
+  const rq = rosterSearch.trim().toLowerCase();
+  const rosterShown = rq
+    ? memberList.filter((m) => [m.user?.name, m.user?.email, ...memberRoles(m).map(memberRoleLabel)]
+      .some((f) => String(f ?? '').toLowerCase().includes(rq)))
+    : memberList;
   const memberIds = new Set(memberList.map((m) => m.userId));
   // The current user is deliberately NOT excluded — a PM adding themselves to a project
   // they just created is normal, and leaving it out forced a trip to the admin screens.
@@ -679,7 +688,23 @@ function TeamMembersCard({ projectId }: { projectId: string }) {
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            {memberList.map((m: any) => (
+            {memberList.length > 6 && (
+              <Input
+                size="sm"
+                aria-label="Search team members"
+                placeholder="Search name, email or role"
+                startContent={<FiSearch className="text-gray-400" aria-hidden />}
+                value={rosterSearch}
+                onValueChange={setRosterSearch}
+                isClearable
+                onClear={() => setRosterSearch('')}
+                className="mb-1"
+              />
+            )}
+            {rq && rosterShown.length === 0 && (
+              <p className="text-xs text-gray-500 py-2 text-center">Nobody on this project matches.</p>
+            )}
+            {rosterShown.map((m: any) => (
               <div key={m.id} className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-lg hover:bg-gray-50 transition-colors">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar size="sm" name={m.user?.name} src={m.user?.avatarUrl} className="shrink-0" />
@@ -6473,14 +6498,10 @@ function RevenueTab({ projectId }: { projectId: string }) {
 }
 
 // ---- Project Leads Tab ----
-const LEAD_SOURCES_TAB = ['WEBSITE', 'REFERRAL', 'SOCIAL_MEDIA', 'WALK_IN', 'SIGNAGE', 'COLD_CALL', 'EMAIL_CAMPAIGN', 'BROKER', 'LOOPNET', 'CREXI', 'OTHER'];
-const SOURCE_LABELS_TAB: Record<string, string> = {
-  WEBSITE: 'Website', REFERRAL: 'Referral', SOCIAL_MEDIA: 'Social Media',
-  WALK_IN: 'Walk-In', SIGNAGE: 'Signage', COLD_CALL: 'Cold Call',
-  EMAIL_CAMPAIGN: 'Email Campaign', BROKER: 'Broker',
-  LOOPNET: 'LoopNet', CREXI: 'Crexi',
-  EVENT: 'Event', OTHER: 'Other',
-};
+// One list for a lead's source and a campaign's channel (10 Dec 2026): utils/channels.
+const SOURCE_LABELS_TAB: Record<string, string> = Object.fromEntries(
+  [...CHANNELS, 'EMAIL_CAMPAIGN'].map((c) => [c, channelLabel(c, null, true)]),
+);
 const LEAD_STATUS_COLORS_TAB: Record<string, 'default' | 'primary' | 'secondary' | 'success' | 'warning' | 'danger'> = {
   NEW: 'default', CONTACTED: 'primary', POTENTIAL: 'primary', QUALIFIED: 'secondary', SITE_VISIT: 'secondary',
   PROPOSAL_SENT: 'warning', NEGOTIATING: 'warning', CONVERTED: 'success', LOST: 'danger', DEAD: 'danger',
@@ -6544,24 +6565,8 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
   const { data: projectUnits } = useUnits(projectId);
   const createLead = useCreateLead();
   const updateLead = useUpdateLead();
-  // Campaigns attributable from inside a project: those linked to it, plus portfolio-wide
-  // ones. PLANNED counts as well as ACTIVE — a campaign is created PLANNED, so filtering
-  // to ACTIVE alone hid one you had just set up. PAUSED/COMPLETED stay out.
-  const { data: projectCampaignList } = useCampaigns({ projectId });
-  const { data: allCampaignList } = useCampaigns();
-  const leadCampaignOptions = (() => {
-    const ok = ['PLANNED', 'ACTIVE'];
-    const out: any[] = []; const seen = new Set<string>();
-    for (const c of ((projectCampaignList as any[]) || [])) {
-      if (ok.includes(c.status) && !seen.has(c.id)) { out.push(c); seen.add(c.id); }
-    }
-    for (const c of ((allCampaignList as any[]) || [])) {
-      if (ok.includes(c.status) && (!c.projects || c.projects.length === 0) && !seen.has(c.id)) {
-        out.push(c); seen.add(c.id);
-      }
-    }
-    return out;
-  })();
+  // Campaigns linked to this project plus portfolio-wide ones, planned or active.
+  const leadCampaignOptions = useAttributableCampaigns(projectId);
   const deleteLead = useDeleteLead();
   const addActivity = useAddLeadActivity();
   const convertLead = useConvertLead();
@@ -6584,34 +6589,32 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
 
   const { data: activities } = useLeadActivities(selectedLead?.id || '');
 
-  const [form, setForm] = useState({ name: '', email: '', phone: '', source: 'WEBSITE', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', source: '', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
   const setF = (f: string, v: string) => setForm((prev) => ({ ...prev, [f]: v }));
 
-  const resetForm = () => setForm({ name: '', email: '', phone: '', source: 'WEBSITE', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
+  const resetForm = () => setForm({ name: '', email: '', phone: '', source: '', sourceOther: '', status: 'NEW', unitId: '', unitInterest: '', budget: '', notes: '', campaignId: '' });
 
   const openNewForm = () => { resetForm(); setEditLead(null); setShowForm(true); };
   const openEditForm = (lead: any) => {
-    setForm({ name: lead.name || '', email: lead.email || '', phone: lead.phone || '', source: lead.source || 'WEBSITE', status: lead.status || 'NEW', unitId: lead.unitId || '', unitInterest: lead.unitInterest || '', budget: lead.budget ? String(Number(lead.budget)) : '', notes: lead.notes || '', campaignId: lead.campaignId || '' });
+    setForm({ name: lead.name || '', email: lead.email || '', phone: lead.phone || '', source: lead.source || '', sourceOther: lead.sourceOther || '', status: lead.status || 'NEW', unitId: lead.unitId || '', unitInterest: lead.unitInterest || '', budget: lead.budget ? String(Number(lead.budget)) : '', notes: lead.notes || '', campaignId: lead.campaignId || '' });
     setEditLead(lead);
     setShowForm(true);
   };
 
   const handleSubmitLead = async () => {
-    if (!form.source) return;
+    const sourceIssue = sourceProblem(form);
+    if (sourceIssue) { addToast({ title: sourceIssue, color: 'warning' }); return; }
     try {
       const payload: Record<string, unknown> = {
         // projectId is create-only — a lead cannot move project, and UpdateLeadDto
         // has no such field, so sending it on edit is a 400.
         ...(editLead ? {} : { projectId }),
-        source: form.source, status: form.status,
+        ...sourcePayload(form, !!editLead), status: form.status,
         name: form.name || undefined, email: form.email || undefined, phone: form.phone || undefined,
         unitId: form.unitId || (editLead ? null : undefined),
         unitInterest: form.unitInterest || undefined,
         budget: form.budget ? parseFloat(form.budget) : undefined,
         notes: form.notes || undefined,
-        // Campaign attribution was missing from this form entirely, so a lead created
-        // or edited from inside a project could never be attributed.
-        campaignId: form.campaignId || (editLead ? null : undefined),
       };
       if (editLead) {
         await updateLead.mutateAsync({ id: editLead.id, data: payload });
@@ -6914,7 +6917,7 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
                     )}
                   </div>
                   <div className="flex items-center gap-3 mt-0.5 flex-wrap">
-                    <span className="text-[11px] text-gray-600">{SOURCE_LABELS_TAB[lead.source] || lead.source}</span>
+                    <span className="text-[11px] text-gray-600">{channelLabel(lead.source, lead.sourceOther, true)}</span>
                     {lead.email && <span className="text-[11px] text-gray-600 truncate max-w-[140px]">{lead.email}</span>}
                     {lead.unit?.unitNumber && (
                       <span className="text-[11px] text-gray-600 flex items-center gap-0.5">
@@ -7126,13 +7129,18 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
           <ModalHeader>{editLead ? 'Edit Lead' : 'New Lead'}</ModalHeader>
           <ModalBody>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* One Source question: a campaign, or where else it came from. */}
+              <LeadSourcePicker
+                className="sm:col-span-2"
+                campaigns={leadCampaignOptions}
+                current={editLead?.campaign ?? null}
+                value={form}
+                onChange={(v) => setForm((f) => ({ ...f, ...v }))}
+              />
               <Input size="sm" label="Name" value={form.name} onChange={(e) => setF('name', e.target.value)} />
               <Input size="sm" label="Email" type="email" value={form.email} onChange={(e) => setF('email', e.target.value)} />
               <Input size="sm" label="Phone" value={form.phone} onChange={(e) => setF('phone', e.target.value)} />
               <Input size="sm" label="Budget ($)" type="number" value={form.budget} onChange={(e) => setF('budget', e.target.value)} />
-              <Select size="sm" label="Source" selectedKeys={new Set([form.source])} onSelectionChange={(k) => setF('source', Array.from(k)[0] as string)}>
-                {LEAD_SOURCES_TAB.map((s) => <SelectItem key={s} textValue={SOURCE_LABELS_TAB[s] || s}>{SOURCE_LABELS_TAB[s] || s}</SelectItem>)}
-              </Select>
               <Select size="sm" label="Status" selectedKeys={new Set([form.status])} onSelectionChange={(k) => setF('status', Array.from(k)[0] as string)}>
                 {leadStatusOpts.map((o) => <SelectItem key={o.value} textValue={o.label}>{o.label}</SelectItem>)}
               </Select>
@@ -7150,23 +7158,6 @@ function ProjectLeadsTab({ projectId }: { projectId: string }) {
                 })}
               </Select>
               <Input size="sm" label="Notes on interest" placeholder="e.g. 2BR preference" value={form.unitInterest} onChange={(e) => setF('unitInterest', e.target.value)} className="sm:col-span-2" />
-              <Select
-                size="sm"
-                label="Campaign"
-                placeholder="No specific campaign"
-                className="sm:col-span-2"
-                selectedKeys={form.campaignId ? new Set([form.campaignId]) : new Set()}
-                onSelectionChange={(k) => setF('campaignId', (Array.from(k)[0] as string) || '')}
-                description={leadCampaignOptions.length === 0
-                  ? 'No planned or active campaign is linked to this project yet.'
-                  : undefined}
-              >
-                {leadCampaignOptions.map((c: any) => (
-                  <SelectItem key={c.id} textValue={c.name}>
-                    {c.name} · {String(c.channel).replace('_', ' ')}
-                  </SelectItem>
-                ))}
-              </Select>
               <Textarea size="sm" label="Notes" value={form.notes} onChange={(e) => setF('notes', e.target.value)} minRows={2} className="sm:col-span-2" />
             </div>
           </ModalBody>

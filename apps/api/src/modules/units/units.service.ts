@@ -128,7 +128,7 @@ export class UnitsService {
         leases: {
           where: { deletedAt: null },
           orderBy: { leaseStart: 'desc' },
-          include: { campaign: { select: { id: true, name: true, channel: true } } },
+          include: { campaign: { select: { id: true, name: true, channel: true, channelOther: true } } },
         },
         // broker relation included so the unit page can display and edit who
         // brokered a closed sale — sale.broker.name was being read without this.
@@ -137,7 +137,7 @@ export class UnitsService {
           orderBy: { createdAt: 'desc' },
           include: {
             broker: { select: { id: true, name: true } },
-            campaign: { select: { id: true, name: true, channel: true } },
+            campaign: { select: { id: true, name: true, channel: true, channelOther: true } },
           },
         },
         // encryptedFields must be selected — lender/principalAmt live only in the blob.

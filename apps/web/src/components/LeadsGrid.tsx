@@ -160,7 +160,7 @@ export function LeadsGrid({
                     </td>
                     {(() => {
                       // Main source, and how many others the lead is tagged with.
-                      const names = leadSources(lead).map((src) => sourceLabels[src] || src);
+                      const names = leadSources(lead).map((src) => (src === 'OTHER' && lead.sourceOther ? lead.sourceOther : sourceLabels[src] || src));
                       const { main, more } = mainPlusCount(names);
                       return (
                         <td className={TD} title={more ? names.join(', ') : undefined}>

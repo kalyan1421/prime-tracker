@@ -18,6 +18,7 @@ import { fmt, fmtDate, errMsg } from '../utils/fmt';
 import { INTERIOR_PHASES } from '../constants/interior';
 import { FormError } from './FormError';
 import { AddButton } from './ui';
+import { UserSelect } from './UserSelect';
 import { BUDGET_BASIS_LABEL } from './InteriorCostingParts';
 import { TotalBudgetBanner, parseBudget } from './InteriorTotalBudget';
 
@@ -268,16 +269,13 @@ export function InteriorPanel({ unitId, buildingId, unitNumber, buildingName, un
 
             {/* PM + Dates */}
             {users.length > 0 && (
-              <Select
+              <UserSelect
                 size="sm" label="Project manager (optional)"
                 placeholder="Unassigned"
-                selectedKeys={form.pmId ? [form.pmId] : []}
-                onChange={(e) => setForm((f) => ({ ...f, pmId: e.target.value }))}
-              >
-                {users.map((u) => (
-                  <SelectItem key={u.id} textValue={u.name ?? u.email}>{u.name ?? u.email}</SelectItem>
-                ))}
-              </Select>
+                users={users}
+                value={form.pmId}
+                onChange={(id) => setForm((f) => ({ ...f, pmId: id ?? '' }))}
+              />
             )}
             <div className="grid grid-cols-2 gap-2">
               <Input size="sm" type="date" label="Start date" value={form.startDate} onChange={set('startDate')} />
@@ -435,16 +433,13 @@ function InteriorProjectCard({ project, users }: { project: any; users: any[] })
         )}
 
         {users.length > 0 && (
-          <Select
+          <UserSelect
             size="sm" label="Project manager"
             placeholder="Unassigned"
-            selectedKeys={editForm.pmId ? [editForm.pmId] : []}
-            onChange={(e) => setEditForm((f) => ({ ...f, pmId: e.target.value }))}
-          >
-            {users.map((u) => (
-              <SelectItem key={u.id} textValue={u.name ?? u.email}>{u.name ?? u.email}</SelectItem>
-            ))}
-          </Select>
+            users={users}
+            value={editForm.pmId}
+            onChange={(id) => setEditForm((f) => ({ ...f, pmId: id ?? '' }))}
+          />
         )}
         <div className="grid grid-cols-2 gap-2">
           <Input size="sm" type="date" label="Start date" value={editForm.startDate} onChange={setEdit('startDate')} />

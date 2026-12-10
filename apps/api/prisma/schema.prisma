@@ -1966,18 +1966,28 @@ model QBSyncLog {
 
 // ---- Marketing Leads ----
 
+/// Where a lead came from. Since 10 Dec 2026 this is the SAME list as CampaignChannel
+/// (client: "why do we need two lists"), so a lead's source can be its campaign's channel.
+/// Keep the two enums in step; apps/web/src/utils/channels.ts holds the labels and order.
 enum LeadSource {
+  META
+  GOOGLE_ADS
   WEBSITE
-  SOCIAL_MEDIA
-  REFERRAL
-  COLD_CALL
-  WALK_IN
-  SIGNAGE
-  EMAIL_CAMPAIGN
-  BROKER
   LOOPNET
   CREXI
+  BROKER
+  REFERRAL
+  SIGNAGE
+  NEWSPAPER
+  EVENT
+  EMAIL
+  SOCIAL_MEDIA
+  WALK_IN
+  COLD_CALL
   OTHER
+  /// Legacy: renamed EMAIL in the shared list. Rows were moved to EMAIL; still accepted
+  /// from old clients and read as EMAIL (Postgres can't drop an enum value in place).
+  EMAIL_CAMPAIGN
 }
 
 enum LeadActivityType {
@@ -1995,6 +2005,8 @@ model Lead {
   projectId         String
   project           Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
   source            LeadSource
+  /// The source's name when `source` is OTHER, typed by the user (e.g. "Radio").
+  sourceOther       String?
   name              String?
   email             String?
   phone             String?
@@ -2123,14 +2135,22 @@ model LeadActivity {
 // ledger entries — append-only, never overwritten — so reconciliation between
 // manual entries, agency reports, and platform APIs stays auditable.
 
+/// The same list as LeadSource (see there), less the legacy EMAIL_CAMPAIGN.
 enum CampaignChannel {
   META
   GOOGLE_ADS
-  NEWSPAPER
+  WEBSITE
+  LOOPNET
+  CREXI
   BROKER
-  EMAIL
+  REFERRAL
   SIGNAGE
+  NEWSPAPER
   EVENT
+  EMAIL
+  SOCIAL_MEDIA
+  WALK_IN
+  COLD_CALL
   OTHER
 }
 
@@ -2153,6 +2173,8 @@ model Campaign {
   id             String          @id @default(cuid())
   name           String
   channel        CampaignChannel
+  /// The channel's name when `channel` is OTHER, typed by the user (e.g. "Radio").
+  channelOther   String?
   // External platform ID (Meta Ad Set ID, Google Campaign ID) — used by future
   // API sync to match incoming spend entries back to this campaign.
   externalId     String?

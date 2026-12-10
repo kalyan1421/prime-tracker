@@ -11,6 +11,7 @@ import {
 } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';
 import { LoadingState, EmptyState } from '../components/ui';
+import { UserSelect } from '../components/UserSelect';
 import { errMsg } from '../utils/fmt';
 import api from '../lib/api';
 
@@ -272,16 +273,15 @@ export default function VisitAvailabilityPage() {
       </div>
 
       {hosts.length > 0 && (
-        <Select
+        <UserSelect
           size="sm"
           label="Host"
           labelPlacement="outside"
           className="max-w-xs"
-          selectedKeys={hostId ? new Set([hostId]) : new Set()}
-          onSelectionChange={(keys) => setHostId((Array.from(keys)[0] as string) || '')}
-        >
-          {hosts.map((u: any) => <SelectItem key={u.id} textValue={u.name}>{u.name}</SelectItem>)}
-        </Select>
+          users={hosts}
+          value={hostId}
+          onChange={(id) => setHostId(id || '')}
+        />
       )}
 
       {policy && (

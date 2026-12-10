@@ -26,8 +26,11 @@ import { LeadsCalendar } from '../components/LeadsCalendar';
 import { LeadCommentThread } from '../components/LeadCommentThread';
 import { EditLeadActivityModal } from '../components/EditLeadActivityModal';
 import { LeadAttribution } from '../components/LeadAttribution';
+import { UserSelect } from '../components/UserSelect';
 import { BulkTagLeadsModal } from '../components/BulkTagLeadsModal';
 import { ConvertLeadToLeaseModal } from '../components/ConvertLeadToLeaseModal';
+import { LeadSourcePicker, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourcePicker';
+import { CHANNELS, channelLabel } from '../utils/channels';
 import { campaignTags, leadCampaignIds, leadSources, mainPlusCount } from '../utils/leadTags';
 import { fmtDate, errMsg } from '../utils/fmt';
 import { LoadingState, ErrorState, EmptyState, Pagination, wideSelectProps } from '../components/ui';
@@ -44,7 +47,8 @@ import {
 // Sentinel for the "no campaign" chip. A real campaign id can never collide with it.
 const NO_CAMPAIGN = '__none__';
 
-const LEAD_SOURCES = ['WEBSITE', 'REFERRAL', 'SOCIAL_MEDIA', 'WALK_IN', 'SIGNAGE', 'COLD_CALL', 'EMAIL_CAMPAIGN', 'BROKER', 'LOOPNET', 'CREXI', 'OTHER'];
+// One list for a lead's source and a campaign's channel (10 Dec 2026): utils/channels.
+const LEAD_SOURCES: string[] = [...CHANNELS];
 const ACTIVITY_TYPES = ['CALL', 'EMAIL', 'MEETING', 'SITE_VISIT', 'FOLLOW_UP', 'NOTE', 'STATUS_CHANGE'];
 
 const PAGE_SIZE = 20;
@@ -79,20 +83,9 @@ const STATUS_TOKEN: Record<string, { bg: string; text: string; dot: string; rail
 };
 
 
-const SOURCE_LABELS: Record<string, string> = {
-  WEBSITE: 'Website',
-  REFERRAL: 'Referral',
-  SOCIAL_MEDIA: 'Social Media',
-  WALK_IN: 'Walk-In',
-  SIGNAGE: 'Signage',
-  COLD_CALL: 'Cold Call',
-  EMAIL_CAMPAIGN: 'Email Campaign',
-  BROKER: 'Broker',
-  LOOPNET: 'LoopNet',
-  CREXI: 'Crexi',
-  EVENT: 'Event',
-  OTHER: 'Other',
-};
+const SOURCE_LABELS: Record<string, string> = Object.fromEntries(
+  [...CHANNELS, 'EMAIL_CAMPAIGN'].map((c) => [c, channelLabel(c, null, true)]),
+);
 
 function ActivityTimeline({ leadId }: { leadId: string }) {
   const { data: activities, isLoading } = useLeadActivities(leadId);
@@ -402,7 +395,7 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
         <div className="mb-4 p-3 bg-gray-50 rounded-lg text-xs text-gray-600">{lead.notes}</div>
       )}
 
-      <LeadAttribution lead={lead} sourceLabels={SOURCE_LABELS} allSources={LEAD_SOURCES} />
+      <LeadAttribution lead={lead} />
 
       {/* What the lead turned into, so the thread from lead to deal can be followed from
           here to the unit page rather than reconstructed from the activity log. */}
@@ -689,7 +682,9 @@ function LeadFormModal({
     name: lead?.name || '',
     email: lead?.email || '',
     phone: lead?.phone || '',
-    source: lead?.source || 'WEBSITE',
+    // No default: the one Source question is answered, not pre-filled with Website.
+    source: lead?.source || '',
+    sourceOther: lead?.sourceOther || '',
     status: lead?.status || 'NEW',
     unitId: lead?.unitId || '',
     buildingId: lead?.buildingId || '',
@@ -711,8 +706,6 @@ function LeadFormModal({
   const otherCampaignNames = isEdit
     ? campaignTags(lead).filter((t) => !t.isPrimary).map((t) => t.campaign?.name).filter(Boolean) as string[]
     : [];
-  const otherSourceCount = isEdit ? Math.max(0, leadSources(lead).length - 1) : 0;
-  // Set once the user picks a Source by hand; after that it is never auto-derived.
 
   // Reset form every time the modal opens or switches to a different lead.
   useEffect(() => {
@@ -720,56 +713,12 @@ function LeadFormModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, lead?.id]);
 
-  const campaignSelected = !!form.campaignId;
-
   // Scoped to the selected building once one is picked — otherwise every unit in the
   // project showed up regardless of building, which made "pick a building, then a
   // unit" read as if the building choice did nothing.
   const { data: formUnits } = useUnits(form.projectId || '', form.buildingId || undefined);
   const { data: formBuildings } = useBuildings(form.projectId || '');
-  // Campaign options: portfolio-wide campaigns (projectId null) + campaigns tied to
-  // this project. The picker shows both so a lead on Spur Plaza can attribute to
-  // either a Spur-specific campaign or a brand-wide Prime Developers push.
-  // PLANNED as well as ACTIVE: a campaign is created PLANNED by default, so filtering
-  // to ACTIVE alone meant a campaign you had just set up never appeared here. PAUSED and
-  // COMPLETED stay out — you should not attribute new leads to those.
-  // Fetched unfiltered because the API takes a single status value, then narrowed here.
-  const ATTRIBUTABLE = ['PLANNED', 'ACTIVE'];
-  const { data: portfolioCampaigns } = useCampaigns();
-  const { data: projectCampaigns } = useCampaigns(form.projectId ? { projectId: form.projectId } : undefined);
-  const campaignOptions = (() => {
-    const out: Array<{ id: string; name: string; channel: string }> = [];
-    const seen = new Set<string>();
-    for (const c of ((projectCampaigns as any[]) || [])) {
-      if (ATTRIBUTABLE.includes(c.status) && !seen.has(c.id)) { out.push(c); seen.add(c.id); }
-    }
-    // Portfolio-wide campaigns apply whether or not a project is chosen, so the picker no
-    // longer waits on a project. A lead often arrives FROM a campaign and the project is
-    // the thing you work out afterwards — forcing the reverse order lost the attribution.
-    for (const c of ((portfolioCampaigns as any[]) || [])) {
-      if (ATTRIBUTABLE.includes(c.status) && (!c.projects || c.projects.length === 0) && !seen.has(c.id)) {
-        out.push(c); seen.add(c.id);
-      }
-    }
-    return out;
-  })();
-
-  /**
-   * A campaign already says where the lead came from, so Source stops being a question the
-   * user has to answer — it is derived from the campaign's channel unless they set it
-   * themselves. Mapping is deliberately conservative: anything without a clean equivalent
-   * lands on OTHER rather than being guessed into a wrong bucket.
-   */
-  const SOURCE_FOR_CHANNEL: Record<string, string> = {
-    META: 'SOCIAL_MEDIA',
-    GOOGLE_ADS: 'WEBSITE',
-    EMAIL: 'EMAIL_CAMPAIGN',
-    BROKER: 'BROKER',
-    SIGNAGE: 'SIGNAGE',
-    EVENT: 'WALK_IN',
-    NEWSPAPER: 'OTHER',
-    OTHER: 'OTHER',
-  };
+  const campaignOptions = useAttributableCampaigns(form.projectId);
 
   const set = (field: string, val: string) => {
     setForm((f) => {
@@ -791,8 +740,13 @@ function LeadFormModal({
   };
 
   const handleSubmit = async () => {
-    if (!form.projectId || !form.source) {
-      addToast({ title: 'Project and Source are required', color: 'warning' });
+    if (!form.projectId) {
+      addToast({ title: 'Project is required', color: 'warning' });
+      return;
+    }
+    const sourceIssue = sourceProblem(form);
+    if (sourceIssue) {
+      addToast({ title: sourceIssue, color: 'warning' });
       return;
     }
     if (!form.name.trim()) {
@@ -808,7 +762,7 @@ function LeadFormModal({
         // Create only: a lead cannot move between projects, and UpdateLeadDto has no
         // such field, so sending it on edit is a 400.
         ...(isEdit ? {} : { projectId: form.projectId }),
-        source: form.source,
+        ...sourcePayload(form, isEdit),
         status: form.status,
         name: form.name.trim(),
         email: form.email || undefined,
@@ -819,7 +773,6 @@ function LeadFormModal({
         budget: form.budget ? parseFloat(form.budget) : undefined,
         notes: form.notes || undefined,
         assignedTo: form.assignedTo || (isEdit ? null : undefined),
-        campaignId: form.campaignId || (isEdit ? null : undefined),
         // Same clear-on-edit shape as the fields above: '' means "unset it" when editing,
         // and "don't send it" on create. Sending '' would fail IsDateString validation.
         followUpDate: form.followUpDate || (isEdit ? null : undefined),
@@ -847,41 +800,20 @@ function LeadFormModal({
         <ModalHeader>{isEdit ? 'Edit Lead' : 'New Lead'}</ModalHeader>
         <ModalBody>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Campaign leads the form: a lead usually arrives FROM a campaign and the
-                project is worked out afterwards, so asking for the project first inverted
-                the real order and cost the attribution when nobody went back for it.
-                Choosing one also fills in Source, which is why that field stops being
-                required below. */}
-            <Select
-              size="sm"
-              label={otherCampaignNames.length ? 'Main campaign' : 'Campaign'}
-              placeholder="No specific campaign"
-              selectedKeys={form.campaignId ? new Set([form.campaignId]) : new Set()}
-              onSelectionChange={(keys) => {
-                const id = (Array.from(keys)[0] as string) || '';
-                setForm((f) => {
-                  const chan = campaignOptions.find((c: any) => c.id === id)?.channel;
-                  const derived = chan ? SOURCE_FOR_CHANNEL[String(chan)] : undefined;
-                  return { ...f, campaignId: id, ...(derived ? { source: derived } : {}) };
-                });
-              }}
+            {/* One Source question, first: a lead usually arrives FROM a campaign or a
+                channel and the project is worked out afterwards. Campaigns and channels
+                share the list; picking a campaign sets the source from its channel. */}
+            <LeadSourcePicker
               className="sm:col-span-2"
-              description={
-                otherCampaignNames.length
-                  ? `Also tagged: ${otherCampaignNames.join(', ')}. Add or remove campaigns in the lead's Attribution panel.`
-                  : campaignOptions.length === 0
-                  ? (form.projectId
-                      ? 'No planned or active campaign is linked to this project yet.'
-                      : 'No portfolio-wide campaign is planned or active. Pick a project to see its own.')
-                  : campaignSelected
-                    ? 'Source is taken from this campaign — change it below only if it differs.'
-                    : undefined
-              }
-            >
-              {campaignOptions.map((c: any) => (
-                <SelectItem key={c.id} textValue={c.name}>{c.name} · {String(c.channel).replace('_', ' ')}</SelectItem>
-              ))}
-            </Select>
+              label={otherCampaignNames.length ? 'Main source' : 'Source'}
+              campaigns={campaignOptions}
+              current={lead?.campaign ?? null}
+              value={form}
+              onChange={(v) => setForm((f) => ({ ...f, ...v }))}
+              description={otherCampaignNames.length
+                ? `Also tagged: ${otherCampaignNames.join(', ')}. Add or remove them in the lead's Source panel.`
+                : undefined}
+            />
             {!defaultProjectId && (
               <div className="sm:col-span-2">
                 <Select
@@ -901,17 +833,6 @@ function LeadFormModal({
             <Input size="sm" label="Email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} />
             <Input size="sm" label="Phone" value={form.phone} onChange={(e) => set('phone', e.target.value)} isRequired />
             <Input size="sm" label="Budget ($)" type="number" min={0} value={form.budget} onChange={(e) => set('budget', e.target.value)} />
-            <Select
-              size="sm"
-              label={otherSourceCount ? 'Main source' : 'Source'}
-              isRequired={!campaignSelected}
-              selectedKeys={new Set([form.source])}
-              onSelectionChange={(keys) => set('source', Array.from(keys)[0] as string)}
-            >
-              {LEAD_SOURCES.map((s) => (
-                <SelectItem key={s} textValue={SOURCE_LABELS[s] || s}>{SOURCE_LABELS[s] || s}</SelectItem>
-              ))}
-            </Select>
             <Select
               size="sm"
               label="Status"
@@ -998,31 +919,23 @@ function LeadFormModal({
             {/* The broker who brought the lead. It carries onto the sale or lease when the
                 lead converts, and is what "Leads brought" counts on the Brokers page. */}
             {brokerOpts.length > 0 && (
-              <Select
-                size="sm"
+              <UserSelect
                 label="Broker"
-                placeholder="No broker"
-                selectedKeys={form.brokerId ? new Set([form.brokerId]) : new Set()}
-                onSelectionChange={(keys) => set('brokerId', (Array.from(keys)[0] as string) || '')}
+                placeholder="No broker — type to search"
                 className="sm:col-span-2"
-              >
-                {brokerOpts.map((b: any) => (
-                  <SelectItem key={b.id} textValue={b.name}>{b.name}{b.company ? ` · ${b.company}` : ''}</SelectItem>
-                ))}
-              </Select>
+                users={brokerOpts.map((b: any) => ({ id: b.id, name: b.name, email: b.company }))}
+                value={form.brokerId || null}
+                onChange={(id) => set('brokerId', id ?? '')}
+              />
             )}
-            <Select
-              size="sm"
+            <UserSelect
               label="Assigned To"
-              placeholder="Unassigned"
-              selectedKeys={form.assignedTo ? new Set([form.assignedTo]) : new Set()}
-              onSelectionChange={(keys) => set('assignedTo', (Array.from(keys)[0] as string) || '')}
+              placeholder="Unassigned — type to search"
               className="sm:col-span-2"
-            >
-              {((users as any[]) || []).filter((u: any) => u.isActive !== false).map((u: any) => (
-                <SelectItem key={u.id} textValue={u.name}>{u.name}{u.role ? ` · ${String(u.role).replace('_', ' ')}` : ''}</SelectItem>
-              ))}
-            </Select>
+              users={((users as any[]) || []).filter((u: any) => u.isActive !== false || u.id === form.assignedTo)}
+              value={form.assignedTo || null}
+              onChange={(id) => set('assignedTo', id ?? '')}
+            />
             <Input
               size="sm"
               label="Notes on interest"
@@ -1432,38 +1345,25 @@ export default function LeadsPage() {
               ))}
             </Select>
           )}
-          <Select
-            size="sm"
-            aria-label="Filter by assignee"
+          <UserSelect
+            ariaLabel="Filter by assignee"
             placeholder="All assignees"
-            className="max-w-[200px]"
-            selectedKeys={assigneeFilter ? new Set([assigneeFilter]) : new Set()}
-            onSelectionChange={(keys) => setAssigneeFilter((Array.from(keys)[0] as string) || '')}
+            className="max-w-[220px]"
             startContent={<FiUser className="text-gray-400 w-3.5 h-3.5" />}
-          >
-            {[
-              { key: 'mine', label: 'Assigned to me' },
-              { key: 'unassigned', label: 'Unassigned' },
-              ...((users as any[]) || [])
-                .filter((u: any) => u.isActive !== false && u.id !== user?.id)
-                .map((u: any) => ({ key: u.id as string, label: u.name as string })),
-            ].map((opt) => (
-              <SelectItem key={opt.key}>{opt.label}</SelectItem>
-            ))}
-          </Select>
+            extra={[{ key: 'mine', label: 'Assigned to me' }, { key: 'unassigned', label: 'Unassigned' }]}
+            users={((users as any[]) || []).filter((u: any) => u.isActive !== false && u.id !== user?.id)}
+            value={assigneeFilter || null}
+            onChange={(id) => setAssigneeFilter(id ?? '')}
+          />
           {brokers.length > 0 && (
-            <Select
-              size="sm"
-              aria-label="Filter by broker"
+            <UserSelect
+              ariaLabel="Filter by broker"
               placeholder="All brokers"
-              className="w-[160px]"
-              selectedKeys={brokerFilter ? [brokerFilter] : []}
-              onSelectionChange={(keys) => setBrokerFilter((Array.from(keys)[0] as string) || '')}
-            >
-              {brokers.map((b: any) => (
-                <SelectItem key={b.id} textValue={b.name}>{b.name}</SelectItem>
-              ))}
-            </Select>
+              className="w-[180px]"
+              users={brokers.map((b: any) => ({ id: b.id, name: b.name, email: b.company }))}
+              value={brokerFilter || null}
+              onChange={(id) => setBrokerFilter(id ?? '')}
+            />
           )}
           <Select
             size="sm"
@@ -1865,7 +1765,7 @@ export default function LeadsPage() {
                     {/* Row 2: metadata — contact, source, project, budget, activity, assignee */}
                     <div className="flex items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500 flex-wrap">
                       {(() => {
-                        const names = leadSources(lead).map((src) => SOURCE_LABELS[src] || src);
+                        const names = leadSources(lead).map((src) => (src === 'OTHER' && lead.sourceOther ? lead.sourceOther : SOURCE_LABELS[src] || src));
                         const { main, more } = mainPlusCount(names);
                         return (
                           <span className="text-gray-500" title={more ? names.join(', ') : undefined}>
@@ -1961,8 +1861,6 @@ export default function LeadsPage() {
         isOpen={isBulkOpen}
         onClose={onBulkClose}
         leadIds={[...picked]}
-        sourceLabels={SOURCE_LABELS}
-        allSources={LEAD_SOURCES}
         onDone={stopSelecting}
       />
     </div>

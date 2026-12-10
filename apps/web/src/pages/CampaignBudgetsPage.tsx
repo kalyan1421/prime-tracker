@@ -11,6 +11,7 @@ import {
 import { centralToday } from '../utils/centralTime';
 import { errMsg, fmt } from '../utils/fmt';
 import { ErrorState } from '../components/ui';
+import { channelLabel } from '../utils/channels';
 
 /**
  * Budgets (Ads phase 2, PRD R8 + R9): a monthly budget and a lifetime cap for the whole
@@ -374,7 +375,7 @@ function BudgetRow({ line, depth, hasChildren, expanded, onToggle, draft, onDraf
   const sub = line.scope === 'BUILDING'
     ? `${line.meta?.unitCount ?? 0} ${line.meta?.unitCount === 1 ? 'unit' : 'units'}`
     : line.scope === 'CAMPAIGN'
-      ? [String(line.meta?.channel ?? '').replace('_', ' '), String(line.meta?.status ?? '').toLowerCase()].filter(Boolean).join(' · ')
+      ? [channelLabel(line.meta?.channel, line.meta?.channelOther, true), String(line.meta?.status ?? '').toLowerCase()].filter(Boolean).join(' · ')
       : null;
   const childWord = CHILD_WORD[line.scope];
   const childSum = line.childrenMonthly;

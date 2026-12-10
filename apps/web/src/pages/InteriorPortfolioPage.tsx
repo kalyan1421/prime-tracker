@@ -5,6 +5,12 @@ import { FiChevronDown, FiChevronRight, FiHome, FiSearch, FiSettings, FiX } from
 import { useInteriorPortfolio } from '../hooks/useApi';
 import { fmt } from '../utils/fmt';
 import { StatCard, LoadingState, EmptyState, Pagination } from '../components/ui';
+import { UserSelect } from '../components/UserSelect';
+
+const PM_FILTER_EXTRA = [
+  { key: 'ALL', label: 'All PMs' },
+  { key: 'UNASSIGNED', label: 'Unassigned' },
+];
 import { INTERIOR_PHASES } from '../constants/interior';
 import { useAuthStore } from '../store/authStore';
 import { usePagination } from '../hooks/usePagination';
@@ -217,17 +223,13 @@ export default function InteriorPortfolioPage() {
             <SelectItem key={p} textValue={PHASE_LABEL[p]}>{PHASE_LABEL[p]}</SelectItem>
           ))}</>
         </Select>
-        <Select
-          size="sm" name="pm" aria-label="Project manager" label="PM" className="w-44"
-          selectedKeys={[pmFilter]}
-          onChange={(e) => setPmFilter(e.target.value || 'ALL')}
-        >
-          <SelectItem key="ALL" textValue="All PMs">All PMs</SelectItem>
-          <SelectItem key="UNASSIGNED" textValue="Unassigned">Unassigned</SelectItem>
-          <>{pms.map((u) => (
-            <SelectItem key={u.id} textValue={u.name}>{u.name}</SelectItem>
-          ))}</>
-        </Select>
+        <UserSelect
+          size="sm" ariaLabel="Project manager" label="PM" className="w-44"
+          users={pms}
+          value={pmFilter}
+          onChange={(id) => setPmFilter(id || 'ALL')}
+          extra={PM_FILTER_EXTRA}
+        />
         <Select
           size="sm" name="sort" aria-label="Sort by" label="Sort by" className="w-40"
           selectedKeys={[sortKey]}
