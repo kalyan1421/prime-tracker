@@ -22,6 +22,20 @@ const nextMonth = (m: string) => {
   return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
 };
 
+/**
+ * The first and last month a campaign's fee is owed for: from its "Fee starts" month (or
+ * its start date's), to the month it ends — `end` null while it runs.
+ */
+export function feeWindow(
+  c: { monthlyFeeFrom: Date | null; startDate: Date | null; endDate: Date | null },
+  today: string,
+): { from: string; end: string | null } {
+  const from = (c.monthlyFeeFrom ? dayOfDb(c.monthlyFeeFrom) : c.startDate ? dayOfDb(c.startDate) : today).slice(0, 7);
+  return { from, end: c.endDate ? dayOfDb(c.endDate).slice(0, 7) : null };
+}
+
+const FEE_REF = 'monthly-fee:';
+
 /** The months a fee is owed for, oldest first: from `from` to `upTo`, stopping after `end`. */
 export function feeMonths(from: string, upTo: string, end: string | null): string[] {
   const out: string[] = [];
@@ -53,10 +67,10 @@ export class CampaignFeesService {
       });
       let added = 0;
       for (const c of campaigns) {
-        const start = (c.monthlyFeeFrom ? dayOfDb(c.monthlyFeeFrom) : c.startDate ? dayOfDb(c.startDate) : today).slice(0, 7);
+        const { from, end } = feeWindow(c, today);
         // A completed campaign with no end date stops at the months already posted.
         if (c.status === 'COMPLETED' && !c.endDate) continue;
-        const months = feeMonths(start, today.slice(0, 7), c.endDate ? dayOfDb(c.endDate).slice(0, 7) : null);
+        const months = feeMonths(from, today.slice(0, 7), end);
         if (months.length === 0) continue;
         const res = await this.prisma.campaignSpend.createMany({
           data: months.map((m) => ({
@@ -64,7 +78,7 @@ export class CampaignFeesService {
             amount: c.monthlyFee as Prisma.Decimal,
             spentOn: dbDate(`${m}-01`),
             source: 'RECURRING' as const,
-            externalRef: `monthly-fee:${m}`,
+            externalRef: `${FEE_REF}${m}`,
             recordedBy: c.createdBy,
           })),
           skipDuplicates: true,
@@ -77,6 +91,50 @@ export class CampaignFeesService {
       this.logger.error(`Monthly fees failed: ${err}`);
       return 0;
     }
+  }
+
+  /**
+   * After a campaign is saved: take back fee months that now fall outside its fee window
+   * (a "Fee starts" or end date corrected), then post any that are due. Without this, a
+   * fee first saved with the wrong start month left months of spend nobody could remove
+   * (Ads review, 10 Dec 2026). Months inside the window keep the amount they were posted
+   * at, since a fee that changes doesn't change what was already paid.
+   */
+  async syncMonthlyFees(campaignId: string, userId: string): Promise<{ added: number; removed: number }> {
+    const c = await this.prisma.campaign.findFirst({
+      where: { id: campaignId, deletedAt: null },
+      select: { monthlyFee: true, monthlyFeeFrom: true, startDate: true, endDate: true },
+    });
+    if (!c) return { added: 0, removed: 0 };
+    let removed = 0;
+    if (c.monthlyFee && Number(c.monthlyFee) > 0) {
+      const { from, end } = feeWindow(c, centralToday());
+      const posted = await this.prisma.campaignSpend.findMany({
+        where: { campaignId, source: 'RECURRING', externalRef: { startsWith: FEE_REF } },
+        select: { id: true, externalRef: true, amount: true },
+      });
+      const outside = posted.filter((p) => {
+        const m = p.externalRef!.slice(FEE_REF.length);
+        return m < from || (end != null && m > end);
+      });
+      if (outside.length) {
+        await this.prisma.campaignSpend.deleteMany({ where: { id: { in: outside.map((o) => o.id) } } });
+        await this.audit.log({
+          userId,
+          action: 'DELETE',
+          entity: 'CampaignSpend',
+          entityId: campaignId,
+          oldValues: {
+            months: outside.map((o) => o.externalRef!.slice(FEE_REF.length)).sort(),
+            total: outside.reduce((n, o) => n + Number(o.amount), 0),
+          },
+          metadata: { reason: 'Monthly fee months outside the campaign’s fee dates', from, end },
+        });
+        removed = outside.length;
+      }
+    }
+    const added = await this.postMonthlyFees(campaignId);
+    return { added, removed };
   }
 
   /** GET /campaigns/:id/months — fee, listing views, inquiries and tracker leads per month. */

@@ -4,9 +4,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { FiArrowLeft, FiChevronLeft, FiChevronRight, FiUploadCloud } from 'react-icons/fi';
 import { useAuthStore } from '../store/authStore';
 import {
-  useCampaignDays, useSaveCampaignDays, type DayValue, type DaysSheetRow, type SaveDayRow, type PlaceKind,
+  useCampaignDays, useSaveCampaignDays, type DayValue, type DaysSheetRow, type SaveDayRow,
 } from '../hooks/useCampaignDays';
 import { addDays, centralToday, daysBetween, fmtDayLong, fmtDayShort, isDay } from '../utils/centralTime';
+import { cleanNumber, toSaveRow } from '../utils/dayDrafts';
 import { errMsg } from '../utils/fmt';
 
 /**
@@ -47,10 +48,6 @@ function shownText(raw: string, f: Field): string {
     : n.toLocaleString('en-US');
 }
 
-function cleanNumber(s: string) {
-  return s.replace(/[$,\s]/g, '');
-}
-
 /** An error message for one field, or null. */
 function fieldError(f: Field, raw: string | undefined): string | null {
   if (raw == null || f === 'pin') return null;
@@ -64,7 +61,10 @@ function fieldError(f: Field, raw: string | undefined): string | null {
 export default function CampaignDailyUpdatePage() {
   const [sp, setSp] = useSearchParams();
   const canEdit = useAuthStore((s) => s.hasPermission)('campaign:spend');
-  const today = centralToday();
+  // Read once when the page opens. Recomputed each render, the default day (no ?date) moved
+  // at Central midnight — 11:30 in India — while someone was typing, hiding what they had
+  // typed and blocking Save (Ads review, 10 Dec 2026). A reload picks up the new day.
+  const [today] = useState(() => centralToday());
   const requested = sp.get('date');
   const date = isDay(requested) && requested <= today ? requested : addDays(today, -1);
   const view: 'day' | 'week' = sp.get('view') === 'week' ? 'week' : 'day';
@@ -138,18 +138,7 @@ export default function CampaignDailyUpdatePage() {
       const r = rowsById.get(cid);
       if (!r) continue;
       if ((['spend', ...COUNT_FIELDS, 'note'] as Field[]).some((f) => errorFor(r, day, f))) { invalid = true; continue; }
-      const saved = r.days[day];
-      const spend = d.spend != null ? Number(cleanNumber(d.spend)) : Number(saved?.spend ?? 0);
-      const row: SaveDayRow = { campaignId: cid, date: day, spend };
-      for (const f of COUNT_FIELDS) {
-        if (d[f] != null) row[f as 'impressions' | 'clicks' | 'platformLeads'] = cleanNumber(d[f]!) === '' ? null : Number(cleanNumber(d[f]!));
-      }
-      if (d.note != null) row.note = d.note.trim() === '' ? null : d.note.trim();
-      if (d.pin != null) {
-        const [kind, id] = d.pin.split(':');
-        row.pin = d.pin === '' ? null : { kind: kind as PlaceKind, id };
-      }
-      rows.push(row);
+      rows.push(toSaveRow(cid, day, d));
     }
     if (invalid) {
       setShowErrors(true);

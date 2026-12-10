@@ -12,7 +12,10 @@ import * as central from './central-time';
 
 const tx = () => ({
   marketingBudget: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
-  campaignSplit: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  // count 1 = the campaign already has a split, so earlier days need no keeping.
+  campaignSplit: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), delete: jest.fn(), count: jest.fn().mockResolvedValue(1) },
+  campaignDay: { findFirst: jest.fn().mockResolvedValue(null) },
+  campaignSpend: { findFirst: jest.fn().mockResolvedValue(null) },
   campaignTarget: { deleteMany: jest.fn(), createMany: jest.fn() },
   campaignProject: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
 });
@@ -88,6 +91,13 @@ describe('CampaignBudgetsService', () => {
       expect(audit.log).toHaveBeenCalledTimes(3);
     });
 
+    it('refuses a budget below $0 or above $100,000,000', async () => {
+      prisma.campaign.findMany.mockResolvedValue([{ id: 'c1' }]);
+      await expect(service.save('2026-12', [{ scope: 'CAMPAIGN', scopeId: 'c1', monthly: -1 }], 'u1')).rejects.toThrow('between $0 and $100,000,000');
+      await expect(service.save('2026-12', [{ scope: 'CAMPAIGN', scopeId: 'c1', lifetime: 100_000_001 }], 'u1')).rejects.toThrow('between $0 and $100,000,000');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('leaves an unchanged budget alone', async () => {
       prisma.campaign.findMany.mockResolvedValue([{ id: 'c1' }]);
       prisma.t.marketingBudget.findFirst.mockResolvedValue({ id: 'm1', amount: 9000 });
@@ -129,6 +139,27 @@ describe('CampaignBudgetsService', () => {
       expect(notifications.send).not.toHaveBeenCalled();
     });
 
+    it("alerts on last month's budget too: its last day is entered on the 1st (Ads review)", async () => {
+      prisma.marketingBudget.findMany.mockResolvedValue([monthly({ month: new Date('2026-11-01') })]);
+      spend.set('campaign:c1', 9200);
+      expect(await service.checkAlerts()).toBe(1);
+      const where = prisma.marketingBudget.findMany.mock.calls[0][0].where;
+      expect(where.OR[0].month.in.map((d: Date) => d.toISOString().slice(0, 7))).toEqual(['2026-11', '2026-12']);
+      const sent = notifications.send.mock.calls[0][0];
+      expect(sent.title).toBe('Meta — Lewisville has used 102% of its November budget');
+      expect(sent.body).toBe("$9,200 of $9,000 spent. The tracker can't stop Meta or Google spending: lower the budget there if needed.");
+      expect(sent.link).toBe('/campaigns/budgets?month=2026-11');
+    });
+
+    it('treats any spend against a $0 budget as used up, and a $0 budget with no spend as quiet (Ads review)', async () => {
+      prisma.marketingBudget.findMany.mockResolvedValue([monthly({ amount: 0 })]);
+      expect(await service.checkAlerts()).toBe(0);
+      spend.set('campaign:c1', 500);
+      expect(await service.checkAlerts()).toBe(1);
+      expect(notifications.send.mock.calls[0][0].title).toBe('Meta — Lewisville has spent $500 against its December budget of $0');
+      expect(prisma.marketingBudget.findMany.mock.calls[0][0].where.amount).toEqual({ gte: 0 });
+    });
+
     it('stays quiet under 80%', async () => {
       prisma.marketingBudget.findMany.mockResolvedValue([monthly()]);
       spend.set('campaign:c1', 7000);
@@ -157,7 +188,7 @@ describe('CampaignSplitsService (R9)', () => {
   it('saves a new version from a date and links the campaign to the projects it reaches', async () => {
     prisma.t.campaignSplit.findUnique.mockResolvedValue(null);
     const res = await service.save('c1', { effectiveFrom: '2026-12-15', method: 'PERCENT', targets: [{ buildingId: 'b1', pct: 60 }, { buildingId: 'b2', pct: 40 }] }, 'u1');
-    expect(res).toEqual({ id: 's1', effectiveFrom: '2026-12-15', replaced: false });
+    expect(res).toEqual({ id: 's1', effectiveFrom: '2026-12-15', replaced: false, earlierSharingKeptFrom: null });
     expect(prisma.t.campaignTarget.createMany).toHaveBeenCalledWith({ data: [
       { projectId: null, buildingId: 'b1', unitId: null, pct: 60, fixedMonthly: null, splitId: 's1' },
       { projectId: null, buildingId: 'b2', unitId: null, pct: 40, fixedMonthly: null, splitId: 's1' },
@@ -173,6 +204,33 @@ describe('CampaignSplitsService (R9)', () => {
     expect(prisma.t.campaignTarget.deleteMany).toHaveBeenCalledWith({ where: { splitId: 'old' } });
     expect(prisma.t.campaignSplit.create).not.toHaveBeenCalled();
     expect(prisma.t.campaignProject.createMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps how earlier days were shared when the campaign's first split starts later (Ads review)", async () => {
+    prisma.t.campaignSplit.count.mockResolvedValue(0);
+    prisma.t.campaignSplit.findUnique.mockResolvedValue(null);
+    prisma.t.campaignDay.findFirst.mockResolvedValue({ date: new Date('2026-12-01T00:00:00Z') });
+    prisma.t.campaignSpend.findFirst.mockResolvedValue({ spentOn: new Date('2026-11-20T00:00:00Z') });
+    prisma.t.campaignProject.findMany.mockResolvedValue([{ projectId: 'pA' }]);
+
+    const res = await service.save('c1', { effectiveFrom: '2026-12-15', method: 'EVEN', targets: [{ buildingId: 'b1' }, { buildingId: 'b2' }] }, 'u1');
+
+    expect(res.earlierSharingKeptFrom).toBe('2026-11-20');
+    // First the sharing those days had (even across the linked project A), then the new split.
+    expect(prisma.t.campaignSplit.create.mock.calls[0][0]).toEqual({ data: {
+      campaignId: 'c1', effectiveFrom: new Date('2026-11-20T00:00:00Z'), method: 'EVEN', createdBy: 'u1',
+      targets: { create: [{ projectId: 'pA' }] },
+    } });
+    expect(prisma.t.campaignSplit.create.mock.calls[1][0].data.effectiveFrom).toEqual(new Date('2026-12-15T00:00:00Z'));
+  });
+
+  it('adds no earlier version when nothing was spent before the first split', async () => {
+    prisma.t.campaignSplit.count.mockResolvedValue(0);
+    prisma.t.campaignSplit.findUnique.mockResolvedValue(null);
+    prisma.t.campaignDay.findFirst.mockResolvedValue({ date: new Date('2026-12-15T00:00:00Z') });
+    const res = await service.save('c1', { effectiveFrom: '2026-12-15', method: 'EVEN', targets: [{ buildingId: 'b1' }, { buildingId: 'b2' }] }, 'u1');
+    expect(res.earlierSharingKeptFrom).toBeNull();
+    expect(prisma.t.campaignSplit.create).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a place that was archived or never existed', async () => {

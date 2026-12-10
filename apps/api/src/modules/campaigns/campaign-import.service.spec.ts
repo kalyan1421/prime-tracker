@@ -124,6 +124,23 @@ describe('CampaignImportService', () => {
     expect(db.batches).toHaveLength(1);
   });
 
+  it('imports a day once when two file campaigns are matched to the same tracker campaign, and says why the other was skipped', async () => {
+    const csv = [
+      'Campaign name,Day,Amount spent (USD)',
+      'Lewisville Retail,2026-12-01,40.00',
+      'Lewisville Retargeting,2026-12-01,12.00',
+    ].join('\n');
+    const plan = await service.plan(csv, { campaignMatches: { 'name:lewisville retargeting': 'c-meta' } });
+    expect(plan.totals).toMatchObject({ create: 1, skip: 1 });
+    expect(plan.rows.find((r) => r.action === 'skip')!.reason).toBe('Another row in the file already sets this campaign and day');
+  });
+
+  it('refuses a file with more than 5,000 campaign days', async () => {
+    const lines = ['Campaign name,Day,Amount spent (USD)'];
+    for (let i = 0; i < 5001; i++) lines.push(`Campaign ${i},2026-12-01,1`);
+    await expect(service.plan(lines.join('\n'))).rejects.toThrow('import at most 5000 at once');
+  });
+
   it('remembers a hand match and the column mapping for the next file with the same columns', async () => {
     const csv = 'When,Name,Paid\n12/03/2026,Signs on 121,15\n';
     const first = await service.commit('signs.csv', csv, { mapping: { date: 'When', campaignName: 'Name', spend: 'Paid' }, campaignMatches: { 'name:signs on 121': 'c-meta' } }, 'u1');

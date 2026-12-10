@@ -20,15 +20,17 @@ export interface ExpectableCampaign {
   cadence?: string | null;
   startDate: Date | null;
   endDate: Date | null;
+  /** Central day it was paused or completed (null while running). */
+  stoppedOn?: Date | null;
   deletedAt?: Date | null;
 }
 
 /**
  * Should this campaign have numbers for `day`?
  *
- * ACTIVE: from its start to its end (or open-ended). PAUSED/COMPLETED: only up to an end
- * date, because there is no record of WHEN a campaign was paused — without an end date a
- * stopped campaign is never chased. PLANNED: never. Nothing is expected after `lastDay`.
+ * ACTIVE: from its start to its end (or open-ended). PAUSED/COMPLETED: up to the day it
+ * was stopped (`stoppedOn`, which still ran) or its end date, whichever comes first; with
+ * neither it is never chased. PLANNED: never. Nothing is expected after `lastDay`.
  *
  * Callers pass YESTERDAY as `lastDay`: ad platforms settle a day's numbers the morning
  * after, so today is never "missing".
@@ -40,14 +42,19 @@ export function isExpected(c: ExpectableCampaign, day: string, lastDay: string):
   if (c.startDate && day < dayOfDb(c.startDate)) return false;
   const end = c.endDate ? dayOfDb(c.endDate) : null;
   if (c.status === 'ACTIVE') return !end || day <= end;
-  if (c.status === 'PAUSED' || c.status === 'COMPLETED') return !!end && day <= end;
+  if (c.status === 'PAUSED' || c.status === 'COMPLETED') {
+    const stopped = c.stoppedOn ? dayOfDb(c.stoppedOn) : null;
+    const last = [end, stopped].filter((d): d is string => !!d).sort()[0];
+    return !!last && day <= last;
+  }
   return false;
 }
 
 export interface DayRowInput {
   campaignId: string;
   date: string;
-  spend: number;
+  /** Leaving it out keeps the stored figure (so a note-only edit can't put back an old one); a new day needs it. */
+  spend?: number;
   impressions?: number | null;
   reach?: number | null;
   clicks?: number | null;
@@ -129,13 +136,18 @@ function sameValues(a: DayValues, b: DayValues): boolean {
 
 const ratio = (num: number, den: number) => (den > 0 && num > 0 ? num / den : null);
 
+/** Above these a typo, not a day's numbers — and past the database columns' range. */
+const MAX_SPEND = 10_000_000;
+const MAX_COUNT = 2_000_000_000;
+
 @Injectable()
 export class CampaignDaysService {
   constructor(private prisma: PrismaService, private audit: AuditService, private alloc: CampaignAllocationService) {}
 
   /**
-   * Leads created on each Central day that carry each campaign — as the main campaign or
-   * as a tag. A lead counts once per campaign however it is linked.
+   * Leads created on each Central day whose main campaign is each campaign, leaving out
+   * spam and duplicates — the same leads the funnel and Overview count, so cost per lead
+   * agrees across screens. Leads that only carry the campaign as an extra tag don't count.
    */
   async trackerLeadCounts(campaignIds: string[], from: string, to: string): Promise<Map<string, Map<string, number>>> {
     const out = new Map<string, Map<string, number>>();
@@ -144,25 +156,17 @@ export class CampaignDaysService {
       where: {
         createdAt: { gte: centralDayStartUtc(from), lt: centralDayStartUtc(addDays(to, 1)) },
         project: { deletedAt: null },
-        OR: [{ campaignId: { in: campaignIds } }, { tags: { some: { campaignId: { in: campaignIds } } } }],
+        campaignId: { in: campaignIds },
+        OR: [{ quality: null }, { quality: { notIn: ['SPAM', 'DUPLICATE'] } }],
       },
-      select: {
-        createdAt: true,
-        campaignId: true,
-        tags: { where: { campaignId: { in: campaignIds } }, select: { campaignId: true } },
-      },
+      select: { createdAt: true, campaignId: true },
     });
-    const wanted = new Set(campaignIds);
     for (const l of leads) {
+      if (!l.campaignId) continue;
       const day = centralDateOf(l.createdAt);
-      const ids = new Set<string>();
-      if (l.campaignId && wanted.has(l.campaignId)) ids.add(l.campaignId);
-      for (const t of l.tags) if (t.campaignId) ids.add(t.campaignId);
-      for (const id of ids) {
-        const byDay = out.get(id) ?? new Map<string, number>();
-        byDay.set(day, (byDay.get(day) ?? 0) + 1);
-        out.set(id, byDay);
-      }
+      const byDay = out.get(l.campaignId) ?? new Map<string, number>();
+      byDay.set(day, (byDay.get(day) ?? 0) + 1);
+      out.set(l.campaignId, byDay);
     }
     return out;
   }
@@ -180,7 +184,7 @@ export class CampaignDaysService {
     const [campaigns, rows] = await Promise.all([
       this.prisma.campaign.findMany({
         where: { deletedAt: null },
-        select: { id: true, name: true, channel: true, status: true, startDate: true, endDate: true, cadence: true },
+        select: { id: true, name: true, channel: true, status: true, startDate: true, endDate: true, stoppedOn: true, cadence: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.campaignDay.findMany({
@@ -262,16 +266,18 @@ export class CampaignDaysService {
     for (const r of rows) {
       if (!isDay(r.date)) throw new BadRequestException(`"${r.date}" is not a date (use YYYY-MM-DD)`);
       if (r.date > today) throw new BadRequestException("Days in the future can't be saved");
-      if (typeof r.spend !== 'number' || !Number.isFinite(r.spend) || r.spend < 0) {
-        throw new BadRequestException('Spend must be 0 or more');
-      }
-      if (Math.abs(r.spend * 100 - Math.round(r.spend * 100)) > 1e-6) {
-        throw new BadRequestException('Spend can have at most 2 decimal places');
+      if (r.spend !== undefined) {
+        if (typeof r.spend !== 'number' || !Number.isFinite(r.spend) || r.spend < 0 || r.spend > MAX_SPEND) {
+          throw new BadRequestException('Spend must be between $0 and $10,000,000');
+        }
+        if (Math.abs(r.spend * 100 - Math.round(r.spend * 100)) > 1e-6) {
+          throw new BadRequestException('Spend can have at most 2 decimal places');
+        }
       }
       for (const f of COUNT_FIELDS) {
         const v = r[f];
-        if (v != null && (!Number.isInteger(v) || v < 0)) {
-          throw new BadRequestException(`${f} must be a whole number, 0 or more`);
+        if (v != null && (!Number.isInteger(v) || v < 0 || v > MAX_COUNT)) {
+          throw new BadRequestException(`${f} must be a whole number from 0 to 2,000,000,000`);
         }
       }
       if (r.note != null && r.note.length > 500) throw new BadRequestException('Keep notes under 500 characters');
@@ -304,7 +310,11 @@ export class CampaignDaysService {
         const base: DayValues = prev
           ? valuesOf(prev)
           : { spend: 0, impressions: null, reach: null, clicks: null, platformLeads: null, note: null, pinProjectId: null, pinBuildingId: null, pinUnitId: null };
-        const next: DayValues = { ...base, spend: Math.round(r.spend * 100) / 100 };
+        if (!prev && r.spend === undefined) {
+          throw new BadRequestException(`Enter spend for ${r.date} (0 if nothing ran)`);
+        }
+        const next: DayValues = { ...base };
+        if (r.spend !== undefined) next.spend = Math.round(r.spend * 100) / 100;
         for (const f of COUNT_FIELDS) if (r[f] !== undefined) next[f as CountField] = r[f] ?? null;
         if (r.note !== undefined) next.note = r.note?.trim() ? r.note.trim() : null;
         if (r.pin !== undefined) {
@@ -320,6 +330,8 @@ export class CampaignDaysService {
           impressions: next.impressions, reach: next.reach, clicks: next.clicks,
           platformLeads: next.platformLeads, note: next.note, enteredBy: userId,
           pinProjectId: next.pinProjectId, pinBuildingId: next.pinBuildingId, pinUnitId: next.pinUnitId,
+          // Typed by hand now: a later import treats it as a manual day, not its own.
+          source: 'MANUAL' as const, importBatchId: null,
         };
         const saved = prev
           ? await tx.campaignDay.update({ where: { id: prev.id }, data })
@@ -374,7 +386,7 @@ export class CampaignDaysService {
   async campaignDaily(campaignId: string, days = 30) {
     const campaign = await this.prisma.campaign.findFirst({
       where: { id: campaignId, deletedAt: null },
-      select: { id: true, status: true, startDate: true, endDate: true, deletedAt: true, cadence: true },
+      select: { id: true, status: true, startDate: true, endDate: true, stoppedOn: true, deletedAt: true, cadence: true },
     });
     if (!campaign) throw new NotFoundException('Campaign not found');
 
@@ -438,7 +450,7 @@ export class CampaignDaysService {
     const campaigns = await this.prisma.campaign.findMany({
       where: { deletedAt: null, status: { in: ['ACTIVE', 'PAUSED', 'COMPLETED'] } },
       select: {
-        id: true, name: true, status: true, startDate: true, endDate: true, cadence: true,
+        id: true, name: true, status: true, startDate: true, endDate: true, stoppedOn: true, cadence: true,
         days: { where: { date: dbDate(day) }, select: { id: true } },
       },
       orderBy: { name: 'asc' },

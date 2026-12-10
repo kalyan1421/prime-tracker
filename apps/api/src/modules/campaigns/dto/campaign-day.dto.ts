@@ -5,7 +5,10 @@ import {
 import { BudgetScope, CampaignSplitMethod } from '@prisma/client';
 import { Type } from 'class-transformer';
 
-/** One campaign's numbers for one day. Leaving a count out keeps what is stored; null clears it. */
+/**
+ * One campaign's numbers for one day. Leaving spend or a count out keeps what is stored
+ * (a new day needs spend); null clears a count.
+ */
 export class CampaignDayRowDto {
   @IsString() @IsNotEmpty()
   campaignId!: string;
@@ -13,19 +16,19 @@ export class CampaignDayRowDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be YYYY-MM-DD' })
   date!: string;
 
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
-  spend!: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10_000_000)
+  spend?: number;
 
-  @IsOptional() @ValidateIf((o) => o.impressions !== null) @IsInt() @Min(0)
+  @IsOptional() @ValidateIf((o) => o.impressions !== null) @IsInt() @Min(0) @Max(2_000_000_000)
   impressions?: number | null;
 
-  @IsOptional() @ValidateIf((o) => o.reach !== null) @IsInt() @Min(0)
+  @IsOptional() @ValidateIf((o) => o.reach !== null) @IsInt() @Min(0) @Max(2_000_000_000)
   reach?: number | null;
 
-  @IsOptional() @ValidateIf((o) => o.clicks !== null) @IsInt() @Min(0)
+  @IsOptional() @ValidateIf((o) => o.clicks !== null) @IsInt() @Min(0) @Max(2_000_000_000)
   clicks?: number | null;
 
-  @IsOptional() @ValidateIf((o) => o.platformLeads !== null) @IsInt() @Min(0)
+  @IsOptional() @ValidateIf((o) => o.platformLeads !== null) @IsInt() @Min(0) @Max(2_000_000_000)
   platformLeads?: number | null;
 
   @IsOptional() @ValidateIf((o) => o.note !== null) @IsString() @MaxLength(500)

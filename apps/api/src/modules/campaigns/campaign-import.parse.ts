@@ -220,8 +220,11 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // ---------------------------------------------------------------------------- rows
 
-/** True for "Total", "Total: Account", "Total: Campaigns" and similar summary rows. */
-const isTotalRow = (cells: string[]) => cells.some((c, i) => i < 3 && /^total\b/i.test(c.trim()));
+/**
+ * True for "Total", "Total: Account", "Total: Campaigns" and similar summary rows — but not
+ * a campaign that happens to be called "Total Home Makeover".
+ */
+const isTotalRow = (cells: string[]) => cells.some((c, i) => i < 3 && /^total(:|\s*$)/i.test(c.trim()));
 
 /**
  * Read the file into one row per campaign per day. Rows for the same campaign and day
@@ -251,6 +254,14 @@ export function parseExport(text: string, opts: { mapping?: Partial<ColumnMappin
   const result: ParseResult = { preset, headers, headerLine: headerIdx + 1, mapping, signature: headerSignature(headers), rows: [], issues, skipped: 0 };
   if (issues.length) return result;
 
+  // Meta's "Reporting starts" is only a day when the export is broken down by day: then
+  // "Reporting ends" is the same day. Otherwise a row is a whole range (a month's spend)
+  // and must not land on its first day. (With a "Day" column, the two "Reporting" columns
+  // are the report's overall range and are left alone.)
+  const rangeEnd = mapping.date && norm(mapping.date) === 'reporting starts'
+    ? headers.findIndex((h) => norm(h) === 'reporting ends')
+    : -1;
+
   const merged = new Map<string, ParsedDayRow>();
   for (let i = headerIdx + 1; i < all.length; i++) {
     const cells = all[i];
@@ -264,6 +275,16 @@ export function parseExport(text: string, opts: { mapping?: Partial<ColumnMappin
 
     const date = parseDay(cell('date'));
     if (!date) { issues.push({ line, message: `"${cell('date') || '(blank)'}" isn't a day` }); continue; }
+    if (rangeEnd >= 0) {
+      const end = parseDay((cells[rangeEnd] ?? '').trim());
+      if (end && end !== date) {
+        issues.push({
+          line,
+          message: `This row covers ${date} to ${end}, not one day. In Meta Ads Manager choose Breakdown → By time → Day, then export again.`,
+        });
+        continue;
+      }
+    }
 
     const spend = parseNumber(cell('spend'));
     if (spend == null || Number.isNaN(spend) || spend < 0) {

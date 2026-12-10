@@ -4,6 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { firstYearRent, SIGNED_LEASE_STATUSES } from './campaigns.service';
 import { inFilter, PlaceRef, shareIn } from './campaign-allocation';
 import { CampaignAllocationService } from './campaign-allocation.service';
+import { ProjectAccessService } from '../../common/access/project-access.service';
+import type { CampaignViewer } from './campaigns.service';
 import {
   addDays, centralDateOf, centralDayStartUtc, centralToday, dayCount, dayOfDb, daysBetween, dbDate, isDay,
 } from './central-time';
@@ -38,6 +40,8 @@ export interface FunnelQuery {
   projectId?: string;
   buildingId?: string;
   compare?: boolean;
+  /** Who is asking: deal values stay inside the projects a scoped viewer is on. */
+  viewer?: CampaignViewer;
 }
 
 export interface FunnelRow {
@@ -64,7 +68,9 @@ export interface FunnelRow {
   deals: number;
   sales: number;
   leases: number;
-  revenue: number;
+  /** null when it would show deal values from a project the viewer isn't on (`revenueHidden`). */
+  revenue: number | null;
+  revenueHidden?: boolean;
   cpl: number | null;
   /** Cost per good-fit lead. */
   cpgl: number | null;
@@ -185,7 +191,7 @@ const BUILDING_SELECT = { select: { id: true, name: true, projectId: true, proje
 
 @Injectable()
 export class CampaignFunnelService {
-  constructor(private prisma: PrismaService, private alloc: CampaignAllocationService) {}
+  constructor(private prisma: PrismaService, private alloc: CampaignAllocationService, private access: ProjectAccessService) {}
 
   async funnel(q: FunnelQuery): Promise<FunnelResult> {
     const today = centralToday();
@@ -200,12 +206,44 @@ export class CampaignFunnelService {
     if (groupBy === 'unit' && !q.buildingId) throw new BadRequestException('Grouping by unit needs a buildingId');
 
     const filters = { campaignId: q.campaignId || undefined, projectId: q.projectId || undefined, buildingId: q.buildingId || undefined };
-    const current = await this.compute(from, to, groupBy, filters);
+    const current = this.scoped(await this.compute(from, to, groupBy, filters), groupBy, await this.revenueRule(q, filters));
     if (!q.compare) return { from, to, groupBy, ...current };
 
     const n = dayCount(from, to);
-    const previous = await this.compute(addDays(from, -n), addDays(from, -1), 'total', filters);
+    const previous = this.scoped(await this.compute(addDays(from, -n), addDays(from, -1), 'total', filters), 'total', await this.revenueRule(q, filters));
     return { from, to, groupBy, ...current, previous: previous.totals };
+  }
+
+  /**
+   * Campaign totals are portfolio-level (8 Dec 2026), but deal values are project data: a
+   * project-scoped viewer (PM, Construction, Sales, Marketing) doesn't see the revenue of a
+   * project they aren't on — the same rule as the campaign's leads panel. With no place
+   * filter, totals and campaign/day rows stay as they are and only project rows outside
+   * their projects are blanked; narrowed to such a project, building or unit, every figure
+   * there is that project's, so all revenue is blanked.
+   */
+  private async revenueRule(
+    q: FunnelQuery, f: { projectId?: string; buildingId?: string },
+  ): Promise<{ all: boolean; projects: Set<string> } | null> {
+    const scope = await this.access.listProjectScope(q.viewer);
+    if (!scope) return null;
+    const mine = new Set(scope);
+    let filtered = f.projectId ?? null;
+    if (!filtered && f.buildingId) {
+      const b = await this.prisma.building.findUnique({ where: { id: f.buildingId }, select: { projectId: true } });
+      filtered = b?.projectId ?? null;
+    }
+    return { all: !!filtered && !mine.has(filtered), projects: mine };
+  }
+
+  private scoped<T extends { totals: FunnelRow; rows: FunnelRow[] }>(
+    r: T, groupBy: FunnelGroupBy, rule: { all: boolean; projects: Set<string> } | null,
+  ): T {
+    if (!rule) return r;
+    const hide = (row: FunnelRow): FunnelRow => ({ ...row, revenue: null, roi: null, revenueHidden: true });
+    if (rule.all) return { ...r, totals: hide(r.totals), rows: r.rows.map(hide) };
+    if (groupBy !== 'project') return r;
+    return { ...r, rows: r.rows.map((row) => (row.key !== 'unallocated' && !rule.projects.has(row.key) ? hide(row) : row)) };
   }
 
   private async compute(

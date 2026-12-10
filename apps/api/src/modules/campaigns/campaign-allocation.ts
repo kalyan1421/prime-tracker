@@ -198,10 +198,14 @@ export interface Pacing {
  * month, none of a future one.
  */
 export function pacing(amount: number, spent: number, daysGone: number, daysInMonth: number): Pacing {
-  const used = amount > 0 ? spent / amount : 0;
+  // Compared in cents, so float sums of shared spend can't miss an exact hit. Any spend
+  // against a $0 ("don't spend") budget has used it up.
+  const cents = (n: number) => Math.round(n * 100);
+  const usedUp = cents(spent) > 0 && cents(spent) >= cents(amount);
+  const used = amount > 0 ? spent / amount : usedUp ? 1 : 0;
   const pace = amount > 0 && daysGone > 0 ? spent / (amount * (daysGone / daysInMonth)) : null;
   let status: PaceStatus;
-  if (amount > 0 && spent >= amount) status = 'used';
+  if (usedUp) status = 'used';
   else if (pace == null) status = 'not_started';
   else if (pace > 1.15) status = 'over';
   else if (pace < 0.85) status = 'under';

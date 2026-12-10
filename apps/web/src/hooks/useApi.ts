@@ -1834,8 +1834,19 @@ export function useCreateCampaign() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: Record<string, unknown>) => api.post('/campaigns', data).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['campaigns'] }),
+    onSuccess: () => refreshCampaignFigures(qc),
   });
+}
+
+/**
+ * A campaign's dates, status, fee, cap and links feed every Ads figure (funnel, budgets,
+ * daily sheet, months, splits), so a change to it refreshes them all, not just the list.
+ */
+function refreshCampaignFigures(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all(
+    ['campaigns', 'campaign', 'campaign-days', 'campaign-daily', 'campaign-funnel', 'campaign-budgets', 'campaign-months', 'campaign-splits']
+      .map((key) => qc.invalidateQueries({ queryKey: [key] })),
+  );
 }
 
 export function useUpdateCampaign() {
@@ -1843,10 +1854,7 @@ export function useUpdateCampaign() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
       api.put(`/campaigns/${id}`, data).then((r) => r.data),
-    onSuccess: (_d, vars) => {
-      qc.invalidateQueries({ queryKey: ['campaigns'] });
-      qc.invalidateQueries({ queryKey: ['campaign', vars.id] });
-    },
+    onSuccess: () => refreshCampaignFigures(qc),
   });
 }
 
@@ -1863,10 +1871,7 @@ export function useRecordCampaignSpend() {
   return useMutation({
     mutationFn: ({ campaignId, data }: { campaignId: string; data: Record<string, unknown> }) =>
       api.post(`/campaigns/${campaignId}/spend`, data).then((r) => r.data),
-    onSuccess: (_d, vars) => {
-      qc.invalidateQueries({ queryKey: ['campaigns'] });
-      qc.invalidateQueries({ queryKey: ['campaign', vars.campaignId] });
-    },
+    onSuccess: () => refreshCampaignFigures(qc),
   });
 }
 

@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { CampaignsService } from './campaigns.service';
+import { CampaignsService, stoppedOnAfter } from './campaigns.service';
+import { centralToday, dbDate } from './central-time';
 
 const mockPrisma: any = {
   campaign: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -378,5 +379,32 @@ describe('CampaignsService', () => {
       const res = await service.leads('c1');
       expect(res.leads[0].convertedToSale?.salePrice).toBe(335400);
     });
+  });
+});
+
+describe('stoppedOnAfter (Ads review, 10 Dec 2026)', () => {
+  const today = dbDate(centralToday());
+  const earlier = dbDate('2026-12-01');
+
+  it('records today when a running campaign is paused or completed', () => {
+    expect(stoppedOnAfter('ACTIVE', 'PAUSED', null)).toEqual(today);
+    expect(stoppedOnAfter('ACTIVE', 'COMPLETED', null)).toEqual(today);
+    expect(stoppedOnAfter('PLANNED', 'PAUSED', null)).toEqual(today);
+  });
+
+  it('clears it when the campaign runs again', () => {
+    expect(stoppedOnAfter('PAUSED', 'ACTIVE', earlier)).toBeNull();
+    expect(stoppedOnAfter('COMPLETED', 'PLANNED', earlier)).toBeNull();
+  });
+
+  it('keeps the day it really stopped when a paused campaign is completed', () => {
+    expect(stoppedOnAfter('PAUSED', 'COMPLETED', earlier)).toBeUndefined();
+    // A campaign paused before the column existed gets today.
+    expect(stoppedOnAfter('PAUSED', 'COMPLETED', null)).toEqual(today);
+  });
+
+  it('leaves it alone when the status is not changing', () => {
+    expect(stoppedOnAfter('PAUSED', undefined, earlier)).toBeUndefined();
+    expect(stoppedOnAfter('PAUSED', 'PAUSED', earlier)).toBeUndefined();
   });
 });

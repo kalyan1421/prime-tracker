@@ -58,6 +58,10 @@ const isMonth = (m: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
 const firstOf = (m: string) => `${m}-01`;
 const daysIn = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate();
 const lastOf = (m: string) => `${m}-${String(daysIn(m)).padStart(2, '0')}`;
+const prevMonth = (m: string) => {
+  const y = Number(m.slice(0, 4)); const mo = Number(m.slice(5, 7));
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+};
 const keyOf = (scope: BudgetScope, scopeId: string) => (scope === 'PORTFOLIO' ? 'portfolio' : `${scope.toLowerCase()}:${scopeId}`);
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
@@ -236,24 +240,33 @@ export class CampaignBudgetsService {
     try {
       const today = centralToday();
       const m = today.slice(0, 7);
+      // Last month too: the agency enters yesterday's numbers each morning, so a month's
+      // last day arrives on the 1st of the next (and imports can fill in older days).
+      const months = [prevMonth(m), m];
       const budgets = await this.prisma.marketingBudget.findMany({
         where: {
-          amount: { gt: 0 },
-          OR: [{ month: dbDate(firstOf(m)) }, { month: null }],
+          amount: { gte: 0 },
+          OR: [{ month: { in: months.map((x) => dbDate(firstOf(x))) } }, { month: null }],
           AND: [{ OR: [{ alert80At: null }, { alert100At: null }] }],
         },
       });
       if (budgets.length === 0) return 0;
-      const [spentMonth, spentAll] = await Promise.all([this.spendByScope(firstOf(m), lastOf(m)), this.spendByScope()]);
+      const [spentPrev, spentCur, spentAll] = await Promise.all([
+        this.spendByScope(firstOf(months[0]), lastOf(months[0])),
+        this.spendByScope(firstOf(m), lastOf(m)),
+        this.spendByScope(),
+      ]);
       const names = await this.scopeNames(budgets);
 
       let sent = 0;
+      let recipients: string[] | null = null;
       for (const b of budgets) {
         const key = keyOf(b.scope, b.scopeId);
+        const bm = b.month ? b.month.toISOString().slice(0, 7) : null;
         const amount = Number(b.amount);
-        const spent = (b.month ? spentMonth : spentAll).get(key) ?? 0;
-        const used = spent / amount;
-        const level = used >= 1 ? 100 : used >= 0.8 ? 80 : 0;
+        const spent = (bm == null ? spentAll : bm === m ? spentCur : spentPrev).get(key) ?? 0;
+        const p = pacing(amount, spent, 0, 1);
+        const level = p.status === 'used' ? 100 : p.used >= 0.8 ? 80 : 0;
         if (level === 0) continue;
         const due100 = level === 100 && !b.alert100At;
         const due80 = !b.alert80At;
@@ -268,14 +281,17 @@ export class CampaignBudgetsService {
         if (claim.count === 0) continue;
 
         const name = names.get(key) ?? 'A budget';
-        const what = b.month ? `its ${monthName(m)} budget` : 'its lifetime cap';
-        const daysLeft = b.month ? daysIn(m) - daysGoneIn(m, today) : null;
+        const what = bm ? `its ${monthName(bm)} budget` : 'its lifetime cap';
+        const daysLeft = bm === m ? daysIn(m) - daysGoneIn(m, today) : null;
+        recipients ??= await this.alertRecipients();
         await this.notifications.send({
-          userIds: await this.alertRecipients(),
+          userIds: recipients,
           type: NotificationType.CAMPAIGN_BUDGET_ALERT,
-          title: `${name} has used ${Math.floor(used * 100)}% of ${what}`,
+          title: amount > 0
+            ? `${name} has used ${Math.floor(p.used * 100)}% of ${what}`
+            : `${name} has spent ${money(spent)} against ${what} of $0`,
           body: `${money(spent)} of ${money(amount)} spent${daysLeft != null ? ` with ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left in ${monthName(m)}` : ''}. The tracker can't stop Meta or Google spending: lower the budget there if needed.`,
-          link: `/campaigns/budgets?month=${m}`,
+          link: `/campaigns/budgets?month=${bm ?? m}`,
         });
         sent++;
       }

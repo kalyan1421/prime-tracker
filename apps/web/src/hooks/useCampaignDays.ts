@@ -37,7 +37,8 @@ export type DaysSheet = { from: string; to: string; today: string; dates: string
 export type SaveDayRow = {
   campaignId: string;
   date: string;
-  spend: number;
+  /** Left out: the stored figure stays. A new day needs it. */
+  spend?: number;
   impressions?: number | null;
   reach?: number | null;
   clicks?: number | null;
@@ -86,7 +87,9 @@ export type FunnelRow = {
   deals: number;
   sales: number;
   leases: number;
-  revenue: number;
+  /** null when it would show deal values from a project the viewer isn't on. */
+  revenue: number | null;
+  revenueHidden?: boolean;
   cpl: number | null;
   cpw: number | null;
   cpv: number | null;
@@ -140,10 +143,15 @@ export function useCampaignDays(from: string, to: string, enabled = true) {
   });
 }
 
+/**
+ * Returned from onSuccess, so mutateAsync resolves only once the new figures are in and a
+ * page clearing its drafts doesn't flash the old ones. Budgets pace on the same spend.
+ */
 function invalidateAfterDayChange(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['campaign-days', 'campaign-daily', 'campaign-funnel', 'campaigns', 'campaign']) {
-    qc.invalidateQueries({ queryKey: [key] });
-  }
+  return Promise.all(
+    ['campaign-days', 'campaign-daily', 'campaign-funnel', 'campaign-budgets', 'campaigns', 'campaign']
+      .map((key) => qc.invalidateQueries({ queryKey: [key] })),
+  );
 }
 
 export function useSaveCampaignDays() {
@@ -328,7 +336,7 @@ export function useSaveCampaignSplit() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ campaignId, body }: { campaignId: string; body: SaveSplit }) =>
-      api.put(`/campaigns/${campaignId}/splits`, body).then((r) => r.data as { id: string; effectiveFrom: string; replaced: boolean }),
+      api.put(`/campaigns/${campaignId}/splits`, body).then((r) => r.data as { id: string; effectiveFrom: string; replaced: boolean; earlierSharingKeptFrom: string | null }),
     onSuccess: () => invalidateSpendViews(qc),
   });
 }

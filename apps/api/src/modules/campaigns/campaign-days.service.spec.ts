@@ -49,6 +49,18 @@ describe('isExpected', () => {
     expect(isExpected({ status: 'COMPLETED', startDate: null, endDate: d('2026-12-03') }, '2026-12-04', T)).toBe(false);
   });
 
+  it('stops chasing a paused campaign the day after it was paused, though its end date is later (Ads review)', () => {
+    const c = { status: 'PAUSED', startDate: d('2026-12-01'), endDate: d('2026-12-31'), stoppedOn: d('2026-12-05') };
+    expect(isExpected(c, '2026-12-05', T)).toBe(true);
+    expect(isExpected(c, '2026-12-06', T)).toBe(false);
+    expect(isExpected(c, '2026-12-09', T)).toBe(false);
+    // No end date: the pause day is the last one.
+    expect(isExpected({ ...c, endDate: null }, '2026-12-04', T)).toBe(true);
+    expect(isExpected({ ...c, endDate: null }, '2026-12-06', T)).toBe(false);
+    // Ended before it was marked completed: the end date wins.
+    expect(isExpected({ status: 'COMPLETED', startDate: null, endDate: d('2026-12-03'), stoppedOn: d('2026-12-08') }, '2026-12-04', T)).toBe(false);
+  });
+
   it('never expects a planned or deleted campaign', () => {
     expect(isExpected({ status: 'PLANNED', startDate: null, endDate: null }, '2026-12-01', T)).toBe(false);
     expect(isExpected({ status: 'ACTIVE', startDate: null, endDate: null, deletedAt: new Date() }, '2026-12-01', T)).toBe(false);
@@ -125,6 +137,32 @@ describe('CampaignDaysService.save', () => {
     expect(mockPrisma.campaignDay.update.mock.calls[0][0].data.clicks).toBeNull();
   });
 
+  it('keeps the stored spend when a row leaves it out, so a note-only edit cannot put back an old figure (Ads review)', async () => {
+    mockPrisma.campaignDay.findMany.mockResolvedValue([stored({ spend: new Prisma.Decimal('42.10') })]);
+    const res = await service.save([{ campaignId: 'c1', date: yesterday, note: 'Paused ad set B' }], 'u2');
+    expect(res.updated).toBe(1);
+    const data = mockPrisma.campaignDay.update.mock.calls[0][0].data;
+    expect(Number(data.spend)).toBe(42.1);
+    expect(data.note).toBe('Paused ad set B');
+    expect(mockAudit.log.mock.calls[0][0]).toMatchObject({ oldValues: { spend: 42.1 }, newValues: { spend: 42.1, note: 'Paused ad set B' } });
+  });
+
+  it('needs spend for a day not entered yet', async () => {
+    await expect(service.save([{ campaignId: 'c1', date: yesterday, clicks: 3 }], 'u1')).rejects.toThrow('Enter spend');
+    expect(mockPrisma.campaignDay.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses figures too large to be a day of ads', async () => {
+    await expect(service.save([{ campaignId: 'c1', date: yesterday, spend: 10_000_000.01 }], 'u1')).rejects.toThrow('$10,000,000');
+    await expect(service.save([{ campaignId: 'c1', date: yesterday, spend: 1, impressions: 3_000_000_000 }], 'u1')).rejects.toThrow('2,000,000,000');
+  });
+
+  it('marks an imported day edited by hand as manual, so a later import does not treat it as its own', async () => {
+    mockPrisma.campaignDay.findMany.mockResolvedValue([stored({ source: 'CSV', importBatchId: 'b1' })]);
+    await service.save([{ campaignId: 'c1', date: yesterday, spend: 45 }], 'u1');
+    expect(mockPrisma.campaignDay.update.mock.calls[0][0].data).toMatchObject({ source: 'MANUAL', importBatchId: null });
+  });
+
   it('saves "nothing ran" as $0', async () => {
     const res = await service.save([{ campaignId: 'c1', date: yesterday, spend: 0 }], 'u1');
     expect(res.created).toBe(1);
@@ -159,8 +197,12 @@ describe('CampaignDaysService reads', () => {
     expect(sheet.rows.map((r) => r.campaign.id)).toEqual(['c1']);
     expect(sheet.rows[0].days[yesterday]).toBeNull();
     expect(sheet.rows[0].expected[yesterday]).toBe(true);
-    // Main campaign and tag together still count the lead once.
     expect(sheet.rows[0].trackerLeads[yesterday]).toBe(1);
+    // The same leads as the funnel: main campaign only, spam and duplicates out (Ads review).
+    const where = mockPrisma.lead.findMany.mock.calls[0][0].where;
+    expect(where.campaignId).toEqual({ in: ['c1'] });
+    expect(where.tags).toBeUndefined();
+    expect(where.OR).toEqual([{ quality: null }, { quality: { notIn: ['SPAM', 'DUPLICATE'] } }]);
     expect(sheet.rows[0].previous).toEqual({ spend: 25, impressions: 100, clicks: 3, platformLeads: 1 });
   });
 

@@ -347,6 +347,15 @@ export default function CampaignsPage() {
 
 // ---- New / Edit Campaign modal ----
 
+/** " · 3 monthly fees added · 2 fee months removed" after a save, or ''. */
+function feeNote(fees?: { added: number; removed: number }) {
+  if (!fees) return '';
+  const parts: string[] = [];
+  if (fees.added) parts.push(`${fees.added} monthly fee${fees.added === 1 ? '' : 's'} added`);
+  if (fees.removed) parts.push(`${fees.removed} fee month${fees.removed === 1 ? '' : 's'} removed`);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
+}
+
 const EMPTY_CAMPAIGN_FORM = {
   name: '', channel: 'META', projectIds: [] as string[], lifetimeCap: '', status: 'ACTIVE', startDate: '', endDate: '',
   externalId: '', notes: '', cadence: 'DAILY', monthlyFee: '', monthlyFeeFrom: '',
@@ -413,11 +422,11 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
       if (isEdit) {
         // projectIds always sent on edit: the service treats it as a full replacement,
         // and an empty array is a meaningful value here (back to portfolio-wide).
-        await update.mutateAsync({ id: campaign.id, data: { ...shared, projectIds: form.projectIds } });
-        addToast({ title: 'Campaign updated', color: 'success' });
+        const res = await update.mutateAsync({ id: campaign.id, data: { ...shared, projectIds: form.projectIds } });
+        addToast({ title: `Campaign updated${feeNote(res?.fees)}`, color: 'success' });
       } else {
-        await create.mutateAsync({ ...shared, projectIds: form.projectIds });
-        addToast({ title: 'Campaign created', color: 'success' });
+        const res = await create.mutateAsync({ ...shared, projectIds: form.projectIds });
+        addToast({ title: `Campaign created${feeNote(res?.fees)}`, color: 'success' });
       }
       onClose();
     } catch (err) {
@@ -473,7 +482,7 @@ function CampaignFormModal({ isOpen, onClose, projects, campaign }: { isOpen: bo
             {form.cadence === 'MONTHLY' && (
               <>
                 <Input size="sm" label="Monthly fee *" type="number" min={0} startContent={<span className="text-gray-500 text-sm">$</span>} value={form.monthlyFee} onChange={(e) => set('monthlyFee', e.target.value)} />
-                <Input size="sm" label="Fee starts" type="date" value={form.monthlyFeeFrom} onChange={(e) => set('monthlyFeeFrom', e.target.value)} description="Leave empty to start with the start date" />
+                <Input size="sm" label="Fee starts" type="date" value={form.monthlyFeeFrom} onChange={(e) => set('monthlyFeeFrom', e.target.value)} description={isEdit && !(Number(campaign?.monthlyFee) > 0) ? 'Leave empty to start this month' : 'Leave empty to start with the start date'} />
               </>
             )}
             <Input

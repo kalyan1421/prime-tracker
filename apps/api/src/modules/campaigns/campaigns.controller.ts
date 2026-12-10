@@ -182,8 +182,12 @@ export class CampaignsController {
     @Query('projectId') projectId?: string,
     @Query('buildingId') buildingId?: string,
     @Query('compare') compare?: string,
+    @CurrentUser('sub') userId?: string,
+    @CurrentUser('role') role?: string,
+    @CurrentUser('roles') roles?: string[],
   ) {
-    return this.funnelService.funnel({ from, to, groupBy, campaignId, projectId, buildingId, compare: compare === 'true' });
+    const viewer = userId && role ? { userId, role, roles } : undefined;
+    return this.funnelService.funnel({ from, to, groupBy, campaignId, projectId, buildingId, compare: compare === 'true', viewer });
   }
 
   @Get(':id')
@@ -262,8 +266,8 @@ export class CampaignsController {
     const campaign = await this.service.create({ ...rest, createdBy: userId });
     const cap = lifetimeCap !== undefined ? lifetimeCap : plannedBudget;
     if (cap != null) await this.budgets.setCampaignCap(campaign.id, cap, userId);
-    if (rest.monthlyFee) await this.fees.postMonthlyFees(campaign.id);
-    return { ...campaign, lifetimeCap: cap ?? null };
+    const fees = rest.monthlyFee ? await this.fees.syncMonthlyFees(campaign.id, userId) : { added: 0, removed: 0 };
+    return { ...campaign, lifetimeCap: cap ?? null, fees };
   }
 
   @Put(':id')
@@ -274,11 +278,11 @@ export class CampaignsController {
     const campaign = await this.service.update(id, rest);
     const cap = lifetimeCap !== undefined ? lifetimeCap : plannedBudget;
     if (cap !== undefined) await this.budgets.setCampaignCap(id, cap, userId);
-    if (rest.monthlyFee !== undefined || rest.monthlyFeeFrom !== undefined || rest.status !== undefined || rest.endDate !== undefined) {
-      await this.fees.postMonthlyFees(id);
-    }
+    // The fee window depends on all of these ("Fee starts" falls back to the start date).
+    const feeChanged = [rest.monthlyFee, rest.monthlyFeeFrom, rest.status, rest.startDate, rest.endDate].some((v) => v !== undefined);
+    const fees = feeChanged ? await this.fees.syncMonthlyFees(id, userId) : { added: 0, removed: 0 };
     const caps = await this.budgets.campaignCaps([id]);
-    return { ...campaign, lifetimeCap: caps.get(id) ?? null };
+    return { ...campaign, lifetimeCap: caps.get(id) ?? null, fees };
   }
 
   @Delete(':id')

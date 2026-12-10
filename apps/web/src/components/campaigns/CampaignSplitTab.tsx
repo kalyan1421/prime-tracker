@@ -301,7 +301,14 @@ function SplitEditor({ campaignId, start, from, onDone }: {
           }),
         },
       });
-      addToast({ title: res.replaced ? 'Split updated' : `Split saved from ${fmtDate(effectiveFrom)}`, color: 'success' });
+      addToast({
+        title: res.replaced ? 'Split updated' : `Split saved from ${fmtDate(effectiveFrom)}`,
+        // The first split keeps how earlier days were shared as its own version.
+        description: res.earlierSharingKeptFrom
+          ? `Days from ${fmtDate(res.earlierSharingKeptFrom)} keep the sharing they had, listed below as its own version.`
+          : undefined,
+        color: 'success',
+      });
       onDone();
     } catch (err) {
       addToast({ title: errMsg(err, 'Could not save the split'), color: 'danger' });

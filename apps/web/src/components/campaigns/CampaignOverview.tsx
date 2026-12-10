@@ -242,6 +242,8 @@ function DrillTable({ range, level, setLevel, onOpenCampaign }: {
   const shown = showAll || level.kind === 'day' ? rows : rows.filter((r) => !isEmpty(r));
   const hiddenCount = rows.length - shown.length;
   const spendShown = q.data?.spendAllocated !== false;
+  // Deal values of projects the viewer isn't on come back blank (API scopes them).
+  const revenueHidden = !!q.data && (q.data.totals.revenueHidden || q.data.rows.some((r) => r.revenueHidden));
   const root: Level = level.kind === 'day' || level.kind === 'campaign' ? { kind: 'campaign' } : { kind: 'project' };
 
   // Not "Overview": that is already the tab's name (design audit, 9 Dec 2026).
@@ -374,6 +376,7 @@ function DrillTable({ range, level, setLevel, onOpenCampaign }: {
                 : level.kind === 'campaign'
                   ? 'A lead counts under its main campaign; other campaigns it carries show it as assisted. Deals count under the one campaign they name.'
                   : ''}
+            {revenueHidden && ' Return on spend shows — for projects you aren\'t a member of.'}
           </p>
           {level.kind !== 'day' && (hiddenCount > 0 || showAll) && (
             <Switch size="sm" isSelected={showAll} onValueChange={setShowAll}>

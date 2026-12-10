@@ -2168,6 +2168,9 @@ model Campaign {
   status         CampaignStatus  @default(PLANNED)
   startDate      DateTime?
   endDate        DateTime?
+  /// The US Central day the campaign was last paused or completed; null while it runs or
+  /// is planned. Daily numbers aren't chased for days after it (Ads review, 10 Dec 2026).
+  stoppedOn      DateTime?       @db.Date
   notes          String?
   createdBy      String
   createdByUser  User            @relation("CampaignCreator", fields: [createdBy], references: [id])

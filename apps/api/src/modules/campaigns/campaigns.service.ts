@@ -49,6 +49,18 @@ export interface CampaignViewer {
  * Individual leads are still project data: leads() below scopes them to the viewer's
  * member projects and reports how many it held back.
  */
+/**
+ * `stoppedOn` after a status change: today (Central) when a running campaign is paused or
+ * completed, null when it runs again, unchanged otherwise (PAUSED → COMPLETED keeps the
+ * day it actually stopped).
+ */
+export function stoppedOnAfter(was: CampaignStatus, next: CampaignStatus | undefined, current: Date | null): Date | null | undefined {
+  if (!next || next === was) return undefined;
+  const stopped = (s: CampaignStatus) => s === 'PAUSED' || s === 'COMPLETED';
+  if (!stopped(next)) return null;
+  return stopped(was) && current ? undefined : dbDate(centralToday());
+}
+
 @Injectable()
 export class CampaignsService {
   constructor(private prisma: PrismaService, private access: ProjectAccessService) {}
@@ -152,6 +164,7 @@ export class CampaignsService {
         channel: data.channel,
         externalId: data.externalId,
         status: data.status ?? 'PLANNED',
+        stoppedOn: data.status === 'PAUSED' || data.status === 'COMPLETED' ? dbDate(centralToday()) : null,
         cadence: data.cadence ?? 'DAILY',
         monthlyFee: data.monthlyFee ?? null,
         monthlyFeeFrom: data.monthlyFeeFrom ? dbDate(data.monthlyFeeFrom.slice(0, 10)) : null,
@@ -181,7 +194,7 @@ export class CampaignsService {
     monthlyFee?: number | null;
     monthlyFeeFrom?: string | null;
   }) {
-    await this.findById(id);
+    const current = await this.findById(id);
 
     // projectIds is a full replacement of the link set, not a merge: whatever the
     // caller sends becomes the campaign's projects. `undefined` leaves them alone,
@@ -200,6 +213,7 @@ export class CampaignsService {
       }
     }
 
+    const addingFee = (scalars.monthlyFee ?? 0) > 0 && !(Number(current.monthlyFee ?? 0) > 0);
     const scalarData = {
       ...scalars,
       startDate: scalars.startDate !== undefined
@@ -208,9 +222,15 @@ export class CampaignsService {
       endDate: scalars.endDate !== undefined
         ? (scalars.endDate ? new Date(scalars.endDate) : null)
         : undefined,
-      monthlyFeeFrom: scalars.monthlyFeeFrom !== undefined
-        ? (scalars.monthlyFeeFrom ? dbDate(scalars.monthlyFeeFrom.slice(0, 10)) : null)
-        : undefined,
+      monthlyFeeFrom: scalars.monthlyFeeFrom
+        ? dbDate(scalars.monthlyFeeFrom.slice(0, 10))
+        // Adding a fee to a campaign that had none, with "Fee starts" empty: bill from this
+        // month, not back to a start date that may be years ago (Ads review, 10 Dec 2026).
+        : addingFee && !current.monthlyFeeFrom
+          ? dbDate(`${centralToday().slice(0, 7)}-01`)
+          : scalars.monthlyFeeFrom === undefined ? undefined : null,
+      // When it stopped running: the daily reminder stops chasing it after that day.
+      stoppedOn: stoppedOnAfter(current.status, scalars.status, current.stoppedOn),
     };
 
     // Swap the join rows and the scalars together — a half-applied re-link would

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CampaignSplitMethod } from '@prisma/client';
+import { CampaignSplitMethod, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/utils/audit.service';
 import { splitProblems, SplitInput } from './campaign-allocation';
@@ -112,6 +112,7 @@ export class CampaignSplitsService {
     }));
 
     return this.prisma.$transaction(async (tx) => {
+      const keptFrom = await this.keepEarlierSharing(tx, campaignId, input.effectiveFrom, userId);
       const existing = await tx.campaignSplit.findUnique({
         where: { campaignId_effectiveFrom: { campaignId, effectiveFrom: dbDate(input.effectiveFrom) } },
         include: { targets: true },
@@ -144,10 +145,38 @@ export class CampaignSplitsService {
           targets: existing.targets.map((t) => ({ projectId: t.projectId, buildingId: t.buildingId, unitId: t.unitId, pct: t.pct == null ? null : Number(t.pct), fixedMonthly: t.fixedMonthly == null ? null : Number(t.fixedMonthly) })),
         } : undefined,
         newValues: { method: input.method, targets },
-        metadata: { campaignId, effectiveFrom: input.effectiveFrom },
+        metadata: { campaignId, effectiveFrom: input.effectiveFrom, ...(keptFrom ? { earlierSharingKeptFrom: keptFrom } : {}) },
       }, tx);
-      return { id: splitId, effectiveFrom: input.effectiveFrom, replaced: !!existing };
+      return { id: splitId, effectiveFrom: input.effectiveFrom, replaced: !!existing, earlierSharingKeptFrom: keptFrom };
     });
+  }
+
+  /**
+   * Before a campaign's FIRST split, its spend is shared evenly across its linked projects.
+   * Saving the split links the split's projects too, which would quietly re-share every
+   * earlier day (R9: a split must not rewrite earlier days). So the sharing those days had
+   * is first written down as its own version, from the first day with spend. Returns that
+   * day, or null when nothing came before the new split.
+   */
+  private async keepEarlierSharing(
+    tx: Prisma.TransactionClient, campaignId: string, effectiveFrom: string, userId: string,
+  ): Promise<string | null> {
+    if ((await tx.campaignSplit.count({ where: { campaignId } })) > 0) return null;
+    const [firstDay, firstSpend, links] = await Promise.all([
+      tx.campaignDay.findFirst({ where: { campaignId }, orderBy: { date: 'asc' }, select: { date: true } }),
+      tx.campaignSpend.findFirst({ where: { campaignId }, orderBy: { spentOn: 'asc' }, select: { spentOn: true } }),
+      tx.campaignProject.findMany({ where: { campaignId, project: { deletedAt: null } }, select: { projectId: true } }),
+    ]);
+    const first = [firstDay?.date, firstSpend?.spentOn].filter((d): d is Date => !!d).map(dayOfDb).sort()[0];
+    if (!first || first >= effectiveFrom) return null;
+    await tx.campaignSplit.create({
+      data: {
+        campaignId, effectiveFrom: dbDate(first), method: 'EVEN', createdBy: userId,
+        // No links: the spend stayed unassigned, which a version with no places keeps.
+        targets: { create: links.map((l) => ({ projectId: l.projectId })) },
+      },
+    });
+    return first;
   }
 
   /** DELETE /campaigns/:id/splits/:date — the version before it applies again from that day. */

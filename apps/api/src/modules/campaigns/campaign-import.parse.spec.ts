@@ -81,4 +81,37 @@ describe('campaign CSV import — reading files (R12)', () => {
   it('gives the same signature to the same columns in any order', () => {
     expect(headerSignature(['Day', 'Campaign', 'Cost'])).toBe(headerSignature(['cost', ' campaign', 'DAY']));
   });
+
+  it('refuses a Meta row that covers a range instead of one day (Ads review)', () => {
+    const csv = [
+      'Reporting starts,Reporting ends,Campaign name,Amount spent (USD)',
+      '2026-11-01,2026-11-30,POW Lewisville,"$3,120.44"',
+      '2026-12-01,2026-12-01,POW Lewisville,40.00',
+    ].join('\n');
+    const r = parseExport(csv, { preset: 'meta' });
+    expect(r.rows.map((x) => [x.date, x.spend])).toEqual([['2026-12-01', 40]]);
+    expect(r.issues).toEqual([{ line: 2, message: expect.stringContaining('covers 2026-11-01 to 2026-11-30, not one day') }]);
+  });
+
+  it('leaves the Reporting columns alone when the file has a Day column', () => {
+    const csv = [
+      'Reporting starts,Reporting ends,Day,Campaign name,Amount spent (USD)',
+      '2026-12-01,2026-12-07,2026-12-03,POW Lewisville,40.00',
+    ].join('\n');
+    const r = parseExport(csv, { preset: 'meta' });
+    expect(r.rows.map((x) => x.date)).toEqual(['2026-12-03']);
+    expect(r.issues).toEqual([]);
+  });
+
+  it('skips total rows but keeps a campaign whose name starts with "Total"', () => {
+    const csv = [
+      'Day,Campaign,Cost',
+      '2026-12-01,Total Home Makeover,50',
+      'Total: Account,,50',
+      'Total,,50',
+    ].join('\n');
+    const r = parseExport(csv, { preset: 'google' });
+    expect(r.rows.map((x) => x.campaignName)).toEqual(['Total Home Makeover']);
+    expect(r.skipped).toBe(2);
+  });
 });

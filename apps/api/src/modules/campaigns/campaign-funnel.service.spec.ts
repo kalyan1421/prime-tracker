@@ -20,6 +20,8 @@ const mockPrisma: any = {
 };
 
 const dec = (s: string) => ({ toString: () => s, valueOf: () => Number(s) });
+/** A viewer who sees every project (founders, finance…). */
+const allProjects: any = { listProjectScope: async () => undefined };
 
 describe('CampaignFunnelService', () => {
   let service: CampaignFunnelService;
@@ -34,7 +36,7 @@ describe('CampaignFunnelService', () => {
       const campaigns = (await mockPrisma.campaign.findMany.getMockImplementation()?.()) ?? [];
       return campaigns.flatMap((c: any) => c.projects.map((p: any) => ({ campaignId: c.id, ...p })));
     });
-    service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma));
+    service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma), allProjects);
   });
 
   it('splits a two-project campaign evenly and puts unlinked spend under Portfolio-wide, so rows add up to the total', async () => {
@@ -228,7 +230,7 @@ describe('CampaignFunnelService with splits (PRD R9)', () => {
     for (const m of ['campaign', 'campaignDay', 'campaignSpend', 'lead', 'siteVisit', 'sale', 'lease', 'campaignSplit', 'campaignProject', 'unit', 'building', 'project']) {
       mockPrisma[m].findMany.mockReset().mockResolvedValue([]);
     }
-    const service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma));
+    const service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma), allProjects);
     mockPrisma.campaign.findMany.mockResolvedValue([{ id: 'c1', name: 'POW Meta', channel: 'META', projects: [] }]);
     const bld = (id: string, name: string) => ({ name, projectId: 'pow', project: { name: 'POW Lewisville' } });
     mockPrisma.campaignSplit.findMany.mockResolvedValue([
@@ -265,5 +267,56 @@ describe('CampaignFunnelService with splits (PRD R9)', () => {
     expect(units.totals.spend).toBe(550);
     expect(units.rows.find((r) => r.key === 'u7')?.spend).toBe(50);
     expect(units.rows.find((r) => r.key === 'none')?.spend).toBe(500);
+  });
+});
+
+describe('CampaignFunnelService deal values for project-scoped viewers (Ads review, 10 Dec 2026)', () => {
+  const sale = (id: string, projectId: string, price: string) => ({
+    id, campaignId: 'c1', salePrice: dec(price), closingDate: dbDate('2026-12-04'), contractDate: null,
+    projectId, project: { name: projectId.toUpperCase() }, unit: null, building: null,
+  });
+  let service: CampaignFunnelService;
+  const onlyP1: any = { listProjectScope: jest.fn(async () => ['p1']) };
+
+  beforeEach(() => {
+    for (const m of ['campaign', 'campaignDay', 'campaignSpend', 'lead', 'siteVisit', 'sale', 'lease', 'campaignSplit', 'campaignProject', 'unit', 'building', 'project']) {
+      mockPrisma[m].findMany.mockReset().mockResolvedValue([]);
+    }
+    mockPrisma.building.findUnique = jest.fn(async () => ({ projectId: 'p2' }));
+    mockPrisma.campaign.findMany.mockResolvedValue([{ id: 'c1', name: 'Brand', channel: 'META', projects: [] }]);
+    mockPrisma.campaignDay.findMany.mockResolvedValue([
+      { campaignId: 'c1', date: dbDate('2026-12-03'), spend: dec('1000'), impressions: null, clicks: null, platformLeads: null },
+    ]);
+    mockPrisma.sale.findMany.mockResolvedValue([sale('s1', 'p1', '300000'), sale('s2', 'p2', '485000')]);
+    service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma), onlyP1);
+  });
+
+  it('blanks the revenue of a project the viewer is not on, keeps their own and the portfolio total', async () => {
+    const res = await service.funnel({ from: '2026-12-01', to: '2026-12-08', groupBy: 'project', viewer: { userId: 'u', role: 'SALES' } });
+    const p1 = res.rows.find((r) => r.key === 'p1')!;
+    const p2 = res.rows.find((r) => r.key === 'p2')!;
+    expect(p1.revenue).toBe(300000);
+    expect(p1.revenueHidden).toBeUndefined();
+    expect(p2.revenue).toBeNull();
+    expect(p2.roi).toBeNull();
+    expect(p2.revenueHidden).toBe(true);
+    expect(p2.deals).toBe(1);
+    expect(res.totals.revenue).toBe(785000);
+  });
+
+  it('blanks every figure when narrowed to a building in a project the viewer is not on', async () => {
+    const res = await service.funnel({
+      from: '2026-12-01', to: '2026-12-08', groupBy: 'unit', projectId: undefined, buildingId: 'b-p2', compare: true,
+      viewer: { userId: 'u', role: 'SALES' },
+    });
+    expect(res.totals.revenue).toBeNull();
+    expect(res.previous?.revenue).toBeNull();
+    expect(res.rows.every((r) => r.revenue === null)).toBe(true);
+  });
+
+  it('shows everything to a viewer who is not project-scoped', async () => {
+    service = new CampaignFunnelService(mockPrisma, new CampaignAllocationService(mockPrisma), allProjects);
+    const res = await service.funnel({ from: '2026-12-01', to: '2026-12-08', groupBy: 'project', viewer: { userId: 'u', role: 'FOUNDER' } });
+    expect(res.rows.find((r) => r.key === 'p2')!.revenue).toBe(485000);
   });
 });

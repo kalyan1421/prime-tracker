@@ -88,3 +88,15 @@ describe('campaign allocation', () => {
     expect(used.dailyNeeded).toBeNull();
   });
 });
+
+describe('pacing edge cases (Ads review, 10 Dec 2026)', () => {
+  it('counts any spend against a $0 budget as used up; none is not started', () => {
+    expect(pacing(0, 500, 10, 30)).toMatchObject({ status: 'used', used: 1, dailyNeeded: null });
+    expect(pacing(0, 0, 10, 30)).toMatchObject({ status: 'not_started', used: 0 });
+  });
+
+  it('compares in cents, so shared spend that sums to the budget with float error still reads as used', () => {
+    const spent = 1033.44 + 1033.43 + 1033.44; // 3100.3099999999995 in floating point
+    expect(pacing(3100.31, spent, 10, 31).status).toBe('used');
+  });
+});

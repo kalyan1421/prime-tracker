@@ -35,9 +35,16 @@ const CHILD_WORD: Record<string, string> = { PORTFOLIO: 'Projects', PROJECT: 'Bu
 export default function CampaignBudgetsPage() {
   const canEdit = useAuthStore((s) => s.hasPermission)('campaign:spend');
   const [params, setParams] = useSearchParams();
-  const thisMonth = centralToday().slice(0, 7);
+  // Read once: recomputed each render, the default month would move at Central midnight on
+  // the last day while someone was typing, and take their figures with it.
+  const [thisMonth] = useState(() => centralToday().slice(0, 7));
   const month = isMonth(params.get('month')) ? params.get('month')! : thisMonth;
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const unsaved = Object.keys(drafts).length > 0;
   const setMonth = (m: string) => {
+    if (m === month) return;
+    // Same question the Daily page asks: a month change starts a fresh sheet.
+    if (unsaved && !window.confirm('You have unsaved budgets. Discard them?')) return;
     const p = new URLSearchParams(params);
     if (m === thisMonth) p.delete('month'); else p.set('month', m);
     setParams(p, { replace: true });
@@ -51,12 +58,17 @@ export default function CampaignBudgetsPage() {
 
   const sheetQ = useCampaignBudgets(month);
   const save = useSaveCampaignBudgets();
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['portfolio']));
   const [query, setQuery] = useState('');
   const [showFinished, setShowFinished] = useState(false);
   const [copying, setCopying] = useState(false);
   useEffect(() => { setDrafts({}); }, [month]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
 
   const sheet = sheetQ.data;
   const lines = sheet?.lines ?? [];
