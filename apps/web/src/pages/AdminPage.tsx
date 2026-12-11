@@ -6,7 +6,7 @@ import {
   useDisclosure, addToast,
 } from '@heroui/react';
 import { Modal } from '../components/AppModal';
-import { FiUsers, FiLink, FiFileText, FiRefreshCw, FiCheck, FiX, FiPlus, FiEdit2, FiTrash2, FiSearch, FiShield, FiMinus, FiEye, FiEyeOff, FiSliders, FiLock, FiChevronUp, FiChevronDown } from 'react-icons/fi';
+import { FiCalendar, FiUsers, FiLink, FiFileText, FiRefreshCw, FiCheck, FiX, FiPlus, FiEdit2, FiTrash2, FiSearch, FiShield, FiMinus, FiEye, FiEyeOff, FiSliders, FiLock, FiChevronUp, FiChevronDown } from 'react-icons/fi';
 import {
   useUsers, useUpdateUserRole, useUpdateUserRoles, useToggleUserActive, useCreateUser, useUpdateUser, useDeleteUser,
   useSetUserPassword, useUpdateAccessGrants,
@@ -21,6 +21,7 @@ import { fmtDate } from '../utils/fmt';
 import { StatusBadge, LoadingState, ErrorState } from '../components/ui';
 import { useAuthStore } from '../store/authStore';
 import { API_BASE_URL } from '../lib/api';
+import VisitAvailabilityPage from './VisitAvailabilityPage';
 
 export default function AdminPage() {
   return (
@@ -42,6 +43,11 @@ export default function AdminPage() {
         </Tab>
         <Tab key="options" title={<div className="flex items-center gap-1"><FiSliders /><span>Options</span></div>}>
           <OptionsPanel />
+        </Tab>
+        {/* Moved here from the sidebar (10 Dec 2026). Pick any host to set their hours; hosts
+            set their own from the profile menu. */}
+        <Tab key="availability" title={<div className="flex items-center gap-1"><FiCalendar /><span>Visit Availability</span></div>}>
+          <VisitAvailabilityPage embedded />
         </Tab>
       </Tabs>
     </div>

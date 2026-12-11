@@ -256,7 +256,7 @@ export function RequestSiteVisitModal({
               </p>
               <p className="text-xs text-gray-600 mt-1">
                 There is nothing to book against them yet. Pick another host, or ask them to
-                publish their hours on the Visit Availability page.
+                publish their hours from My Visit Availability in their profile menu.
               </p>
             </div>
           )}
