@@ -51,7 +51,7 @@ import { RentCollectionPanel } from '../components/RentCollectionPanel';
 import { ObligationSummaryCard } from '../components/ObligationSummaryCard';
 import { EMPTY_LEASE, validateLeaseForm, buildLeasePayload, LeaseFormFields, leaseToForm } from '../components/LeaseFormFields';
 import { DealCampaignSelect } from '../components/DealCampaignSelect';
-import { LeadSourcePicker, sourcePayload, sourceProblem, useAttributableCampaigns } from '../components/LeadSourcePicker';
+import { LeadSourceSelect, sourcePayload, sourceProblem } from '../components/LeadSourceSelect';
 import { channelLabel } from '../utils/channels';
 import {
   TENANTED_STATUSES, tenancyState, fmtChangeValue, changeDelta, summariseChanges,
@@ -3167,9 +3167,8 @@ function UnitLeadsPanel({ unitId, projectId }: { unitId: string; projectId: stri
   const leadsArr: any[] = Array.isArray(leads) ? leads : [];
   const [tab, setTab] = useState<'leads' | 'activity'>('leads');
   const [addLeadOpen, setAddLeadOpen] = useState(false);
-  const EMPTY_LEAD = { name: '', email: '', phone: '', campaignId: '', source: '', sourceOther: '', status: 'NEW', budget: '' };
+  const EMPTY_LEAD = { name: '', email: '', phone: '', source: 'WEBSITE', sourceOther: '', status: 'NEW', budget: '' };
   const [leadForm, setLeadForm] = useState<Record<string, string> & typeof EMPTY_LEAD>(EMPTY_LEAD);
-  const campaignOptions = useAttributableCampaigns(projectId);
   const createLead = useCreateLead();
   const { hasPermission } = useAuthStore();
   const canAddLead = hasPermission('lead:create');
@@ -3236,8 +3235,7 @@ function UnitLeadsPanel({ unitId, projectId }: { unitId: string; projectId: stri
               <Input label="Name" size="sm" value={leadForm.name} onChange={setLF('name')} className="sm:col-span-2" />
               <Input label="Email" size="sm" type="email" value={leadForm.email} onChange={setLF('email')} />
               <Input label="Phone" size="sm" value={leadForm.phone} onChange={setLF('phone')} />
-              <LeadSourcePicker className="sm:col-span-2" campaigns={campaignOptions} value={leadForm}
-                onChange={(v) => setLeadForm((f) => ({ ...f, ...v }))} />
+              <LeadSourceSelect value={leadForm} onChange={(v) => setLeadForm((f) => ({ ...f, ...v }))} />
               <Select label="Status" size="sm" selectedKeys={[leadForm.status]}
                 onSelectionChange={(k) => { const v = Array.from(k)[0] as string; if (v) setLeadForm((f) => ({ ...f, status: v })); }}>
                 {['NEW', 'CONTACTED', 'QUALIFIED', 'PROPOSAL_SENT', 'NEGOTIATING'].map((s) => (
@@ -3276,7 +3274,7 @@ function UnitLeadsPanel({ unitId, projectId }: { unitId: string; projectId: stri
                   </Chip>
                   {lead.source && (
                     <span className="text-[11px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
-                      {lead.campaign?.name ?? channelLabel(lead.source, lead.sourceOther, true)}
+                      {channelLabel(lead.source, lead.sourceOther, true)}
                     </span>
                   )}
                 </div>

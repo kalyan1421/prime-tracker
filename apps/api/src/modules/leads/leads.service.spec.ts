@@ -4,7 +4,7 @@ import { LeadsService } from './leads.service';
 const mockPrisma: any = {
   lead: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
   leadTag: { deleteMany: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
-  campaign: { count: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
+  campaign: { count: jest.fn(), findFirst: jest.fn() },
   broker: { findFirst: jest.fn() },
   building: { findFirst: jest.fn() },
   sale: { create: jest.fn() },
@@ -529,14 +529,7 @@ describe('LeadsService — campaign and source tags', () => {
     mockPrisma.lead.findUnique.mockResolvedValue(leadWith());
     mockPrisma.lead.update.mockImplementation(async (a: any) => ({ ...leadWith(), ...a.data }));
     mockPrisma.campaign.count.mockImplementation(async (a: any) => a.where.id.in.length);
-    // Each campaign's channel: a lead's main campaign sets its main source (10 Dec 2026).
-    mockPrisma.campaign.findUnique.mockImplementation(async (a: any) => (CHANNEL[a.where.id] ? { channel: CHANNEL[a.where.id], channelOther: null } : null));
-    mockPrisma.campaign.findMany.mockImplementation(async (a: any) => a.where.id.in
-      .filter((id: string) => CHANNEL[id]).map((id: string) => ({ id, channel: CHANNEL[id], channelOther: null })));
-    mockPrisma.campaign.findFirst.mockImplementation(async (a: any) => (CHANNEL[a.where?.id] ? { id: a.where.id, channel: CHANNEL[a.where.id], channelOther: a.where.id === 'c-other' ? 'Radio' : null } : null));
   });
-
-  const CHANNEL: Record<string, string> = { c1: 'WEBSITE', c2: 'META', c3: 'SIGNAGE', 'c-other': 'OTHER' };
 
   describe('reading', () => {
     it('lists the main campaign and source for a lead that has no tag rows yet', async () => {
@@ -565,16 +558,14 @@ describe('LeadsService — campaign and source tags', () => {
         campaignIds: ['c2', 'c1'], primaryCampaignId: 'c2', sources: ['WEBSITE', 'REFERRAL'],
       }, 'u1');
 
-      // c3 is gone, c2 and REFERRAL are new; c1 and WEBSITE stay. The main campaign c2 runs
-      // on Meta, so Meta becomes the main source without being picked.
+      // c3 is gone, c2 and REFERRAL are new; c1 and WEBSITE stay.
       expect(mockPrisma.leadTag.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['t-c3'] } } });
       expect(mockPrisma.leadTag.createMany.mock.calls[0][0].data).toEqual([
         expect.objectContaining({ kind: 'CAMPAIGN', campaignId: 'c2', createdBy: 'u1' }),
-        expect.objectContaining({ kind: 'SOURCE', source: 'META', createdBy: 'u1' }),
         expect.objectContaining({ kind: 'SOURCE', source: 'REFERRAL', createdBy: 'u1' }),
       ]);
       expect(mockPrisma.lead.update).toHaveBeenCalledWith({
-        where: { id: 'l1' }, data: { campaignId: 'c2', source: 'META', sourceOther: null },
+        where: { id: 'l1' }, data: { campaignId: 'c2', source: 'WEBSITE', sourceOther: null },
       });
     });
 
@@ -603,7 +594,7 @@ describe('LeadsService — campaign and source tags', () => {
     it('takes the first in the list as main when none is named', async () => {
       await service.setTags('l1', { campaignIds: ['c3', 'c1'], sources: ['REFERRAL', 'WEBSITE'] });
       expect(mockPrisma.lead.update).toHaveBeenCalledWith({
-        where: { id: 'l1' }, data: { campaignId: 'c3', source: 'SIGNAGE', sourceOther: null },
+        where: { id: 'l1' }, data: { campaignId: 'c3', source: 'REFERRAL', sourceOther: null },
       });
     });
 
@@ -614,10 +605,17 @@ describe('LeadsService — campaign and source tags', () => {
       });
     });
 
-    it("takes a campaign's typed channel name as the lead's source name", async () => {
-      mockPrisma.campaign.findUnique.mockResolvedValue({ channel: 'OTHER', channelOther: 'Radio' });
-      await service.setTags('l1', { campaignIds: ['c1'], sources: ['WEBSITE'] });
-      expect(mockPrisma.lead.update.mock.calls[0][0].data).toEqual({ campaignId: 'c1', source: 'OTHER', sourceOther: 'Radio' });
+    // Campaign and source are separate answers (the 10 Dec 2026 "one Source" merge was undone).
+    it("keeps the main source picked, whatever the main campaign's channel", async () => {
+      await service.setTags('l1', { campaignIds: ['c2'], primaryCampaignId: 'c2', sources: ['REFERRAL'], primarySource: 'REFERRAL' as any });
+      expect(mockPrisma.lead.update).toHaveBeenCalledWith({
+        where: { id: 'l1' }, data: { campaignId: 'c2', source: 'REFERRAL', sourceOther: null },
+      });
+    });
+
+    it('leaves the typed name alone while the main source stays Other', async () => {
+      await service.setTags('l1', { campaignIds: [], sources: ['OTHER' as any] });
+      expect(mockPrisma.lead.update.mock.calls[0][0].data).toEqual({ campaignId: null, source: 'OTHER' });
     });
 
     it('reads the old "Email campaign" source as Email', async () => {
@@ -630,7 +628,7 @@ describe('LeadsService — campaign and source tags', () => {
     it('swaps the main campaign and keeps the other tags', async () => {
       await service.update('l1', { campaignId: 'c2' }, 'u1');
       const mirror = mockPrisma.lead.update.mock.calls.find((c: any) => 'campaignId' in c[0].data);
-      expect(mirror[0].data).toEqual({ campaignId: 'c2', source: 'META', sourceOther: null });
+      expect(mirror[0].data).toEqual({ campaignId: 'c2', source: 'WEBSITE', sourceOther: null });
       expect(mockPrisma.leadTag.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['t-c1'] } } });
     });
 
@@ -649,18 +647,17 @@ describe('LeadsService — campaign and source tags', () => {
     it('keeps the typed name when a lead with no campaign is set to Other', async () => {
       mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ campaignId: null, tags: [tag({ kind: 'SOURCE', source: 'WEBSITE', isPrimary: true })] }));
       await service.update('l1', { campaignId: null, source: 'OTHER' as any, sourceOther: 'Radio' });
-      const last = mockPrisma.lead.update.mock.calls.at(-1)[0].data;
-      expect(last.sourceOther).toBe('Radio');
+      expect(mockPrisma.lead.update.mock.calls.at(-1)[0].data.sourceOther).toBe('Radio');
       await expect(service.update('l1', { campaignId: null, source: 'OTHER' as any, sourceOther: '' }))
         .rejects.toThrow("Type the source's name");
     });
 
-    it('takes the source from the campaign when a channel lead is given one', async () => {
-      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ campaignId: null, tags: [tag({ kind: 'SOURCE', source: 'OTHER', isPrimary: true })] }));
+    it('keeps the source picked when a lead is given a campaign', async () => {
+      mockPrisma.lead.findUnique.mockResolvedValue(leadWith({ campaignId: null, source: 'OTHER', tags: [tag({ kind: 'SOURCE', source: 'OTHER', isPrimary: true })] }));
       await service.update('l1', { campaignId: 'c2', source: 'OTHER' as any, sourceOther: 'Radio' });
       const mirror = mockPrisma.lead.update.mock.calls.find((c: any) => 'campaignId' in c[0].data)[0].data;
-      expect(mirror).toEqual({ campaignId: 'c2', source: 'META', sourceOther: null });
-      expect(mockPrisma.lead.update.mock.calls.at(-1)[0].data).not.toHaveProperty('sourceOther');
+      expect(mirror).toEqual({ campaignId: 'c2', source: 'OTHER' });
+      expect(mockPrisma.lead.update.mock.calls.at(-1)[0].data.sourceOther).toBe('Radio');
     });
 
     it('checks a newly named broker exists', async () => {
@@ -702,43 +699,34 @@ describe('LeadsService — campaign and source tags', () => {
         expect.objectContaining({ leadId: 'l2', isPrimary: true }),
       ]);
       expect(mockPrisma.leadTag.deleteMany).not.toHaveBeenCalled();
-      // l2 had no campaign: c2 becomes its main, and c2's channel (Meta) its main source,
-      // with Referral kept as a second source.
-      expect(data).toContainEqual(expect.objectContaining({ leadId: 'l2', kind: 'SOURCE', source: 'META', isPrimary: true }));
-      expect(data).not.toContainEqual(expect.objectContaining({ leadId: 'l1', source: 'META' }));
       expect(mockPrisma.lead.updateMany).toHaveBeenCalledWith({
-        where: { id: { in: ['l2'] }, campaignId: null }, data: { campaignId: 'c2', source: 'META', sourceOther: null },
+        where: { id: { in: ['l2'] }, campaignId: null }, data: { campaignId: 'c2' },
       });
-      expect(mockPrisma.leadTag.updateMany).toHaveBeenCalledWith({
-        where: { leadId: { in: ['l2'] }, kind: 'SOURCE', source: { not: 'META' } }, data: { isPrimary: false },
-      });
+      // Sources are left as they were: a campaign doesn't change where a lead came from.
+      expect(mockPrisma.leadTag.updateMany).not.toHaveBeenCalled();
     });
   });
 
-  describe('create — one list for where a lead came from (10 Dec 2026)', () => {
+  describe('create — campaign and source are separate answers', () => {
     const base = { projectId: 'p1', name: 'Ann', createdBy: 'u1' };
     beforeEach(() => {
       mockPrisma.lead.create.mockImplementation(async (a: any) => ({ id: 'new', unitId: null, ...a.data, tags: [] }));
+      mockPrisma.campaign.findFirst.mockImplementation(async (a: any) => (['c1', 'c2', 'c3'].includes(a.where?.id) ? { id: a.where.id } : null));
     });
 
-    it("takes the source from the campaign's channel, keeping a different one sent as a second source", async () => {
+    it('keeps the source sent alongside a campaign', async () => {
       await service.create({ ...base, campaignId: 'c2', source: 'WEBSITE' as any });
       const data = mockPrisma.lead.create.mock.calls[0][0].data;
-      expect(data).toMatchObject({ campaignId: 'c2', source: 'META', sourceOther: null });
+      expect(data).toMatchObject({ campaignId: 'c2', source: 'WEBSITE', sourceOther: null });
       expect(data.tags.create).toEqual([
-        expect.objectContaining({ kind: 'SOURCE', source: 'META', isPrimary: true }),
-        expect.objectContaining({ kind: 'SOURCE', source: 'WEBSITE', isPrimary: false }),
+        expect.objectContaining({ kind: 'SOURCE', source: 'WEBSITE', isPrimary: true }),
         expect.objectContaining({ kind: 'CAMPAIGN', campaignId: 'c2', isPrimary: true }),
       ]);
     });
 
-    it('needs no source when a campaign is picked', async () => {
-      await service.create({ ...base, campaignId: 'c-other' });
-      expect(mockPrisma.lead.create.mock.calls[0][0].data).toMatchObject({ source: 'OTHER', sourceOther: 'Radio' });
-    });
-
-    it('needs a campaign or a source', async () => {
-      await expect(service.create({ ...base })).rejects.toThrow('Pick where the lead came from');
+    it('refuses a campaign that is gone', async () => {
+      await expect(service.create({ ...base, campaignId: 'c-gone', source: 'WEBSITE' as any }))
+        .rejects.toThrow('Campaign not found or has been deleted');
     });
 
     it('needs the name typed for Other', async () => {

@@ -17,9 +17,9 @@ const SHOWN = 50;
  * campaign runs, its leads are usually already in the list under some other source. Search
  * by name, phone or email, tick as many as needed, add.
  *
- * Adds only (POST /leads/bulk-tags): nothing a lead has is removed. A lead with no campaign
- * yet takes this one as its main, and this campaign's channel as its main source; a lead
- * that already has a main campaign keeps it and counts here as "also tagged".
+ * Adds only (POST /leads/bulk-tags): nothing a lead has is removed, and its source stays as
+ * it was. A lead with no campaign yet takes this one as its main; a lead that already has a
+ * main campaign keeps it and counts here as "also tagged".
  */
 export function AddLeadsToCampaignModal({
   isOpen, onClose, campaign,
@@ -74,7 +74,7 @@ export function AddLeadsToCampaignModal({
         <ModalHeader className="flex flex-col gap-0.5">
           <span>Add leads to {campaign.name}</span>
           <span className="text-xs font-normal text-gray-500">
-            Leads with no campaign get this one as their main, and {channelLabel(campaign.channel, campaign.channelOther, true) || 'its channel'} as their source.
+            Leads with no campaign get this one as their main. Their source stays as it is.
             Leads that already have a campaign keep it and count here as also tagged.
           </span>
         </ModalHeader>

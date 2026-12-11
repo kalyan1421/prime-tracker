@@ -1,48 +1,44 @@
 import { useEffect, useState } from 'react';
 import {
-  Button, Chip, ModalBody, ModalContent, ModalFooter, ModalHeader, addToast,
+  Button, ModalBody, ModalContent, ModalFooter, ModalHeader, Select, SelectItem, addToast,
 } from '@heroui/react';
 import { Modal } from './AppModal';
 import { useBulkTagLeads, useCampaigns } from '../hooks/useApi';
 import { errMsg } from '../utils/fmt';
 import { channelLabel } from '../utils/channels';
-import { SourceSearch } from './LeadSourcePicker';
-
-type Pick = { campaignId: string } | { source: string };
-const keyOf = (p: Pick) => ('campaignId' in p ? `c:${p.campaignId}` : `s:${p.source}`);
 
 /**
  * Tag many leads at once (December plan, phase 2): after a campaign runs, the leads it
  * brought in are usually already in the list under some other source, and tagging them
  * one panel at a time is the job nobody finishes.
  *
- * One list of campaigns and sources since 10 Dec 2026, as in the lead form.
- *
  * Adds only. Nothing a lead already carries is removed, and each lead keeps its main
- * campaign; a lead with no campaign yet takes the first one picked as its main, and that
- * campaign's channel as its main source.
+ * campaign; a lead with no campaign yet takes the first one picked as its main.
  */
 export function BulkTagLeadsModal({
-  isOpen, onClose, leadIds, onDone,
+  isOpen, onClose, leadIds, sourceLabels, allSources, onDone,
 }: {
   isOpen: boolean;
   onClose: () => void;
   leadIds: string[];
+  sourceLabels: Record<string, string>;
+  allSources: string[];
   onDone?: () => void;
 }) {
   const bulkTag = useBulkTagLeads();
   const { data: campaignsData } = useCampaigns();
-  const campaigns: any[] = (campaignsData as any[]) || [];
-  // In the order picked: the first campaign is the one a lead with no campaign takes as main.
-  const [picked, setPicked] = useState<Pick[]>([]);
+  const campaigns = ((campaignsData as any[]) || [])
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const [campaignIds, setCampaignIds] = useState<string[]>([]);
+  const [sources, setSources] = useState<string[]>([]);
 
   useEffect(() => {
-    if (isOpen) setPicked([]);
+    if (isOpen) { setCampaignIds([]); setSources([]); }
   }, [isOpen]);
 
   const n = leadIds.length;
-  const campaignIds = picked.flatMap((p) => ('campaignId' in p ? [p.campaignId] : []));
-  const sources = picked.flatMap((p) => ('source' in p ? [p.source] : []));
+  const nothing = campaignIds.length === 0 && sources.length === 0;
 
   const submit = async () => {
     try {
@@ -59,11 +55,6 @@ export function BulkTagLeadsModal({
     }
   };
 
-  const labelOf = (p: Pick) => {
-    if ('source' in p) return channelLabel(p.source, null, true);
-    return campaigns.find((c) => c.id === p.campaignId)?.name ?? 'Campaign';
-  };
-
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" scrollBehavior="inside">
       <ModalContent>
@@ -71,33 +62,48 @@ export function BulkTagLeadsModal({
         <ModalBody>
           <p className="text-xs text-gray-600">
             Adds to the selected leads. Nothing they already have is removed, and each keeps
-            its main source. A lead with no campaign yet gets the first campaign you pick as its main.
+            its main campaign. A lead with no campaign yet gets the first one you pick as its main.
           </p>
-          <SourceSearch
-            label="Search campaigns and sources"
-            campaigns={campaigns}
-            exclude={picked.map(keyOf)}
-            onPick={(p) => setPicked((prev) => [...prev, p])}
-          />
-          {picked.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" aria-label="To add">
-              {picked.map((p) => (
-                <Chip
-                  key={keyOf(p)}
-                  size="sm"
-                  variant="flat"
-                  color={'campaignId' in p ? 'primary' : 'default'}
-                  onClose={() => setPicked((prev) => prev.filter((x) => keyOf(x) !== keyOf(p)))}
-                >
-                  {labelOf(p)}
-                </Chip>
+          {campaigns.length > 0 && (
+            <Select
+              size="sm"
+              label="Campaigns"
+              selectionMode="multiple"
+              placeholder="Pick one or more"
+              selectedKeys={new Set(campaignIds)}
+              // Keep the order they were picked in: the first is the one a lead with no
+              // campaign takes as its main.
+              onSelectionChange={(keys) => {
+                const next = Array.from(keys).map(String);
+                setCampaignIds((prev) => [
+                  ...prev.filter((id) => next.includes(id)),
+                  ...next.filter((id) => !prev.includes(id)),
+                ]);
+              }}
+            >
+              {campaigns.map((c: any) => (
+                <SelectItem key={c.id} textValue={c.name}>
+                  {c.name}{c.channel ? ` · ${channelLabel(c.channel, c.channelOther, true)}` : ''}
+                </SelectItem>
               ))}
-            </div>
+            </Select>
           )}
+          <Select
+            size="sm"
+            label="Sources"
+            selectionMode="multiple"
+            placeholder="Pick one or more"
+            selectedKeys={new Set(sources)}
+            onSelectionChange={(keys) => setSources(Array.from(keys).map(String))}
+          >
+            {allSources.map((s) => (
+              <SelectItem key={s} textValue={sourceLabels[s] || s}>{sourceLabels[s] || s}</SelectItem>
+            ))}
+          </Select>
         </ModalBody>
         <ModalFooter>
           <Button size="sm" variant="light" onPress={onClose}>Cancel</Button>
-          <Button size="sm" color="primary" onPress={submit} isDisabled={picked.length === 0 || n === 0} isLoading={bulkTag.isPending}>
+          <Button size="sm" color="primary" onPress={submit} isDisabled={nothing || n === 0} isLoading={bulkTag.isPending}>
             Add tags
           </Button>
         </ModalFooter>
