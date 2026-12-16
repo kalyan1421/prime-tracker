@@ -7471,6 +7471,10 @@ function DrawsTab({ projectId }: { projectId: string }) {
       } else {
         const created = await createDraw.mutateAsync({
           loanId: form.loanId, projectId, requestedAmount: parseFloat(form.requestedAmount),
+          // The form asks for a Request Date on create too. Leaving it out made the API
+          // stamp today instead, so the date the user typed was silently lost (client,
+          // 16 Dec 2026: POW Leander Draw #1 had to be re-dated by hand).
+          requestDate: form.requestDate || undefined,
           expectedFundingDate: form.expectedFundingDate || undefined, notes: form.notes,
         });
         addToast({ title: 'Draw request created', color: 'success' });

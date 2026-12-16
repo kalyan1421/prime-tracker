@@ -79,6 +79,14 @@ export class DrawsService {
       throw new BadRequestException(`Cannot mark funded from status ${draw.status}`);
     }
     const fundedDate = fundedAt ?? new Date();
+    if (Number.isNaN(fundedDate.getTime())) {
+      throw new BadRequestException('fundedAt is not a valid date');
+    }
+    // A bare "YYYY-MM-DD" arrives as UTC midnight, which is already "tomorrow" in UTC on a
+    // Texas evening — so allow a day of slack, and refuse anything beyond it.
+    if (fundedDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      throw new BadRequestException('Funded date cannot be in the future');
+    }
 
     const [updated] = await this.prisma.$transaction([
       this.prisma.drawRequest.update({
@@ -103,6 +111,7 @@ export class DrawsService {
       loanId: draw.loanId,
       projectId: draw.projectId ?? '',
       amount: Number(draw.approvedAmount ?? draw.amount),
+      fundedAt: fundedDate,
     });
     return updated;
   }

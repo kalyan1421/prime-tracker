@@ -124,7 +124,7 @@ export class DrawEventHandlers implements OnModuleInit {
    * One Actual per draw, charged to a default category. Smarter category
    * mapping (per draw line item) is a follow-up.
    */
-  private async onDrawFunded(e: { drawId: string; projectId: string; amount: number }) {
+  private async onDrawFunded(e: { drawId: string; projectId: string; amount: number; fundedAt?: Date }) {
     if (!e.projectId) return;
 
     // Idempotency: check if we already posted an Actual for this draw
@@ -142,7 +142,9 @@ export class DrawEventHandlers implements OnModuleInit {
         category: 'HARD_COSTS',  // sensible default; refine when per-line categorization ships
         description: `Construction draw #${e.drawId.slice(-6)}`,
         amount: e.amount,
-        txnDate: new Date(),
+        // The spend happened when the lender paid, so date it by the draw's funded date.
+        // "now" put every back-entered draw in the month it was typed in.
+        txnDate: e.fundedAt ?? new Date(),
         qbTxnId: `draw:${e.drawId}`,
         qbSyncStatus: 'PENDING',  // QB will pick up on next sync
       },

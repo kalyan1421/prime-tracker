@@ -12,6 +12,7 @@ import {
   useRenameDrawDocument, usePresignedUpload,
 } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';
+import { localToday } from '../utils/fmt';
 
 /**
  * Detail modal for a single Draw Request.
@@ -64,6 +65,7 @@ export function DrawDetailModal({ drawId, isOpen, onClose, projectName, projectI
 
   const [comment, setComment] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [fundedOn, setFundedOn] = useState(localToday);
 
   if (!drawId) return null;
 
@@ -195,13 +197,24 @@ export function DrawDetailModal({ drawId, isOpen, onClose, projectName, projectI
                       </Button>
                     )}
                     {can.markFunded && (
-                      <Button
-                        size="sm" color="success" variant="flat" startContent={<FiCheckCircle />}
-                        onPress={() => fire(workflow.markFunded, { id: drawId }, 'Marked as funded — actuals posted')}
-                        isLoading={workflow.markFunded.isPending}
-                      >
-                        Mark funded
-                      </Button>
+                      // The day the lender paid, not the day someone clicks. Draws are often
+                      // entered weeks later; stamping "now" dated all six POW Leander draws
+                      // 12 Nov 2026 (client, 16 Dec 2026). Defaults to today.
+                      <div className="flex items-end gap-2">
+                        <Input
+                          size="sm" type="date" label="Funded on" className="w-40"
+                          value={fundedOn} max={localToday()}
+                          onChange={(e) => setFundedOn(e.target.value)}
+                        />
+                        <Button
+                          size="sm" color="success" variant="flat" startContent={<FiCheckCircle />}
+                          isDisabled={!fundedOn || fundedOn > localToday()}
+                          onPress={() => fire(workflow.markFunded, { id: drawId, fundedAt: fundedOn }, 'Marked as funded — actuals posted')}
+                          isLoading={workflow.markFunded.isPending}
+                        >
+                          Mark funded
+                        </Button>
+                      </div>
                     )}
                     {can.returnForInfo && (
                       <Button

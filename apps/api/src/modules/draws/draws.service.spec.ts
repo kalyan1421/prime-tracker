@@ -152,3 +152,45 @@ describe('DrawsService.transitionTo — the permitted moves run the machine\'s o
     expect(w.draw).toMatchObject({ status: 'REJECTED', rejectionReason: 'Lien waiver unsigned' });
   });
 });
+
+/**
+ * Mark funded takes the day the lender paid. It used to be stamped "now" whatever the
+ * screen sent, so all six POW Leander draws read funded 12 Nov 2026 — the day they were
+ * typed in (client meeting, 16 Dec 2026).
+ */
+describe('markFunded — the funded date', () => {
+  it('keeps the date it is given and passes it on to the funded event', async () => {
+    const w = makeWorld('APPROVED');
+    const paid = new Date('2025-12-23');
+    await w.service.markFunded('d1', 'founder-1', paid);
+    expect(w.draw.fundedAt).toEqual(paid);
+    expect(w.bus.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'drawRequest.funded', fundedAt: paid }));
+  });
+
+  it('defaults to now when no date is sent', async () => {
+    const w = makeWorld('APPROVED');
+    const before = Date.now();
+    await w.service.markFunded('d1', 'founder-1');
+    expect(w.draw.fundedAt.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('allows today as a bare date even where UTC is already tomorrow', async () => {
+    const w = makeWorld('APPROVED');
+    const tomorrowUtcMidnight = new Date(new Date().toISOString().slice(0, 10));
+    tomorrowUtcMidnight.setUTCDate(tomorrowUtcMidnight.getUTCDate() + 1);
+    await expect(w.service.markFunded('d1', 'founder-1', tomorrowUtcMidnight)).resolves.toBeDefined();
+  });
+
+  it('refuses a date in the future and leaves the draw as it was', async () => {
+    const w = makeWorld('APPROVED');
+    const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    await expect(w.service.markFunded('d1', 'founder-1', future)).rejects.toBeInstanceOf(BadRequestException);
+    expect(w.draw.status).toBe('APPROVED');
+    expect(w.bus.emit).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invalid date', async () => {
+    const w = makeWorld('APPROVED');
+    await expect(w.service.markFunded('d1', 'founder-1', new Date('not a date'))).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
