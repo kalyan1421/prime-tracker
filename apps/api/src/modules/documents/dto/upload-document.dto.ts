@@ -76,6 +76,14 @@ export class UploadDocumentDto {
   @IsOptional() @IsString()
   interiorInvoiceId?: string;
 
+  /**
+   * Attach this file to a fit-out PURCHASE ORDER itself — the supplier's quote, the signed
+   * PO (client, 16 Dec 2026). Category forced to PURCHASE_ORDER; needs `interior:finance`.
+   * Invoices go on the PO's bills via interiorInvoiceId. See DocumentsService.create.
+   */
+  @IsOptional() @IsString()
+  interiorPurchaseOrderId?: string;
+
   @IsOptional() @IsEnum(DocCategory)
   category?: DocCategory;
 

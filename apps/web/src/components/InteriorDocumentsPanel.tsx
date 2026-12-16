@@ -30,7 +30,8 @@ type InteriorDocCategory =
   | 'CONTRACT'
   | 'PHOTO'
   | 'GENERAL'
-  | 'INVOICE';
+  | 'INVOICE'
+  | 'PURCHASE_ORDER';
 
 const CAT_META: Record<InteriorDocCategory, { label: string; color: string; required?: boolean }> = {
   DRAWING:              { label: 'Design Drawing',        color: 'bg-purple-100 text-purple-700' },
@@ -40,6 +41,7 @@ const CAT_META: Record<InteriorDocCategory, { label: string; color: string; requ
   PHOTO:                { label: 'Site Photo',            color: 'bg-pink-100 text-pink-700' },
   GENERAL:              { label: 'General',               color: 'bg-gray-100 text-gray-600' },
   INVOICE:              { label: 'Invoice',               color: 'bg-emerald-100 text-emerald-700' },
+  PURCHASE_ORDER:       { label: 'PO File',               color: 'bg-sky-100 text-sky-700' },
 };
 
 const ALL_CATS = Object.keys(CAT_META) as InteriorDocCategory[];
@@ -48,7 +50,8 @@ const ALL_CATS = Object.keys(CAT_META) as InteriorDocCategory[];
  * from the Purchase orders or Bills tab — and the API refuses one without a bill. Invoices
  * still list and filter here, for the people allowed to see bills.
  */
-const UPLOAD_CATS = ALL_CATS.filter((c) => c !== 'INVOICE');
+// PO files (quote, signed PO) likewise attach from the PO row on the Purchase orders tab.
+const UPLOAD_CATS = ALL_CATS.filter((c) => c !== 'INVOICE' && c !== 'PURCHASE_ORDER');
 
 /**
  * Which documents the NEXT phase needs.

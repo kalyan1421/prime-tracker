@@ -11,7 +11,7 @@ import { RequireMfa } from '../../common/decorators/index';
 import { CurrentUser, RequirePermissions } from '../../common/decorators';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import {
-  AttachDrawDocumentDto, DrawCommentDto, MarkDrawFundedDto, RejectDrawDto, RenameDrawDocumentDto,
+  AttachDrawDocumentDto, CorrectDrawDatesDto, DrawCommentDto, MarkDrawFundedDto, RejectDrawDto, RenameDrawDocumentDto,
 } from './dto/draw-workflow.dto';
 
 /**
@@ -92,6 +92,26 @@ export class DrawsController {
     @Body() body: MarkDrawFundedDto,
   ) {
     return this.draws.markFunded(id, userId, body?.fundedAt ? new Date(body.fundedAt) : undefined);
+  }
+
+  /**
+   * Correct the request / funded date on a draw that is already locked. Founder and
+   * Finance only (draw:correctDates), with a reason; kept in the audit log and shown in
+   * the draw's history. Agreed with Akhil and Malik, 16 Dec 2026.
+   */
+  @Post(':id/correct-dates')
+  @RequirePermissions('draw:correctDates')
+  @RequireMfa()
+  correctDates(
+    @Param('id') id: string,
+    @CurrentUser('sub') userId: string,
+    @Body() body: CorrectDrawDatesDto,
+  ) {
+    return this.draws.correctDates(id, userId, {
+      requestDate: body.requestDate ? new Date(body.requestDate) : undefined,
+      fundedAt: body.fundedAt ? new Date(body.fundedAt) : undefined,
+      reason: body.reason,
+    });
   }
 
   @Post(':id/reject')

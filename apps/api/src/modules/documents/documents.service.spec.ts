@@ -227,6 +227,7 @@ function matchesWhere(row: any, where: any = {}): boolean {
     if (cond === null) return value === null;
     if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
       if ('in' in cond && !cond.in.includes(value)) return false;
+      if ('notIn' in cond && cond.notIn.includes(value)) return false;
       if ('not' in cond && cond.not === null && value === null) return false;
       if ('not' in cond && cond.not !== null && value === cond.not) return false;
       if ('lte' in cond && !(value !== null && value <= cond.lte)) return false;
@@ -1231,5 +1232,120 @@ describe('DocumentsService — invoices are only visible to people who can see b
   it('other documents are unaffected for the same viewer', async () => {
     const drawing = seed({});
     await expect(service.getDownloadUrl(drawing.id, CONSTRUCTION)).resolves.toMatchObject({ url: 'https://s3/signed' });
+  });
+});
+
+// ============================================================================
+// Files on a fit-out purchase order itself (client meeting, 16 Dec 2026)
+// ============================================================================
+//
+// "I want to attach a document" to the PO — the supplier's quote, the signed PO. Same rules
+// as an invoice: filed by interiorPurchaseOrderId with category PURCHASE_ORDER, the fit-out
+// comes from the PO, and only interior:finance attaches or sees one (a quote has prices).
+
+describe('DocumentsService.create — a file attached to a purchase order', () => {
+  let service: DocumentsService;
+  let prisma: any;
+  let storage: any;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma = {
+      project: { findUnique: jest.fn().mockResolvedValue({ name: 'Centro' }) },
+      interiorInvoice: { findUnique: jest.fn().mockResolvedValue({ interiorProjectId: 'ip-from-po' }) },
+      interiorPurchaseOrder: { findUnique: jest.fn().mockResolvedValue({ interiorProjectId: 'ip-from-po' }) },
+      interiorProject: {
+        findUnique: jest.fn().mockResolvedValue({
+          unitId: 'u1', buildingId: null, building: null, unit: { building: { projectId: 'pr-from-fitout' } },
+        }),
+      },
+      document: { create: jest.fn((args: any) => Promise.resolve({ id: 'd1', ...args.data })) },
+    };
+    storage = { upload: jest.fn().mockResolvedValue({ storagePath: 'p/quote.pdf', publicUrl: 'https://s3/quote.pdf' }) };
+    service = new DocumentsService(prisma, storage);
+  });
+
+  it('files it against the PO, its fit-out and project — as PURCHASE_ORDER, and not on the unit', async () => {
+    await service.create(file({ originalname: 'quote.pdf' }), { interiorPurchaseOrderId: 'po-1', category: 'PHOTO' }, 'user-1', FINANCE);
+    const data = prisma.document.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      interiorPurchaseOrderId: 'po-1',
+      interiorInvoiceId: null,
+      interiorProjectId: 'ip-from-po',
+      projectId: 'pr-from-fitout',
+      category: DocCategory.PURCHASE_ORDER,
+      unitId: null,
+      buildingId: null,
+    });
+    expect(prisma.interiorProject.findUnique.mock.calls[0][0].where).toEqual({ id: 'ip-from-po' });
+  });
+
+  it('refuses an uploader who cannot see purchase orders, before anything reaches storage', async () => {
+    await expect(service.create(file(), { interiorPurchaseOrderId: 'po-1' }, 'user-1', CONSTRUCTION))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(storage.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses PURCHASE_ORDER with no PO, a PO from another fit-out, and a missing PO', async () => {
+    await expect(service.create(file(), { interiorProjectId: 'ip-from-po', category: 'PURCHASE_ORDER' }, 'user-1', FINANCE))
+      .rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.create(file(), { interiorPurchaseOrderId: 'po-1', interiorProjectId: 'other' }, 'user-1', FINANCE))
+      .rejects.toBeInstanceOf(BadRequestException);
+    prisma.interiorPurchaseOrder.findUnique.mockResolvedValue(null);
+    await expect(service.create(file(), { interiorPurchaseOrderId: 'gone' }, 'user-1', FINANCE))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(storage.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a file sent to both a bill and a PO', async () => {
+    await expect(service.create(file(), { interiorPurchaseOrderId: 'po-1', interiorInvoiceId: 'bill-1' }, 'user-1', FINANCE))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.upload).not.toHaveBeenCalled();
+  });
+
+  it.each(['unitId', 'buildingId', 'saleId', 'leadId'])('refuses a PO file that also names a %s', async (key) => {
+    await expect(service.create(file(), { interiorPurchaseOrderId: 'po-1', [key]: 'x' }, 'user-1', FINANCE))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('DocumentsService — PO files are only visible to people who can see purchase orders', () => {
+  let service: DocumentsService;
+  let rows: any[];
+
+  function seed(over: Record<string, any>) {
+    const row = {
+      id: `d${rows.length + 1}`, fileName: 'f.pdf', fileUrl: 'https://s3/raw', storagePath: 'p/f.pdf',
+      category: DocCategory.DRAWING, expiresAt: null, projectId: 'pr1', unitId: null, buildingId: null,
+      interiorProjectId: 'ip1', interiorInvoiceId: null, interiorPurchaseOrderId: null, saleId: null, leadId: null, deletedAt: null,
+      ...over,
+    };
+    rows.push(row);
+    return row;
+  }
+
+  beforeEach(() => {
+    rows = [];
+    const prisma: any = {
+      document: {
+        findMany: jest.fn(({ where }: any) => Promise.resolve(rows.filter((r) => matchesWhere(r, where)))),
+        findFirst: jest.fn(({ where }: any) => Promise.resolve(rows.find((r) => matchesWhere(r, where)) ?? null)),
+      },
+    };
+    service = new DocumentsService(prisma, { signedUrl: jest.fn().mockResolvedValue('https://s3/signed') } as any);
+  });
+
+  it('lists leave PO files and invoices out for a viewer without interior:finance', async () => {
+    const drawing = seed({});
+    const quote = seed({ category: DocCategory.PURCHASE_ORDER, interiorPurchaseOrderId: 'po-1' });
+    const invoice = seed({ category: DocCategory.INVOICE, interiorInvoiceId: 'bill-1' });
+    expect((await service.findByInteriorProject('ip1', CONSTRUCTION)).map((d: any) => d.id)).toEqual([drawing.id]);
+    expect((await service.findByInteriorProject('ip1', FINANCE)).map((d: any) => d.id)).toEqual([drawing.id, quote.id, invoice.id]);
+  });
+
+  it('a by-id read of a PO file 404s for someone who cannot see purchase orders', async () => {
+    const quote = seed({ category: DocCategory.PURCHASE_ORDER, interiorPurchaseOrderId: 'po-1' });
+    await expect(service.getDownloadUrl(quote.id, CONSTRUCTION)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.getDownloadUrl(quote.id, FINANCE)).resolves.toMatchObject({ url: 'https://s3/signed' });
   });
 });

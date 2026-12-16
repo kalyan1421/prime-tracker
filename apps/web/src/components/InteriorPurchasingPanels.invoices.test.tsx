@@ -181,3 +181,42 @@ describe('Purchase orders tab', () => {
     expect(screen.queryByRole('button', { name: 'Bill' })).toBeNull();
   });
 });
+
+// Files on the purchase order itself — the supplier's quote, the signed PO (client meeting,
+// 16 Dec 2026: "I want to attach a document" to the PO). Category PURCHASE_ORDER on the PO.
+describe('Purchase orders tab — files on the PO itself', () => {
+  const quoteDoc = {
+    id: 'd-quote', category: 'PURCHASE_ORDER', interiorPurchaseOrderId: 'po1', fileName: 'quote.pdf', fileUrl: 'https://s3/signed/quote.pdf',
+  };
+
+  it('flags a PO that has its own files and links them when opened', () => {
+    state.docs = [quoteDoc, invoiceDoc];
+    render(<InteriorPurchaseOrdersPanel costing={costing()} />);
+
+    expect(screen.getByText('1 PO file')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /FIT-0001/ }));
+    expect(screen.getByText('PO files')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /quote\.pdf/ }).getAttribute('href')).toBe('https://s3/signed/quote.pdf');
+  });
+
+  it('attaches a file to the PO — not to a bill', async () => {
+    render(<InteriorPurchaseOrdersPanel costing={costing()} />);
+    fireEvent.click(screen.getByRole('button', { name: /FIT-0001/ }));
+
+    fireEvent.change(screen.getByLabelText('File for FIT-0001'), { target: { files: [pdf()] } });
+
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0].get('interiorPurchaseOrderId')).toBe('po1');
+    expect(uploads[0].get('interiorInvoiceId')).toBeNull();
+    expect(uploads[0].get('interiorProjectId')).toBe('ip1');
+    expect(toasts.at(-1)).toMatchObject({ title: 'File attached to FIT-0001', color: 'success' });
+  });
+
+  it('shows Construction no PO files section', () => {
+    state.docs = [quoteDoc];
+    render(<InteriorPurchaseOrdersPanel costing={{ ...costing({ seeMoney: false, addBill: false }), bills: [] }} />);
+    expect(screen.queryByText('1 PO file')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /FIT-0001/ }));
+    expect(screen.queryByText('PO files')).toBeNull();
+  });
+});

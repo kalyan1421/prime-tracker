@@ -19,6 +19,21 @@ export class MarkDrawFundedDto {
   fundedAt?: string;
 }
 
+/**
+ * Correct the dates on a locked draw (submitted, approved or funded). Amounts are not
+ * here on purpose: only the dates can be corrected once a draw has left DRAFT.
+ */
+export class CorrectDrawDatesDto {
+  @IsOptional() @IsDateString()
+  requestDate?: string;
+
+  @IsOptional() @IsDateString()
+  fundedAt?: string;
+
+  @IsString() @IsNotEmpty() @MaxLength(2000)
+  reason!: string;
+}
+
 export class RejectDrawDto {
   @IsString() @IsNotEmpty() @MaxLength(2000)
   reason!: string;

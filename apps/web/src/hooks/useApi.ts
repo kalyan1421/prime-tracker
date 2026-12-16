@@ -3185,6 +3185,16 @@ export function useDrawWorkflow() {
     reject:          useMutation({ mutationFn: drawAction('reject'),           onSuccess: (_d, v) => inv(v.id) }),
     returnForInfo:   useMutation({ mutationFn: drawAction('return-for-info'), onSuccess: (_d, v) => inv(v.id) }),
     cancel:          useMutation({ mutationFn: drawAction('cancel'),           onSuccess: (_d, v) => inv(v.id) }),
+    // Dates on a locked draw (Founder / Finance). A new funded date also moves the draw's
+    // Actual, and the request date feeds the loan tables — refresh those too.
+    correctDates:    useMutation({
+      mutationFn: drawAction('correct-dates'),
+      onSuccess: (_d, v) => {
+        inv(v.id);
+        qc.invalidateQueries({ queryKey: ['loans'] });
+        qc.invalidateQueries({ queryKey: ['actuals'] });
+      },
+    }),
   };
 }
 export function useAttachDrawDocument() {

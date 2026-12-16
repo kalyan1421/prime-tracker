@@ -4,7 +4,7 @@ import {
   Button, Chip, Tabs, Tab, Textarea, Input, addToast,
 } from '@heroui/react';
 import { Modal } from './AppModal';
-import { FiSend, FiCheckCircle, FiXCircle, FiArrowRight, FiCornerUpLeft } from 'react-icons/fi';
+import { FiSend, FiCheckCircle, FiXCircle, FiArrowRight, FiCornerUpLeft, FiCalendar } from 'react-icons/fi';
 import { DrawApprovalStepper, type DrawApprovalStep } from './DrawApprovalStepper';
 import { DocumentChecklist, type DrawDocType, type ChecklistItem, type AttachedDocument } from './DocumentChecklist';
 import {
@@ -12,6 +12,7 @@ import {
   useRenameDrawDocument, usePresignedUpload,
 } from '../hooks/useApi';
 import { useAuthStore } from '../store/authStore';
+import { localToday } from '../utils/fmt';
 
 /**
  * Detail modal for a single Draw Request.
@@ -61,9 +62,12 @@ export function DrawDetailModal({ drawId, isOpen, onClose, projectName, projectI
   // draws.controller.ts (see class-level comment there).
   const canEdit = hasPermission('draw:edit');
   const canApprove = hasPermission('draw:approve');
+  // Founder / Finance only — mirrors @RequirePermissions('draw:correctDates') on the API.
+  const canCorrectDates = hasPermission('draw:correctDates');
 
   const [comment, setComment] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [fundedOn, setFundedOn] = useState(localToday);
 
   if (!drawId) return null;
 
@@ -195,13 +199,24 @@ export function DrawDetailModal({ drawId, isOpen, onClose, projectName, projectI
                       </Button>
                     )}
                     {can.markFunded && (
-                      <Button
-                        size="sm" color="success" variant="flat" startContent={<FiCheckCircle />}
-                        onPress={() => fire(workflow.markFunded, { id: drawId }, 'Marked as funded — actuals posted')}
-                        isLoading={workflow.markFunded.isPending}
-                      >
-                        Mark funded
-                      </Button>
+                      // The day the lender paid, not the day someone clicks. Draws are often
+                      // entered weeks later; stamping "now" dated all six POW Leander draws
+                      // 12 Nov 2026 (client, 16 Dec 2026). Defaults to today.
+                      <div className="flex items-end gap-2">
+                        <Input
+                          size="sm" type="date" label="Funded on" className="w-40"
+                          value={fundedOn} max={localToday()}
+                          onChange={(e) => setFundedOn(e.target.value)}
+                        />
+                        <Button
+                          size="sm" color="success" variant="flat" startContent={<FiCheckCircle />}
+                          isDisabled={!fundedOn || fundedOn > localToday()}
+                          onPress={() => fire(workflow.markFunded, { id: drawId, fundedAt: fundedOn }, 'Marked as funded — actuals posted')}
+                          isLoading={workflow.markFunded.isPending}
+                        >
+                          Mark funded
+                        </Button>
+                      </div>
                     )}
                     {can.returnForInfo && (
                       <Button
@@ -215,6 +230,19 @@ export function DrawDetailModal({ drawId, isOpen, onClose, projectName, projectI
                   </div>
                 </div>
                 )}
+
+                {/* Correct dates on a locked draw — agreed with Akhil and Malik, 16 Dec 2026. */}
+                {canCorrectDates && ['SUBMITTED', 'APPROVED', 'FUNDED'].includes(status ?? '') && (
+                  <CorrectDatesPanel
+                    key={`${d.requestDate}-${d.fundedAt}`}
+                    drawId={drawId}
+                    funded={status === 'FUNDED'}
+                    requestDate={d.requestDate}
+                    fundedAt={d.fundedAt}
+                    mutation={workflow.correctDates}
+                  />
+                )}
+                <DateCorrections rows={d.dateCorrections ?? []} />
 
                 {/* Reject panel — separated, requires reason. Cancel sits alongside it but
                     is gated independently (draw:edit) since it's not an approval action. */}
@@ -332,4 +360,131 @@ function fmtMoney(n: any): string {
 function fmtDate(d?: string | Date | null): string {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** "YYYY-MM-DD" for a date input, from an ISO string the API sent. */
+const isoDay = (v?: string | null) => (v ? String(v).slice(0, 10) : '');
+
+/**
+ * Correct the request / funded date on a draw that has left DRAFT. Amounts stay locked;
+ * a reason is required and the change is kept in the draw's history (the audit log).
+ * Moving the funded date also moves the funded spending entry to that date.
+ */
+function CorrectDatesPanel({ drawId, funded, requestDate, fundedAt, mutation }: {
+  drawId: string; funded: boolean; requestDate?: string; fundedAt?: string | null; mutation: any;
+}) {
+  const [open, setOpen] = useState(false);
+  const [req, setReq] = useState(isoDay(requestDate));
+  const [fund, setFund] = useState(isoDay(fundedAt));
+  const [reason, setReason] = useState('');
+  const today = localToday();
+
+  const reqChanged = !!req && req !== isoDay(requestDate);
+  const fundChanged = funded && !!fund && fund !== isoDay(fundedAt);
+  const problem =
+    !reqChanged && !fundChanged ? 'Change at least one date'
+    : req > today || (funded && fund > today) ? 'Dates cannot be in the future'
+    : funded && fund && req && fund < req ? 'The funded date cannot be before the request date'
+    : !reason.trim() ? 'Give a reason'
+    : null;
+
+  if (!open) {
+    return (
+      <div className="mt-6 border-t border-gray-100 pt-4">
+        <Button size="sm" variant="flat" startContent={<FiCalendar />} onPress={() => setOpen(true)}>
+          Correct dates
+        </Button>
+      </div>
+    );
+  }
+
+  const save = () => {
+    mutation.mutate(
+      {
+        id: drawId,
+        ...(reqChanged ? { requestDate: req } : {}),
+        ...(fundChanged ? { fundedAt: fund } : {}),
+        reason: reason.trim(),
+      },
+      {
+        onSuccess: () => {
+          addToast({ title: 'Dates corrected', color: 'success' });
+          setOpen(false);
+          setReason('');
+        },
+        onError: (err: any) => {
+          const msg = err?.response?.data?.message || 'Could not correct the dates';
+          addToast({ title: Array.isArray(msg) ? msg[0] : msg, color: 'danger' });
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="mt-6 border-t border-gray-100 pt-4" aria-label="Correct dates">
+      <p className="text-xs font-semibold uppercase text-gray-600 mb-1">Correct dates</p>
+      <p className="text-xs text-gray-500 mb-3">
+        Amounts stay locked. The correction and your reason are kept in this draw&apos;s history.
+        {funded && ' Changing the funded date also moves the spending entry to that date.'}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Input size="sm" type="date" label="Requested on" className="w-40" value={req} max={today}
+          onChange={(e) => setReq(e.target.value)} />
+        {funded && (
+          <Input size="sm" type="date" label="Funded on" className="w-40" value={fund} max={today}
+            onChange={(e) => setFund(e.target.value)} />
+        )}
+      </div>
+      <Input size="sm" className="mt-2" label="Reason (required)"
+        placeholder="e.g. Dates from South Star Bank statement"
+        value={reason} onChange={(e) => setReason(e.target.value)} />
+      {problem && (reqChanged || fundChanged || reason) && (
+        <p className="mt-1 text-xs text-amber-700">{problem}</p>
+      )}
+      <div className="flex gap-2 mt-3">
+        <Button size="sm" color="primary" isDisabled={!!problem} isLoading={mutation.isPending} onPress={save}>
+          Save dates
+        </Button>
+        <Button size="sm" variant="light" onPress={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+interface DateCorrection {
+  id: string;
+  at: string;
+  by?: { id: string; name: string } | null;
+  from?: { requestDate: string | null; fundedAt: string | null } | null;
+  to?: { requestDate: string | null; fundedAt: string | null } | null;
+  reason?: string | null;
+}
+
+const fmtDay = (v?: string | null) =>
+  v ? new Date(`${v}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+
+/** The draw's date corrections, newest first. */
+function DateCorrections({ rows }: { rows: DateCorrection[] }) {
+  if (!rows.length) return null;
+  return (
+    <div className="mt-6 border-t border-gray-100 pt-4">
+      <p className="text-xs font-semibold uppercase text-gray-600 mb-2">Date corrections</p>
+      <ul className="space-y-2">
+        {rows.map((r) => {
+          const parts: string[] = [];
+          if (r.from?.requestDate !== r.to?.requestDate) parts.push(`Requested ${fmtDay(r.from?.requestDate)} → ${fmtDay(r.to?.requestDate)}`);
+          if (r.from?.fundedAt !== r.to?.fundedAt) parts.push(`Funded ${fmtDay(r.from?.fundedAt)} → ${fmtDay(r.to?.fundedAt)}`);
+          return (
+            <li key={r.id} className="text-xs text-gray-700">
+              <div className="font-medium text-gray-900">{parts.join(' · ')}</div>
+              <div className="text-gray-500">
+                {r.by?.name ?? 'Someone'} · {new Date(r.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {r.reason ? ` — ${r.reason}` : ''}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }

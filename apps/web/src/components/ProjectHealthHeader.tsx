@@ -79,12 +79,18 @@ export function ProjectHealthHeader({ project }: { project: any }) {
       .reduce((s, l) => s + Number(l.monthlyRent ?? 0), 0);
 
     const loanArr = (loans as any[]) || [];
-    const loanTotal = loanArr.reduce((s, l) => s + Number(l.currentBalance ?? l.principalAmt ?? 0), 0);
+    // owedAmount / leftToDraw come from the API (loan-figures.ts): a loan with funded
+    // draws owes what it has drawn. The old sum of the typed currentBalance showed POW
+    // Leander's $501,117 LEFT TO DRAW as "outstanding" while ~$1.91M was owed (client,
+    // 16 Dec 2026). The fallback keeps older API responses readable.
+    const loanTotal = loanArr.reduce((s, l) => s + Number(l.owedAmount ?? l.currentBalance ?? l.principalAmt ?? 0), 0);
+    const loanLeftToDraw = loanArr.reduce((s, l) => s + Number(l.leftToDraw ?? 0), 0);
+    const loanCount = loanArr.length;
 
     return {
       budget, actual, remaining, usedPct, overrun,
       unitTotal, sold, leased, available,
-      activeLeases, monthlyRent, loanTotal,
+      activeLeases, monthlyRent, loanTotal, loanLeftToDraw, loanCount,
     };
   }, [built, approvedBudget, fin, units, leases, loans]);
 
@@ -169,9 +175,11 @@ export function ProjectHealthHeader({ project }: { project: any }) {
           {canViewLoans && (
             <Stat
               icon={<FiCreditCard />}
-              label="Loan"
-              value={summary.loanTotal > 0 ? fmtMoney(summary.loanTotal) : '—'}
-              help={summary.loanTotal > 0 ? 'outstanding' : 'no loans'}
+              label={summary.loanCount > 1 ? `${summary.loanCount} Loans` : 'Loan'}
+              value={summary.loanCount > 0 ? fmtMoney(summary.loanTotal) : '—'}
+              help={summary.loanCount === 0 ? 'no loans'
+                : summary.loanLeftToDraw > 0 ? `owed · ${fmtMoney(summary.loanLeftToDraw)} left to draw`
+                : 'owed'}
             />
           )}
         </div>

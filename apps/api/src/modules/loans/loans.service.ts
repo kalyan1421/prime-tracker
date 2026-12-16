@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { Prisma, DrawStatus } from '@prisma/client';
 import type { ProjectIdFilter } from '../../common/access/project-access.service';
+import { withLoanFigures } from './loan-figures';
 
 /**
  * The Loan columns held only inside `encryptedFields`. Any read path that surfaces
@@ -36,7 +37,7 @@ export class LoansService {
         building: { select: { id: true, name: true } },
       },
     });
-    return loans.map((l) => this.decryptLoan(l));
+    return loans.map((l) => withLoanFigures(this.decryptLoan(l)));
   }
 
   async findByBuilding(buildingId: string) {
@@ -47,7 +48,7 @@ export class LoansService {
         building: { select: { id: true, name: true } },
       },
     });
-    return loans.map((l) => this.decryptLoan(l));
+    return loans.map((l) => withLoanFigures(this.decryptLoan(l)));
   }
 
   async findById(id: string) {
@@ -56,7 +57,7 @@ export class LoansService {
       include: { drawRequests: { orderBy: { drawNumber: 'asc' } } },
     });
     if (!loan || loan.deletedAt) throw new NotFoundException('Loan not found');
-    return this.decryptLoan(loan);
+    return withLoanFigures(this.decryptLoan(loan));
   }
 
   // Soft-delete only (schema.prisma: "required for compliance/audit") — never a hard
