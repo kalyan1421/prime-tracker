@@ -91,3 +91,57 @@ describe('LoansService.findProjectDrawSchedules', () => {
     expect(line.plannedAmount).toBe(2500.5);
   });
 });
+
+/**
+ * A unit loan must sit on the unit's own building. create() fills the building in from the
+ * unit; both create() and update() refuse a unit that is in a different building.
+ */
+describe('LoansService — unit must be in the loan building', () => {
+  const prisma: any = {
+    unit: { findUnique: jest.fn() },
+    building: { findUnique: jest.fn() },
+    loan: { create: jest.fn((a: any) => a.data), update: jest.fn((a: any) => a.data), findUnique: jest.fn() },
+  };
+  const enc: any = {
+    ...mockEncryption,
+    encryptFields: (o: any) => ({ ...o, encryptedFields: 'enc' }),
+  };
+  let service: LoansService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = new LoansService(prisma, enc);
+    prisma.unit.findUnique.mockResolvedValue({ buildingId: 'b8', deletedAt: null });
+    prisma.building.findUnique.mockResolvedValue({ projectId: 'centro' });
+  });
+
+  it('create: fills building and project in from the unit', async () => {
+    const out: any = await service.create({ unitId: 'u805', loanType: 'CONSTRUCTION', termMonths: 12 } as any);
+    expect(out.buildingId).toBe('b8');
+    expect(out.projectId).toBe('centro');
+  });
+
+  it('create: refuses a unit in another building', async () => {
+    await expect(
+      service.create({ unitId: 'u805', buildingId: 'b10', loanType: 'X', termMonths: 12 } as any),
+    ).rejects.toThrow('That unit is not in the chosen building');
+    expect(prisma.loan.create).not.toHaveBeenCalled();
+  });
+
+  it('create: refuses a deleted unit', async () => {
+    prisma.unit.findUnique.mockResolvedValue({ buildingId: 'b8', deletedAt: new Date() });
+    await expect(service.create({ unitId: 'u805', loanType: 'X', termMonths: 12 } as any)).rejects.toThrow('Unit not found');
+  });
+
+  it('update: refuses moving to a unit outside the loan building', async () => {
+    jest.spyOn(service, 'findById').mockResolvedValue({ id: 'l1', buildingId: 'b10', unitId: null } as any);
+    await expect(service.update('l1', { unitId: 'u805' } as any)).rejects.toThrow('not in the chosen building');
+    expect(prisma.loan.update).not.toHaveBeenCalled();
+  });
+
+  it('update: accepts a unit in the loan building', async () => {
+    jest.spyOn(service, 'findById').mockResolvedValue({ id: 'l1', buildingId: 'b8', unitId: null } as any);
+    const out: any = await service.update('l1', { unitId: 'u805' } as any);
+    expect(out).toMatchObject({ unitId: 'u805', buildingId: 'b8', projectId: 'centro' });
+  });
+});

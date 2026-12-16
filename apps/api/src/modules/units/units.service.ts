@@ -9,6 +9,7 @@ import { ProjectAccessService } from '../../common/access/project-access.service
 import { EncryptionService } from '../../common/encryption/encryption.service';
 import { UnitStatusEventService } from '../../common/utils/unit-status-event.service';
 import { CustomOptionsService } from '../custom-options/custom-options.service';
+import { withLoanFigures } from '../loans/loan-figures';
 import { UserRole, UnitStatus } from '@prisma/client';
 
 // ---- Status state machine ----
@@ -147,7 +148,20 @@ export class UnitsService {
           where: { deletedAt: null },
           select: {
             id: true, loanType: true, monthlyPayment: true,
-            lender: true, principalAmt: true, encryptedFields: true,
+            lender: true, principalAmt: true, interestRate: true, currentBalance: true,
+            termMonths: true, maturityDate: true, buildingId: true, unitId: true,
+            encryptedFields: true,
+            // The unit's Financing panel shows drawn / left to draw and lists the draws as
+            // the loan's transaction log (client meeting, 16 Dec 2026). Same figures as
+            // the project view — see loan-figures.ts.
+            drawRequests: {
+              where: { status: { notIn: ['CANCELLED'] } },
+              orderBy: { drawNumber: 'asc' },
+              select: {
+                id: true, drawNumber: true, status: true, amount: true, requestedAmount: true,
+                approvedAmount: true, requestDate: true, fundedAt: true, notes: true,
+              },
+            },
           },
         },
         // Provenance for combined units — which source units were merged in.
@@ -187,11 +201,19 @@ export class UnitsService {
     const canViewSales = viewerPermissions.includes('sales:view');
     const canViewLoanFinancials =
       viewerPermissions.includes('financial:view') || viewerPermissions.includes('loan:view');
+    const canViewDraws = viewerPermissions.includes('draw:view');
     return {
       ...unit,
       leases: canViewLease ? unit.leases : [],
       sales: canViewSales ? unit.sales : [],
-      loans: canViewLoanFinancials ? this.encryption.decryptLoans(unit.loans) : [],
+      loans: canViewLoanFinancials
+        ? this.encryption.decryptLoans(unit.loans).map((l) => {
+            const withFigures = withLoanFigures(l);
+            // Figures come from the draws either way; the draw rows themselves are only
+            // listed for someone who may see draws.
+            return canViewDraws ? withFigures : { ...withFigures, drawRequests: [] };
+          })
+        : [],
     };
   }
 
