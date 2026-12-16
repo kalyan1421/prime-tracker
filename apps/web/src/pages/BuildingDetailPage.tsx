@@ -174,7 +174,9 @@ export default function BuildingDetailPage() {
   const leaseHelp = `${activeLeases.length} active lease${activeLeases.length === 1 ? '' : 's'}`
     + (leasedNoLease ? ` · ${leasedNoLease} leased unit${leasedNoLease === 1 ? ' has' : 's have'} none` : '');
 
-  const loanBalance = loans.reduce((s: number, l: any) => s + Number(l.currentBalance ?? l.principalAmt ?? 0), 0);
+  // What is owed: drawn from funded draws when there are any (API loan-figures.ts), else the
+  // typed balance. Same rule as the project header.
+  const loanBalance = loans.reduce((s: number, l: any) => s + Number(l.owedAmount ?? l.currentBalance ?? l.principalAmt ?? 0), 0);
 
   // Lease expiration timeline — 24 months of buckets (current month + 24)
   const now = new Date();
@@ -240,7 +242,7 @@ export default function BuildingDetailPage() {
           <StatCard label="Monthly rent" value={fmtMoney(monthlyRent)} helpText={leaseHelp} />
         )}
         {canViewLoans && (
-          <StatCard label="Loan balance" value={loanBalance > 0 ? fmtMoney(loanBalance) : '—'} helpText={`${loans.length} loan${loans.length === 1 ? '' : 's'}`} />
+          <StatCard label="Loans owed" value={loanBalance > 0 ? fmtMoney(loanBalance) : '—'} helpText={`${loans.length} loan${loans.length === 1 ? '' : 's'}`} />
         )}
       </div>
 
@@ -431,7 +433,10 @@ export default function BuildingDetailPage() {
                         <p className="text-xs text-gray-500">{l.loanType.replace('_', ' ')}</p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-sm font-semibold text-gray-900 tabular-nums">{fmtMoney(Number(l.currentBalance ?? l.principalAmt ?? 0))}</p>
+                        <p className="text-sm font-semibold text-gray-900 tabular-nums">{fmtMoney(Number(l.owedAmount ?? l.currentBalance ?? l.principalAmt ?? 0))} owed</p>
+                        {l.leftToDraw != null && Number(l.leftToDraw) > 0 && (
+                          <p className="text-[11px] text-gray-500 tabular-nums">{fmtMoney(Number(l.leftToDraw))} left to draw</p>
+                        )}
                         {l.maturityDate && <p className="text-[11px] text-gray-500">Matures {fmtDate(l.maturityDate)}</p>}
                       </div>
                     </div>

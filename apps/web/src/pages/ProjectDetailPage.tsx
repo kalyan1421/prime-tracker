@@ -2259,7 +2259,7 @@ function FinancialsTab({ projectId }: { projectId: string }) {
                     <th className="text-left py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Lender</th>
                     <th className="text-right py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Principal</th>
                     <th className="text-right py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Rate</th>
-                    <th className="text-right py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Balance</th>
+                    <th className="text-right py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Owed</th>
                     <th className="text-right py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Monthly Pmt</th>
                     <th className="text-left py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Unit</th>
                     <th className="text-left py-2 px-2 text-xs font-semibold text-gray-500 uppercase">Maturity</th>
@@ -2272,7 +2272,7 @@ function FinancialsTab({ projectId }: { projectId: string }) {
                       <td className="py-2 px-2">{l.lender || '\u2014'}</td>
                       <td className="py-2 px-2 text-right">{fmt(l.principalAmt)}</td>
                       <td className="py-2 px-2 text-right">{l.interestRate ? `${l.interestRate}%` : '\u2014'}</td>
-                      <td className="py-2 px-2 text-right">{fmt(l.currentBalance)}</td>
+                      <td className="py-2 px-2 text-right">{fmt(l.owedAmount ?? l.currentBalance)}</td>
                       <td className="py-2 px-2 text-right">{l.monthlyPayment ? fmt(l.monthlyPayment) : '\u2014'}</td>
                       <td className="py-2 px-2">{l.unit ? `${l.unit.building?.name} - ${l.unit.unitNumber}` : '\u2014'}</td>
                       <td className="py-2 px-2">{fmtDate(l.maturityDate)}</td>
@@ -7665,10 +7665,10 @@ function DrawsTab({ projectId }: { projectId: string }) {
               />
             </div>
           ) : (
-            <div className="responsive-table-wrap"><table className="w-full text-sm min-w-[640px]">
+            <div className="responsive-table-wrap"><table className="w-full text-sm min-w-[820px]">
               <thead className="bg-gray-50 border-b">
                 <tr>
-                  {['Lender', 'Type', 'Linked To', 'Principal', 'Rate', 'Term', 'Maturity', ...(canEditLoans ? ['Actions'] : [])].map((h) => (
+                  {['Lender', 'Type', 'Linked To', 'Principal', 'Drawn', 'Left to draw', 'Rate', 'Term', 'Maturity', ...(canEditLoans ? ['Actions'] : [])].map((h) => (
                     <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-gray-500">{h}</th>
                   ))}
                 </tr>
@@ -7682,6 +7682,9 @@ function DrawsTab({ projectId }: { projectId: string }) {
                       {l.unit ? `${l.unit.building?.name || ''} - ${l.unit.unitNumber}` : l.building?.name || 'Project-level'}
                     </td>
                     <td className="px-4 py-3 font-mono">{fmt(Number(l.principalAmt || 0))}</td>
+                    {/* From funded draws (API loan-figures.ts); "—" for a loan with no funded draw. */}
+                    <td className="px-4 py-3 font-mono">{l.drawnAmount != null ? fmt(Number(l.drawnAmount)) : '—'}</td>
+                    <td className="px-4 py-3 font-mono">{l.leftToDraw != null ? fmt(Number(l.leftToDraw)) : '—'}</td>
                     <td className="px-4 py-3">{l.interestRate != null ? `${l.interestRate}%` : '—'}</td>
                     <td className="px-4 py-3">{l.termMonths} mo</td>
                     <td className="px-4 py-3 text-gray-500">{l.maturityDate ? fmtDate(l.maturityDate) : '—'}</td>
