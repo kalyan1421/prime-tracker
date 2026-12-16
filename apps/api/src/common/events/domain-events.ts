@@ -48,6 +48,7 @@ export type DomainEvent =
   | { type: 'drawRequest.approved'; drawId: string; approverId: string }
   | { type: 'drawRequest.funded'; drawId: string; loanId: string; projectId: string; amount: number; fundedAt?: Date }
   | { type: 'drawRequest.fundingOverdue'; drawId: string; daysOverdue: number }
+  | { type: 'drawRequest.datesCorrected'; drawId: string; projectId: string | null; fundedAtChanged: boolean }
   // Phase 1 — Interior / Fit-Out
   | { type: 'interior.phaseChanged'; interiorProjectId: string; from: string; to: string }
   | { type: 'interior.handedOver'; interiorProjectId: string; unitId?: string; at: Date }

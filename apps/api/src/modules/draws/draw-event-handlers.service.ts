@@ -38,6 +38,8 @@ export class DrawEventHandlers implements OnModuleInit {
     this.bus.on('drawRequest.approved', (e) => this.onDrawApproved(e));
     this.bus.on('drawRequest.funded', (e) => this.onDrawFunded(e));
     this.bus.on('drawRequest.fundingOverdue', (e) => this.onFundingOverdue(e));
+    // A corrected funded date moves the draw's Actual to another month.
+    this.bus.on('drawRequest.datesCorrected', () => this.dashboard.invalidate());
     this.bus.on('budget.varianceExceeded', (e) => this.onVarianceExceeded(e));
     this.bus.on('unit.staleAvailable', () => this.dashboard.invalidate());
   }

@@ -271,6 +271,10 @@ export const PERMISSIONS = {
   DRAW_VIEW: 'draw:view',
   DRAW_EDIT: 'draw:edit',
   DRAW_APPROVE: 'draw:approve',
+  // Correct the request / funded date on a draw that is already locked (submitted, approved
+  // or funded). Founder and Finance only — agreed with Akhil and Malik, 16 Dec 2026. Amounts
+  // stay locked; every correction needs a reason and is kept in the draw's history.
+  DRAW_CORRECT_DATES: 'draw:correctDates',
 
   // Vendors & Contracts
   VENDOR_VIEW: 'vendor:view',
@@ -454,6 +458,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     PERMISSIONS.DRAW_VIEW,
     PERMISSIONS.DRAW_EDIT,
     PERMISSIONS.DRAW_APPROVE,
+    PERMISSIONS.DRAW_CORRECT_DATES,
     PERMISSIONS.SALES_VIEW,
     PERMISSIONS.LEASE_VIEW,
     PERMISSIONS.MILESTONE_VIEW,
@@ -914,7 +919,7 @@ export const PERMISSION_CATEGORIES: { key: string; label: string; permissions: s
   { key: 'projects', label: 'Projects', permissions: ['project:view', 'project:create', 'project:edit', 'project:delete', 'project:hardDelete'] },
   { key: 'buildings', label: 'Buildings & Units', permissions: ['building:view', 'building:edit', 'building:hardDelete', 'unit:view', 'unit:edit'] },
   { key: 'financial', label: 'Financial', permissions: ['financial:view', 'financial:edit', 'financial:export', 'budget:view', 'budget:edit', 'actual:view', 'actual:edit'] },
-  { key: 'loans', label: 'Loans & Draws', permissions: ['loan:view', 'loan:edit', 'draw:view', 'draw:edit', 'draw:approve'] },
+  { key: 'loans', label: 'Loans & Draws', permissions: ['loan:view', 'loan:edit', 'draw:view', 'draw:edit', 'draw:approve', 'draw:correctDates'] },
   { key: 'sales_leasing', label: 'Sales & Leasing', permissions: ['sales:view', 'sales:edit', 'lease:view', 'lease:edit', 'rent:collect', 'lead:view', 'lead:create', 'lead:edit', 'lead:delete', 'lead:convert'] },
   { key: 'marketing', label: 'Marketing & Campaigns', permissions: ['campaign:view', 'campaign:create', 'campaign:edit', 'campaign:spend', 'campaign:delete'] },
   { key: 'milestones', label: 'Milestones', permissions: ['milestone:view', 'milestone:edit'] },

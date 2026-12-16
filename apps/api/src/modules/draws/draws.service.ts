@@ -20,6 +20,9 @@ import {
  *
  * The vanilla CRUD lives in LoansService; this service is for *workflow* actions.
  */
+/** AuditEvent.action for a date correction on a locked draw. */
+export const DRAW_DATES_CORRECTED = 'DRAW_DATES_CORRECTED';
+
 @Injectable()
 export class DrawsService {
   constructor(
@@ -113,6 +116,94 @@ export class DrawsService {
       amount: Number(draw.approvedAmount ?? draw.amount),
       fundedAt: fundedDate,
     });
+    return updated;
+  }
+
+  /**
+   * Correct the dates on a draw that has left DRAFT and is therefore locked (client
+   * meeting, 16 Dec 2026: POW Leander Draw #1 carried a request date after Draw #2, and
+   * every funded date was the day the draws were typed in). Only the dates move — the
+   * amounts stay locked. Each correction is written to the audit log with the old and new
+   * dates and the reason, and moving the funded date moves the funded spending entry
+   * (the Actual posted for the draw) with it, so the cost lands in the right month.
+   */
+  async correctDates(
+    drawId: string,
+    actorId: string,
+    input: { requestDate?: Date; fundedAt?: Date; reason: string },
+  ) {
+    const reason = input.reason?.trim();
+    if (!reason) throw new BadRequestException('A reason is required to correct dates');
+    if (!input.requestDate && !input.fundedAt) {
+      throw new BadRequestException('Give the request date, the funded date, or both');
+    }
+    for (const [label, d] of [['Request date', input.requestDate], ['Funded date', input.fundedAt]] as const) {
+      if (!d) continue;
+      if (Number.isNaN(d.getTime())) throw new BadRequestException(`${label} is not a valid date`);
+      // Same day of slack as markFunded: "YYYY-MM-DD" is UTC midnight.
+      if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        throw new BadRequestException(`${label} cannot be in the future`);
+      }
+    }
+
+    const draw = await this.prisma.drawRequest.findUnique({
+      where: { id: drawId },
+      select: { id: true, status: true, drawNumber: true, loanId: true, projectId: true, requestDate: true, fundedAt: true },
+    });
+    if (!draw) throw new NotFoundException('Draw request not found');
+    if (!['SUBMITTED', 'APPROVED', 'FUNDED'].includes(draw.status)) {
+      throw new BadRequestException(
+        draw.status === 'DRAFT'
+          ? 'A draft draw is edited directly — open it and change the date'
+          : `Dates cannot be corrected on a ${draw.status.toLowerCase()} draw`,
+      );
+    }
+    if (input.fundedAt && draw.status !== 'FUNDED') {
+      throw new BadRequestException('Only a funded draw has a funded date to correct');
+    }
+
+    const sameDay = (a?: Date | null, b?: Date | null) =>
+      !!a && !!b && a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+    const requestChanged = !!input.requestDate && !sameDay(input.requestDate, draw.requestDate);
+    const fundedChanged = !!input.fundedAt && !sameDay(input.fundedAt, draw.fundedAt);
+    if (!requestChanged && !fundedChanged) {
+      throw new BadRequestException('Those are already the dates on this draw');
+    }
+
+    const newRequest = requestChanged ? input.requestDate! : draw.requestDate;
+    const newFunded = fundedChanged ? input.fundedAt! : draw.fundedAt;
+    if (newFunded && newRequest.getTime() > newFunded.getTime()) {
+      throw new BadRequestException('The funded date cannot be before the request date');
+    }
+
+    const day = (d?: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.drawRequest.update({
+        where: { id: drawId },
+        data: {
+          ...(requestChanged ? { requestDate: newRequest } : {}),
+          ...(fundedChanged ? { fundedAt: newFunded } : {}),
+        },
+      }),
+      this.prisma.auditEvent.create({
+        data: {
+          userId: actorId,
+          action: DRAW_DATES_CORRECTED,
+          entity: 'DrawRequest',
+          entityId: drawId,
+          oldValues: { requestDate: day(draw.requestDate), fundedAt: day(draw.fundedAt) },
+          newValues: { requestDate: day(newRequest), fundedAt: day(newFunded) },
+          metadata: { reason, drawNumber: draw.drawNumber, loanId: draw.loanId },
+        },
+      }),
+      // The Actual posted when the draw was funded (draw-event-handlers onDrawFunded).
+      // updateMany: a draw on a loan with no project never got one, and that is fine.
+      ...(fundedChanged
+        ? [this.prisma.actual.updateMany({ where: { qbTxnId: `draw:${drawId}` }, data: { txnDate: newFunded! } })]
+        : []),
+    ]);
+
+    this.bus.emit({ type: 'drawRequest.datesCorrected', drawId, projectId: draw.projectId, fundedAtChanged: fundedChanged });
     return updated;
   }
 
@@ -258,7 +349,8 @@ export class DrawsService {
       },
     });
     if (!draw) throw new NotFoundException('Draw request not found');
-    if (!draw.loan) return draw;
+    const dateCorrections = await this.dateCorrections(id);
+    if (!draw.loan) return { ...draw, dateCorrections };
     // This route is gated only on draw:view — CONSTRUCTION and PROJECT_MANAGER both
     // hold it without financial:view/loan:view ("Construction is fully blind to
     // financials"). lender/principalAmt/interestRate/currentBalance all live ONLY in
@@ -269,7 +361,27 @@ export class DrawsService {
     // lender blank for everyone, which is what findDrawsByProject() below used to do.
     const decrypted = this.encryption.decryptLoan(draw.loan);
     const loan = canViewFinancial ? decrypted : { id: decrypted.id, lender: decrypted.lender };
-    return { ...draw, loan };
+    return { ...draw, loan, dateCorrections };
+  }
+
+  /** The date corrections made on a draw, newest first — shown as its history. */
+  private async dateCorrections(drawId: string) {
+    const rows = await this.prisma.auditEvent.findMany({
+      where: { entity: 'DrawRequest', entityId: drawId, action: DRAW_DATES_CORRECTED },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, createdAt: true, oldValues: true, newValues: true, metadata: true,
+        user: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      at: r.createdAt,
+      by: r.user,
+      from: r.oldValues as { requestDate: string | null; fundedAt: string | null } | null,
+      to: r.newValues as { requestDate: string | null; fundedAt: string | null } | null,
+      reason: (r.metadata as { reason?: string } | null)?.reason ?? null,
+    }));
   }
 
   // ─────── Internal ───────
