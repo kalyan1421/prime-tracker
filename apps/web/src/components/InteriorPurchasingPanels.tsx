@@ -215,6 +215,7 @@ export function InteriorPurchaseOrdersPanel({ costing }: { costing: any }) {
   // Bills tab, so invoices go in from the purchase order (client, 2026-11-11).
   const [billPo, setBillPo] = useState<any | null>(null);
   const filesByBill = useBillFiles(costing.id);
+  const filesByPo = usePoFiles(costing.id);
   const { data: settings } = useInteriorCostingSettings();
   const varianceBy = settings?.varianceRoles ? roleList(settings.varianceRoles) : 'a Founder or PM';
   const approvers = settings?.poApproverRoles ? roleList(settings.poApproverRoles) : 'a Founder or PM';
@@ -291,6 +292,9 @@ export function InteriorPurchaseOrdersPanel({ costing }: { costing: any }) {
                             {poFiles > 0 && (
                               <Tag tone="blue"><FiPaperclip className="mr-0.5 h-3 w-3" />{poFiles} invoice{poFiles > 1 ? 's' : ''}</Tag>
                             )}
+                            {seeMoney && (filesByPo[p.id]?.length ?? 0) > 0 && (
+                              <Tag tone="blue"><FiPaperclip className="mr-0.5 h-3 w-3" />{filesByPo[p.id].length} PO file{filesByPo[p.id].length > 1 ? 's' : ''}</Tag>
+                            )}
                           </div>
                         </td>
                         <td className={`${TD} min-w-[150px]`}>{p.vendor?.name ?? '—'}</td>
@@ -343,6 +347,14 @@ export function InteriorPurchaseOrdersPanel({ costing }: { costing: any }) {
                                   <p className="mt-1 text-[11px] text-gray-500">
                                     {p.createdBy?.name ? `Created by ${p.createdBy.name}` : ''}{p.approvedBy?.name ? ` · approved by ${p.approvedBy.name} ${fmtDay(p.approvedAt)}` : ''}
                                   </p>
+                                )}
+                                {/* Files on the order itself — quote, signed PO (client, 16 Dec 2026).
+                                    interior:finance only, like the bills' invoices. */}
+                                {seeMoney && (
+                                  <div className="mt-3">
+                                    <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">PO files</h4>
+                                    <PoFiles interiorProjectId={costing.id} po={p} files={filesByPo[p.id] ?? []} canAttach={!!can.addBill && p.status !== 'VOID'} />
+                                  </div>
                                 )}
                               </div>
                               {seeMoney && (
@@ -597,16 +609,37 @@ function useBillFiles(interiorProjectId: string) {
   }, [data]);
 }
 
-function useAttachInvoice(interiorProjectId: string) {
+/**
+ * Files on a purchase order itself — the supplier's quote, the signed PO (client meeting,
+ * 16 Dec 2026). Category PURCHASE_ORDER with `interiorPurchaseOrderId`; same API rules and
+ * the same interior:finance gate as invoices. Invoices still go on the PO's bills.
+ */
+function usePoFiles(interiorProjectId: string) {
+  const { data } = useInteriorDocuments(interiorProjectId);
+  return useMemo(() => {
+    const byPo: Record<string, any[]> = {};
+    for (const d of Array.isArray(data) ? data : []) {
+      if (d.category === 'PURCHASE_ORDER' && d.interiorPurchaseOrderId) (byPo[d.interiorPurchaseOrderId] ??= []).push(d);
+    }
+    return byPo;
+  }, [data]);
+}
+
+/** Upload a file onto a bill (its invoice) or onto a purchase order (quote, signed PO). */
+function useAttachFile(interiorProjectId: string, field: 'interiorInvoiceId' | 'interiorPurchaseOrderId') {
   const upload = useUploadDocument();
-  return (billId: string, file: File) => {
+  return (id: string, file: File) => {
     const fd = new FormData();
     fd.append('file', file);
-    fd.append('interiorInvoiceId', billId);
-    // Sent so the API can refuse a bill from another fit-out; it derives this anyway.
+    fd.append(field, id);
+    // Sent so the API can refuse a bill or PO from another fit-out; it derives this anyway.
     fd.append('interiorProjectId', interiorProjectId);
     return upload.mutateAsync(fd);
   };
+}
+
+function useAttachInvoice(interiorProjectId: string) {
+  return useAttachFile(interiorProjectId, 'interiorInvoiceId');
 }
 
 /** A bill's invoice files as links, plus an attach control for people who can add bills. */
@@ -614,6 +647,34 @@ function BillFiles({ interiorProjectId, billId, files, canAttach }: {
   interiorProjectId: string; billId: string; files: any[]; canAttach: boolean;
 }) {
   const attach = useAttachInvoice(interiorProjectId);
+  return (
+    <AttachedFiles
+      files={files} canAttach={canAttach} onFile={(f) => attach(billId, f)}
+      attachLabel="Attach invoice" inputLabel={`Invoice file for bill ${billId}`}
+      doneText="Invoice attached" failText="Could not attach the invoice"
+    />
+  );
+}
+
+/** A purchase order's own files (quote, signed PO). */
+function PoFiles({ interiorProjectId, po, files, canAttach }: {
+  interiorProjectId: string; po: { id: string; number: string }; files: any[]; canAttach: boolean;
+}) {
+  const attach = useAttachFile(interiorProjectId, 'interiorPurchaseOrderId');
+  return (
+    <AttachedFiles
+      files={files} canAttach={canAttach} onFile={(f) => attach(po.id, f)}
+      attachLabel="Attach file" inputLabel={`File for ${po.number}`}
+      doneText={`File attached to ${po.number}`} failText="Could not attach the file"
+    />
+  );
+}
+
+/** Attached files as links, plus an attach control for people allowed to add. */
+function AttachedFiles({ files, canAttach, onFile, attachLabel, inputLabel, doneText, failText }: {
+  files: any[]; canAttach: boolean; onFile: (file: File) => Promise<unknown>;
+  attachLabel: string; inputLabel: string; doneText: string; failText: string;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -623,10 +684,10 @@ function BillFiles({ interiorProjectId, billId, files, canAttach }: {
     if (!file) return;
     setBusy(true);
     try {
-      await attach(billId, file);
-      addToast({ title: 'Invoice attached', color: 'success' });
+      await onFile(file);
+      addToast({ title: doneText, color: 'success' });
     } catch (err) {
-      addToast({ title: errMsg(err, 'Could not attach the invoice'), color: 'danger' });
+      addToast({ title: errMsg(err, failText), color: 'danger' });
     } finally {
       setBusy(false);
     }
@@ -644,13 +705,13 @@ function BillFiles({ interiorProjectId, billId, files, canAttach }: {
       ))}
       {canAttach && (
         <>
-          <input ref={input} type="file" accept={INVOICE_ACCEPT} className="hidden" onChange={onPick} aria-label={`Invoice file for bill ${billId}`} />
+          <input ref={input} type="file" accept={INVOICE_ACCEPT} className="hidden" onChange={onPick} aria-label={inputLabel} />
           <Button
             size="sm" variant="light" className="h-6 min-w-0 px-1.5 text-[11px]"
             startContent={busy ? undefined : <FiUpload className="h-3 w-3" />} isLoading={busy}
             onPress={() => input.current?.click()}
           >
-            {files.length ? 'Add file' : 'Attach invoice'}
+            {files.length ? 'Add file' : attachLabel}
           </Button>
         </>
       )}

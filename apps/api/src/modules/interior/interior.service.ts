@@ -218,7 +218,7 @@ export class InteriorService {
       scopeItems: project.scopeItems.map((s) => ({ ...s, unitPrice: null, total: null })),
       invoices: [],
       // A bill's invoice file carries the same figures as the bill.
-      documents: project.documents?.filter((d) => d.category !== 'INVOICE'),
+      documents: project.documents?.filter((d) => d.category !== 'INVOICE' && d.category !== 'PURCHASE_ORDER'),
     };
   }
 

@@ -2614,38 +2614,46 @@ enum DocCategory {
   // A supplier's invoice file. Always attached to a fit-out bill (Document.interiorInvoiceId),
   // and only visible to people who can see that bill's amount (interior:finance).
   INVOICE
+  // A file on a fit-out purchase order itself — the supplier's quote, the signed PO
+  // (client, 16 Dec 2026). Always attached to a PO (Document.interiorPurchaseOrderId) and,
+  // like INVOICE, only visible to interior:finance: a quote carries the prices.
+  PURCHASE_ORDER
 }
 
 model Document {
-  id                String                  @id @default(cuid())
-  projectId         String?
-  project           Project?                @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  buildingId        String?
-  building          Building?               @relation(fields: [buildingId], references: [id], onDelete: Cascade)
-  unitId            String?
-  unit              Unit?                   @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  saleId            String?
-  sale              Sale?                   @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  leadId            String?
-  lead              Lead?                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  id                      String                  @id @default(cuid())
+  projectId               String?
+  project                 Project?                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  buildingId              String?
+  building                Building?               @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unitId                  String?
+  unit                    Unit?                   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  saleId                  String?
+  sale                    Sale?                   @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  leadId                  String?
+  lead                    Lead?                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
   // Interior fit-out attachment (city-approval doc, handover certificate, etc.)
-  interiorProjectId String?
-  interiorProject   InteriorProject?        @relation(fields: [interiorProjectId], references: [id], onDelete: Cascade)
+  interiorProjectId       String?
+  interiorProject         InteriorProject?        @relation(fields: [interiorProjectId], references: [id], onDelete: Cascade)
   // The fit-out bill this file is the invoice for (2026-11-11). The bill already belongs to a
   // purchase order, so this is how an invoice is "uploaded to the PO". Voiding the bill
   // soft-deletes its files first; SetNull is only the safety net for a hard delete.
-  interiorInvoiceId String?
-  interiorInvoice   InteriorInvoice?        @relation(fields: [interiorInvoiceId], references: [id], onDelete: SetNull)
+  interiorInvoiceId       String?
+  interiorInvoice         InteriorInvoice?        @relation(fields: [interiorInvoiceId], references: [id], onDelete: SetNull)
+  // The fit-out purchase order this file belongs to (quote, signed PO — 16 Dec 2026).
+  // Invoices stay on the bill above; this is for files about the order itself.
+  interiorPurchaseOrderId String?
+  interiorPurchaseOrder   InteriorPurchaseOrder?  @relation(fields: [interiorPurchaseOrderId], references: [id], onDelete: SetNull)
   // Current-version metadata. On replace, the prior values are copied into a DocumentVersion row.
-  fileName          String
-  fileUrl           String
-  storagePath       String?
-  fileSize          Int?
-  mimeType          String?
+  fileName                String
+  fileUrl                 String
+  storagePath             String?
+  fileSize                Int?
+  mimeType                String?
   // First-class link target so Sales can paste a DocuSign / Drive URL instead of uploading.
   // Either fileUrl OR externalUrl will be populated (storagePath null when external).
-  externalUrl       String?
-  category          DocCategory             @default(GENERAL)
+  externalUrl             String?
+  category                DocCategory             @default(GENERAL)
   // D2 — validity end date. Permits, NOCs and possession certificates LAPSE, and nothing
   // in the system tracked that before this; a permit could expire mid-build and the first
   // anyone knew was an inspector on site.
@@ -2655,17 +2663,17 @@ model Document {
   // legitimately has no KNOWN expiry. Hard-requiring it for PERMIT/NOC/POSSESSION_CERTIFICATE
   // would block the upload entirely, so the categories that ought to carry one are merely
   // FLAGGED on read (`expiryExpected`) rather than refused on write.
-  expiresAt         DateTime?
+  expiresAt               DateTime?
   // Phase 2 portal flag. Default false — promotion is always an explicit internal action.
-  isClientVisible   Boolean                 @default(false)
-  versionNumber     Int                     @default(1)
-  uploadedById      String
-  uploadedBy        User                    @relation("DocumentUploader", fields: [uploadedById], references: [id])
-  versions          DocumentVersion[]
-  leaseAssignments  LeaseTenantAssignment[]
-  createdAt         DateTime                @default(now())
-  updatedAt         DateTime                @updatedAt
-  deletedAt         DateTime?
+  isClientVisible         Boolean                 @default(false)
+  versionNumber           Int                     @default(1)
+  uploadedById            String
+  uploadedBy              User                    @relation("DocumentUploader", fields: [uploadedById], references: [id])
+  versions                DocumentVersion[]
+  leaseAssignments        LeaseTenantAssignment[]
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  deletedAt               DateTime?
 
   @@index([projectId])
   @@index([buildingId])
@@ -2674,6 +2682,7 @@ model Document {
   @@index([leadId])
   @@index([interiorProjectId])
   @@index([interiorInvoiceId])
+  @@index([interiorPurchaseOrderId])
   @@index([category, deletedAt])
   @@index([isClientVisible, deletedAt])
   @@index([deletedAt])
@@ -3665,6 +3674,8 @@ model InteriorPurchaseOrder {
   updatedAt           DateTime                    @updatedAt
   lines               InteriorPurchaseOrderLine[]
   invoices            InteriorInvoice[]
+  // Files on the order itself (quote, signed PO). See Document.interiorPurchaseOrderId.
+  documents           Document[]
 
   @@unique([interiorProjectId, number])
   @@index([vendorId])

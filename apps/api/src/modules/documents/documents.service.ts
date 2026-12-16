@@ -45,8 +45,16 @@ export const canSeeInvoices = (viewerPermissions?: string[]) =>
   !viewerPermissions || viewerPermissions.includes(INVOICE_VIEW_PERMISSION);
 
 /** Spread into a document `where` to drop invoices for a viewer who cannot see bills. */
+/**
+ * Categories that show purchasing money and so follow the bill's gate: a supplier's invoice,
+ * and a file on the purchase order itself (quote, signed PO — client, 16 Dec 2026).
+ */
+export const FINANCE_ONLY_CATEGORIES: DocCategory[] = [DocCategory.INVOICE, DocCategory.PURCHASE_ORDER];
+export const isFinanceOnlyCategory = (category: string | null | undefined) =>
+  !!category && (FINANCE_ONLY_CATEGORIES as string[]).includes(category);
+
 export const invoiceVisibility = (viewerPermissions?: string[]) =>
-  canSeeInvoices(viewerPermissions) ? {} : { category: { not: DocCategory.INVOICE } };
+  canSeeInvoices(viewerPermissions) ? {} : { category: { notIn: FINANCE_ONLY_CATEGORIES } };
 
 @Injectable()
 export class DocumentsService {
@@ -140,7 +148,7 @@ export class DocumentsService {
     const doc = await this.prisma.document.findFirst({ where: { id, ...DocumentsService.LIVE } });
     // An invoice the caller may not see reads as missing, not forbidden: a 403 would confirm
     // the id is a real invoice.
-    if (!doc || (doc.category === DocCategory.INVOICE && !canSeeInvoices(viewerPermissions))) {
+    if (!doc || (isFinanceOnlyCategory(doc.category) && !canSeeInvoices(viewerPermissions))) {
       throw new NotFoundException('Document not found');
     }
     return doc;
@@ -225,6 +233,8 @@ export class DocumentsService {
       interiorProjectId?: string;
       /** The fit-out bill this file is the invoice for. See the invoice block below. */
       interiorInvoiceId?: string;
+      /** The fit-out purchase order this file is about (quote, signed PO). Same gate. */
+      interiorPurchaseOrderId?: string;
       category?: string;
       displayName?: string;
       /** D2 — ISO 8601 validity end. Omitted / empty means "no expiry", which is silent. */
@@ -257,6 +267,10 @@ export class DocumentsService {
      * All of this runs before the storage upload, so a refused invoice leaves nothing behind.
      */
     const isInvoice = !!metadata.interiorInvoiceId;
+    const isPoFile = !!metadata.interiorPurchaseOrderId;
+    if (isInvoice && isPoFile) {
+      throw new BadRequestException('Attach a file to a bill or to a purchase order, not both');
+    }
     if (isInvoice) {
       if (!canSeeInvoices(uploaderPermissions)) {
         throw new ForbiddenException('Only people who can see bills can attach an invoice');
@@ -274,10 +288,35 @@ export class DocumentsService {
       }
       interiorProjectId = bill.interiorProjectId;
       category = DocCategory.INVOICE;
+    } else if (isPoFile) {
+      /**
+       * A file on the purchase order itself — the supplier's quote, the signed PO (client,
+       * 16 Dec 2026: "I want to attach a document" to the PO). Same rules as an invoice: the
+       * fit-out comes from the PO, the category is forced, and it needs interior:finance
+       * because a quote carries the prices. Invoices still go on the PO's bills.
+       */
+      if (!canSeeInvoices(uploaderPermissions)) {
+        throw new ForbiddenException('Only people who can see purchase orders can attach a file to one');
+      }
+      if (metadata.unitId || metadata.buildingId || metadata.saleId || metadata.leadId) {
+        throw new BadRequestException('A purchase-order file is attached to the PO only — do not send a unit, building, sale or lead');
+      }
+      const po = await this.prisma.interiorPurchaseOrder.findUnique({
+        where: { id: metadata.interiorPurchaseOrderId },
+        select: { interiorProjectId: true },
+      });
+      if (!po) throw new NotFoundException('Purchase order not found');
+      if (interiorProjectId && interiorProjectId !== po.interiorProjectId) {
+        throw new BadRequestException('That purchase order belongs to a different fit-out');
+      }
+      interiorProjectId = po.interiorProjectId;
+      category = DocCategory.PURCHASE_ORDER;
     } else if (category === DocCategory.INVOICE) {
       throw new BadRequestException(
         'An invoice is attached to a bill — add it from the bill on the Purchase orders or Bills tab',
       );
+    } else if (category === DocCategory.PURCHASE_ORDER) {
+      throw new BadRequestException('A purchase-order file is attached to a PO — add it from the Purchase orders tab');
     }
 
     /**
@@ -319,8 +358,8 @@ export class DocumentsService {
         },
       });
       if (!ip) throw new NotFoundException('Interior project not found');
-      // An invoice stays off the unit and building — see the invoice block above.
-      if (!isInvoice) {
+      // An invoice or PO file stays off the unit and building — see the blocks above.
+      if (!isInvoice && !isPoFile) {
         unitId = ip.unitId ?? unitId;
         // A fit-out anchored to the BUILDING has no unit to inherit, so without this its
         // paperwork carried no anchor below the project and the building's own Documents
@@ -438,6 +477,7 @@ export class DocumentsService {
         leadId: metadata.leadId || null,
         interiorProjectId: interiorProjectId || null,
         interiorInvoiceId: metadata.interiorInvoiceId || null,
+        interiorPurchaseOrderId: metadata.interiorPurchaseOrderId || null,
         fileName,
         fileUrl: publicUrl,
         fileSize: file.size,
