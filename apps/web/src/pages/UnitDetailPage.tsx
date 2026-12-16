@@ -27,6 +27,7 @@ import { StatusBadge, LoadingState, ErrorState, PermissionGate, AddButton } from
 import { TimeOnMarketBar } from '../components/TimeOnMarketBar';
 import { UnitTimeline } from '../components/UnitTimeline';
 import { InteriorPanel } from '../components/InteriorPanel';
+import { UnitFinancingPanel } from '../components/UnitFinancingPanel';
 import { SoldUnitPanel } from '../components/SoldUnitPanel';
 import { DealStages } from '../components/DealStages';
 import { EditSaleDetailsModal } from '../components/EditSaleDetailsModal';
@@ -976,6 +977,9 @@ export default function UnitDetailPage() {
   const canEditSale = hasPermission('sales:edit');
   const canEditLease = hasPermission('lease:edit');
   const canViewLeases = hasPermission('lease:view');
+  // Unit loans (Phase 4): add one straight from the unit page.
+  const canAddUnitLoan = hasPermission('loan:edit');
+  const [addingUnitLoan, setAddingUnitLoan] = useState(false);
   // Recording rent is `rent:collect`, not `lease:edit` — an AR/AP clerk banks a
   // cheque without being able to rewrite the lease terms behind it.
   const canCollectRent = hasPermission('rent:collect');
@@ -1537,7 +1541,10 @@ export default function UnitDetailPage() {
         onAdd: () => openAddLease(u.status === 'LEASE_PENDING' ? 'DRAFT' : 'ACTIVE'),
       } : {}),
     }] : []),
-    ...(canViewBudget && !unitBudgetRecorded && !unitLoansRecorded ? [{ label: 'Financing' }] : []),
+    ...(canViewBudget && !unitBudgetRecorded && !unitLoansRecorded && !addingUnitLoan ? [{
+      label: 'Financing',
+      ...(canAddUnitLoan ? { addLabel: 'Add loan', onAdd: () => setAddingUnitLoan(true) } : {}),
+    }] : []),
     ...(!u.notes && !editingNotes && canEditUnit ? [{
       label: 'Notes', addLabel: 'Add note',
       onAdd: () => { setNotesDraft(''); setEditingNotes(true); },
@@ -2446,24 +2453,28 @@ export default function UnitDetailPage() {
                         const actualTotal = Number((budgetSummary as any)?.actualTotal ?? 0);
                         const variance = Number((budgetSummary as any)?.variance ?? 0);
                         const hasBudget = canViewBudget && (budgetTotal !== 0 || committedTotal !== 0 || actualTotal !== 0);
-                        const hasLoans = u.loans?.length > 0;
+                        // A loan being added from the "Not recorded yet" strip opens this card
+                        // with the new-loan form, before the unit has any loan.
+                        const hasLoans = u.loans?.length > 0 || addingUnitLoan;
                         // Nothing to show is said once, in the "Not recorded yet" strip below.
                         if (!hasLoans && !hasBudget) return null;
                         return (
                           <Section
                             icon={<FiDollarSign className="w-4 h-4" />}
-                            title="Financing" subtitle="Linked loans & budget"
+                            title="Financing" subtitle="Loans, draws & budget"
                           >
                             {hasLoans && (
                               <div className={`space-y-4 ${hasBudget ? 'mb-4 pb-4 border-b border-gray-100' : ''}`}>
-                                {u.loans.map((loan: any) => (
-                                  <dl key={loan.id} className="text-sm divide-y divide-gray-100 rounded-xl border border-gray-100 px-3">
-                                    <Row label="Lender"><span className="font-medium text-gray-900">{loan.lender || '\u2014'}</span></Row>
-                                    <Row label="Type"><span className="text-gray-700">{loan.loanType?.replace(/_/g, ' ') || '\u2014'}</span></Row>
-                                    <Row label="Monthly Payment"><span className="text-gray-700 tabular-nums">{loan.monthlyPayment ? fmt(loan.monthlyPayment) : '\u2014'}</span></Row>
-                                    <Row label="Principal"><span className="text-gray-700 tabular-nums">{loan.principalAmt ? fmt(loan.principalAmt) : '\u2014'}</span></Row>
-                                  </dl>
-                                ))}
+                                <UnitFinancingPanel
+                                  unitId={unitId!}
+                                  unitNumber={u.unitNumber}
+                                  buildingId={u.building?.id}
+                                  projectId={u.building?.project?.id}
+                                  projectName={u.building?.project?.name}
+                                  loans={u.loans ?? []}
+                                  startWithAddLoan={addingUnitLoan}
+                                  onAddLoanClosed={() => setAddingUnitLoan(false)}
+                                />
                               </div>
                             )}
                             {hasBudget && (

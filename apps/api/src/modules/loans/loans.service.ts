@@ -81,6 +81,12 @@ export class LoansService {
   }
 
   async create(data: Prisma.LoanUncheckedCreateInput) {
+    // A unit loan carries its building too: fill it in from the unit, and refuse a unit
+    // that is not in the building the form chose.
+    if (data.unitId) {
+      const buildingId = await this.unitBuildingId(data.unitId as string, data.buildingId as string | undefined);
+      data.buildingId = buildingId;
+    }
     // Sprint 1: loans must reference at least one of (projectId, buildingId).
     // Setting both is allowed (a per-building loan that still rolls up to the project),
     // but at least one must be present to anchor the loan in the portfolio hierarchy.
@@ -125,11 +131,18 @@ export class LoansService {
       if (!data.projectId) data.projectId = b.projectId;
     }
     if (data.unitId) {
-      const u = await this.prisma.unit.findUnique({
-        where: { id: data.unitId as string },
-        select: { buildingId: true },
-      });
-      if (!u) throw new NotFoundException('Unit not found');
+      // The building the loan will sit on after this edit: the one being set, or the one
+      // it already has. Editing used to let a loan point at a unit in another building.
+      const targetBuilding =
+        data.buildingId !== undefined ? (data.buildingId as string | null) : (existing as any).buildingId;
+      data.buildingId = await this.unitBuildingId(data.unitId as string, targetBuilding ?? undefined);
+      if (!data.projectId) {
+        const b = await this.prisma.building.findUnique({
+          where: { id: data.buildingId as string },
+          select: { projectId: true },
+        });
+        if (b) data.projectId = b.projectId;
+      }
     }
     if (typeof data.maturityDate === 'string') {
       data.maturityDate = new Date(data.maturityDate);
@@ -153,6 +166,19 @@ export class LoansService {
       (data as any).encryptedFields = encrypted.encryptedFields;
     }
     return this.prisma.loan.update({ where: { id }, data });
+  }
+
+  /** The unit's building, checked against the building the loan names (if any). */
+  private async unitBuildingId(unitId: string, buildingId?: string): Promise<string> {
+    const u = await this.prisma.unit.findUnique({
+      where: { id: unitId },
+      select: { buildingId: true, deletedAt: true },
+    });
+    if (!u || u.deletedAt) throw new NotFoundException('Unit not found');
+    if (buildingId && buildingId !== u.buildingId) {
+      throw new BadRequestException('That unit is not in the chosen building');
+    }
+    return u.buildingId;
   }
 
   async getMonthlyPayments(projectId: ProjectIdFilter) {

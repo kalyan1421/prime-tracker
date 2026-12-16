@@ -414,3 +414,53 @@ describe('UnitsService.update — unit:editBuild field allowlist', () => {
     ).resolves.toBeDefined();
   });
 });
+
+/**
+ * Unit Financing panel (Phase 4, client meeting 16 Dec 2026): a unit's loans come back with
+ * drawn / left to draw worked out from their funded draws, and the draws are listed as the
+ * loan's transaction log — but only for someone who may see draws.
+ */
+describe('UnitsService.findById — unit loan figures', () => {
+  const loan = {
+    id: 'l1', loanType: 'CONSTRUCTION', principalAmt: 654200, currentBalance: null,
+    drawRequests: [
+      { id: 'd1', drawNumber: 1, status: 'FUNDED', amount: 200000, approvedAmount: 200000 },
+      { id: 'd2', drawNumber: 2, status: 'FUNDED', amount: 344252.12, approvedAmount: null },
+      { id: 'd3', drawNumber: 3, status: 'SUBMITTED', amount: 50000, approvedAmount: null },
+    ],
+  };
+  const unitRow = {
+    id: 'u805', deletedAt: null, building: { deletedAt: null, project: { deletedAt: null } },
+    leases: [], sales: [], loans: [loan],
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPrisma.unit.findUnique.mockResolvedValue(unitRow);
+  });
+
+  it('adds drawn, left to draw and owed from FUNDED draws only', async () => {
+    const u: any = await makeService().findById('u805', ['loan:view', 'draw:view']);
+    expect(u.loans[0]).toMatchObject({ drawnAmount: 544252.12, leftToDraw: 109947.88, owedAmount: 544252.12 });
+    expect(u.loans[0].drawRequests).toHaveLength(3);
+  });
+
+  it('keeps the figures but hides the draw rows without draw:view', async () => {
+    const u: any = await makeService().findById('u805', ['financial:view']);
+    expect(u.loans[0].drawnAmount).toBe(544252.12);
+    expect(u.loans[0].drawRequests).toEqual([]);
+  });
+
+  it('returns no loans without loan or financial permission', async () => {
+    const u: any = await makeService().findById('u805', ['unit:view', 'draw:view']);
+    expect(u.loans).toEqual([]);
+  });
+
+  it('selects the draws (minus cancelled) in draw order', async () => {
+    await makeService().findById('u805', ['loan:view']);
+    const sel = mockPrisma.unit.findUnique.mock.calls[0][0].include.loans.select;
+    expect(sel.drawRequests.where).toEqual({ status: { notIn: ['CANCELLED'] } });
+    expect(sel.drawRequests.orderBy).toEqual({ drawNumber: 'asc' });
+    expect(sel.encryptedFields).toBe(true);
+  });
+});
