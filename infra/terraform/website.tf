@@ -14,6 +14,12 @@
 #                           domain's zone is NOT in this account today (checked 23 Oct
 #                           2026); enable_dns creates a new one, and nothing changes for
 #                           visitors until the registrar's nameservers point at it.
+#   + website_certificate_arn   the path actually taken (18 Dec 2026): the domain and its
+#                           zone stay in the other AWS account (349691992153). An ACM
+#                           cert requested by hand in this account, validated by a CNAME
+#                           added in that zone, puts apex and www on the distribution;
+#                           the apex/www alias records are then edited by hand in that
+#                           zone. No zone is created here, so enable_dns stays false.
 #
 # Cache-Control is set per object at upload (see the website repo's
 # docs/tracker-sync-and-aws-plan.md), mirroring firebase.json: HTML revalidates every
@@ -32,10 +38,23 @@ variable "enable_website" {
   default     = false
 }
 
+variable "website_certificate_arn" {
+  description = <<-EOT
+    ACM certificate (us-east-1) for the apex and *.domain, made outside Terraform because
+    the domain's DNS zone lives in another AWS account. When set, the website's
+    distribution answers on the apex and www without enable_dns. Empty = not on the domain
+    (unless enable_dns, which uses the cert in acm.tf instead).
+  EOT
+  type        = string
+  default     = ""
+}
+
 locals {
   website_bucket_name = "${var.project}-website-${local.account_id}"
-  # Only with the zone and the wildcard cert can the distribution answer on the domain.
-  website_on_domain = var.enable_website && var.enable_dns
+  # Only with a certificate for the domain can the distribution answer on it: the one
+  # acm.tf makes with enable_dns, or one made by hand (website_certificate_arn).
+  website_on_domain = var.enable_website && (var.enable_dns || var.website_certificate_arn != "")
+  website_cert_arn  = var.enable_dns ? one(aws_acm_certificate_validation.main[*].certificate_arn) : var.website_certificate_arn
   # AWS-managed SecurityHeadersPolicy: HSTS, nosniff, frame-options, referrer-policy.
   cf_security_headers = "67f7725c-6f97-4210-82d7-5512b31e9d03"
   # AWS-managed CachingDisabled and AllViewerExceptHostHeader, for the API.
@@ -219,7 +238,8 @@ locals {
   # either script changes its hash; scripts/deploy-web-aws.sh refuses to upload a build whose
   # hashes are missing here.
   website_inline_script_hashes = [
-    "'sha256-MWOenPb/0DJ7K6cRoF3wv9jbY4E3DDKYpTbC86DJapI='", # content prefetch + hero preload
+    "'sha256-YIBcEM0kDZDJsxqS8urL+aPPdGpWyqWnfyYNYKO3kI8='", # content prefetch + hero preload (built for theprimedeveloper.com)
+    "'sha256-MWOenPb/0DJ7K6cRoF3wv9jbY4E3DDKYpTbC86DJapI='", # the same, built for the CloudFront host (before 18 Dec 2026); drop once no build uses it
     "'sha256-uAzqyD1wWKUpp5mDstOH3HMDtTK+v/nBvnZ9EOL2fvo='", # theme before first paint
   ]
 
@@ -405,7 +425,7 @@ resource "aws_cloudfront_distribution" "website" {
   # which AWS only offers with the TLSv1 floor.
   viewer_certificate {
     cloudfront_default_certificate = !local.website_on_domain
-    acm_certificate_arn            = local.website_on_domain ? one(aws_acm_certificate_validation.main[*].certificate_arn) : null
+    acm_certificate_arn            = local.website_on_domain ? local.website_cert_arn : null
     ssl_support_method             = local.website_on_domain ? "sni-only" : null
     minimum_protocol_version       = local.website_on_domain ? "TLSv1.2_2021" : "TLSv1"
   }
@@ -437,7 +457,8 @@ resource "aws_s3_bucket_policy" "website" {
 # Apex and www, IPv4 and IPv6 — the distribution has IPv6 on, and an A record alone
 # would leave IPv6-only clients resolving nothing.
 resource "aws_route53_record" "website" {
-  for_each = local.website_on_domain ? {
+  # Only when the zone is in this account (enable_dns); otherwise these are hand-made.
+  for_each = local.website_on_domain && var.enable_dns ? {
     apex_a    = { name = var.domain_name, type = "A" }
     apex_aaaa = { name = var.domain_name, type = "AAAA" }
     www_a     = { name = "www.${var.domain_name}", type = "A" }
