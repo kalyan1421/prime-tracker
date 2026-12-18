@@ -51,7 +51,7 @@ test('missing or junk parameters redirect to the defaults', () => {
 })
 
 test('another bucket or a path that climbs out is a 404, never an origin request', () => {
-  for (const uri of ['/api/img/models/a.glb', '/api/img/images/../secret', '/api/img/images//a.jpg', '/api/img/images/', '/api/img/images']) {
+  for (const uri of ['/api/img/constructor/a.jpg', '/api/img/__proto__/a.jpg', '/api/img/toString/a.jpg', '/api/img/models/a.glb', '/api/img/images/../secret', '/api/img/images//a.jpg', '/api/img/images/', '/api/img/images']) {
     const out = handler(req(uri, { width: '1200', quality: '75' }))
     assert.equal(out.statusCode, 404, uri)
   }

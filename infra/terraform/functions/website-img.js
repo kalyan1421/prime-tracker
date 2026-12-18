@@ -17,7 +17,9 @@ var WIDTHS = [160, 200, 240, 300, 360, 400, 450, 480, 600, 640, 700, 900, 960, 1
 var QUALITIES = [60, 75, 90];
 var DEFAULT_WIDTH = 1920;
 var DEFAULT_QUALITY = 75;
-var BUCKETS = { images: true };
+// An array, not an object: a lookup on an object also finds inherited names
+// (constructor, toString, __proto__) and would let them through.
+var BUCKETS = ['images'];
 
 function param(qs, name) {
   var p = qs && qs[name];
@@ -48,7 +50,7 @@ function notFound() {
 function handler(event) {
   var request = event.request;
   var m = /^\/api\/img\/([^/]+)\/(.+)$/.exec(request.uri);
-  if (!m || !BUCKETS[m[1]]) return notFound();
+  if (!m || BUCKETS.indexOf(m[1]) === -1) return notFound();
   var parts = m[2].split('/');
   for (var i = 0; i < parts.length; i++) if (parts[i] === '' || parts[i] === '..') return notFound();
 
