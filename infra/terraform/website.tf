@@ -346,6 +346,17 @@ resource "aws_cloudfront_distribution" "website" {
     domain_name              = aws_s3_bucket.website[0].bucket_regional_domain_name
     origin_id                = "website-s3"
     origin_access_control_id = aws_cloudfront_origin_access_control.website[0].id
+
+    # Origin Shield: every edge fetches through one regional cache in front of the
+    # origin, so an object is fetched (or, for /api/img, resized) once for all of
+    # them instead of once per edge. Most visitors are in Texas, spread over the
+    # Dallas, Houston and other US edges; without this each of those edges paid a
+    # cold resize on the t3.micro for every image (5-20 s per image under load,
+    # measured 18 Dec 2026). us-east-1: the region the bucket and the host are in.
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
   }
 
   # /api/... -> https://<nip.io>/website-api/api/... -> nginx -> 127.0.0.1:3002.
@@ -353,6 +364,10 @@ resource "aws_cloudfront_distribution" "website" {
     domain_name = local.website_api_origin
     origin_id   = "website-api"
     origin_path = "/website-api"
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
     custom_header {
       name  = "X-Origin-Verify"
       value = data.aws_ssm_parameter.website_origin_secret[0].value
