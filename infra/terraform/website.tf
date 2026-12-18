@@ -198,6 +198,17 @@ resource "aws_cloudfront_key_value_store" "website_routes" {
 # lookup that fails — still gets /index.html, so no route can break because of the
 # store. S3 is never asked for a file the store does not name: with OAC and no
 # ListBucket, a missing key would be a 403, not a fallback.
+# /api/img/* -> the pre-made variant in S3, or a redirect to a canonical size. The
+# code and its tests are in functions/ (node --test infra/terraform/functions/website-img.test.mjs).
+resource "aws_cloudfront_function" "website_img" {
+  count   = var.enable_website ? 1 : 0
+  name    = "${local.name}-website-img"
+  runtime = "cloudfront-js-2.0"
+  comment = "Resized images to their stored variant, off-ladder sizes redirected"
+  publish = true
+  code    = file("${path.module}/functions/website-img.js")
+}
+
 resource "aws_cloudfront_function" "website_spa" {
   count                        = var.enable_website ? 1 : 0
   name                         = "${local.name}-website-spa"
@@ -346,6 +357,17 @@ resource "aws_cloudfront_distribution" "website" {
     domain_name              = aws_s3_bucket.website[0].bucket_regional_domain_name
     origin_id                = "website-s3"
     origin_access_control_id = aws_cloudfront_origin_access_control.website[0].id
+
+    # Origin Shield: every edge fetches through one regional cache in front of the
+    # origin, so an object is fetched (or, for /api/img, resized) once for all of
+    # them instead of once per edge. Most visitors are in Texas, spread over the
+    # Dallas, Houston and other US edges; without this each of those edges paid a
+    # cold resize on the t3.micro for every image (5-20 s per image under load,
+    # measured 18 Dec 2026). us-east-1: the region the bucket and the host are in.
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
   }
 
   # /api/... -> https://<nip.io>/website-api/api/... -> nginx -> 127.0.0.1:3002.
@@ -353,6 +375,10 @@ resource "aws_cloudfront_distribution" "website" {
     domain_name = local.website_api_origin
     origin_id   = "website-api"
     origin_path = "/website-api"
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
     custom_header {
       name  = "X-Origin-Verify"
       value = data.aws_ssm_parameter.website_origin_secret[0].value
@@ -367,15 +393,70 @@ resource "aws_cloudfront_distribution" "website" {
     }
   }
 
+  # Resized images (Dec 2026). The website-img function points /api/img/... at
+  # /v/<bucket>/<path>/w<W>-q<Q>.webp. The group reads that from the bucket's
+  # media/ prefix first; a missing file is a 403 there (OAC, no ListBucket), and the
+  # group then asks the resizer's fallback route, /api/img/v/..., which makes the
+  # file, stores it in S3 for next time and serves it. Each size is rendered once,
+  # ever, rather than once per edge on the t3.micro.
+  origin {
+    domain_name              = aws_s3_bucket.website[0].bucket_regional_domain_name
+    origin_id                = "website-img-s3"
+    origin_path              = "/media"
+    origin_access_control_id = aws_cloudfront_origin_access_control.website[0].id
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
+  }
+
+  origin {
+    domain_name = local.website_api_origin
+    origin_id   = "website-img-api"
+    origin_path = "/website-api/api/img"
+    origin_shield {
+      enabled              = true
+      origin_shield_region = "us-east-1"
+    }
+    custom_header {
+      name  = "X-Origin-Verify"
+      value = data.aws_ssm_parameter.website_origin_secret[0].value
+    }
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+      origin_read_timeout    = 60
+    }
+  }
+
+  origin_group {
+    origin_id = "website-img"
+    failover_criteria {
+      status_codes = [403, 404, 500, 502, 503, 504]
+    }
+    member {
+      origin_id = "website-img-s3"
+    }
+    member {
+      origin_id = "website-img-api"
+    }
+  }
+
   ordered_cache_behavior {
     path_pattern               = "/api/img/*"
-    target_origin_id           = "website-api"
+    target_origin_id           = "website-img"
     viewer_protocol_policy     = "redirect-to-https"
     allowed_methods            = ["GET", "HEAD"]
     cached_methods             = ["GET", "HEAD"]
     cache_policy_id            = aws_cloudfront_cache_policy.website_images[0].id
     response_headers_policy_id = local.cf_security_headers
     compress                   = false # already WebP
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.website_img[0].arn
+    }
   }
 
   # Everything else under /api: never cached here (admin responses are per-user, and
