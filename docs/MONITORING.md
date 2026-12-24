@@ -37,13 +37,13 @@ holds it there.
 | **1. Endpoint** | `prime-tracker-api-DOWN` | `/api/health/ready` stops answering `"status":"ok"` over HTTPS | **Detects.** The only one that sees what a user sees. |
 | **2. Host** | `auto-recover` | AWS host fault (auto-recovers, and now notifies) | Explains |
 | | `instance-status-failed` | Guest OS unhealthy — panic, full disk, dead network stack | Explains |
-| | `cpu-credits-low` | t3.micro burst credits nearly gone | Predicts |
+| | `host-cpu-high` | > 80% for 15 min | Predicts slow pages |
 | **3. Database** | `rds-storage-low` | < 2 GB free | Predicts a hard stop |
 | | `rds-memory-low` | < 128 MB freeable | Predicts |
 | | `rds-cpu-high` | > 85% for 15 min | Predicts |
 | | `rds-connections-high` | > 40 open (the app pool is capped at 5) | Detects a leak |
 | **4. Box internals** | `host-disk-high` | Root volume > 85% of 20 GB | Predicts the most likely death |
-| | `host-memory-high` | > 90% of 914 MiB | Predicts an OOM kill |
+| | `host-memory-high` | > 90% of 8 GB | Predicts an OOM kill |
 
 Layer 1 is the one that matters. The rest tell you *why* after it fires, or warn you
 before it does.
@@ -58,8 +58,11 @@ exists to catch:
 2. **The body has to be read.** Even with the 503 fix, asserting `"status":"ok"` in the
    body is the check that survives a future handler that degrades instead of failing.
 
-Route 53 does not validate the certificate chain, so the nip.io host's cert being issued
-for another name is not a problem here. Checks come from several AWS regions, so one
+The tracker check asks for `app.theprimedeveloper.com` on the server's own IP address, and
+the website check uses the CloudFront name. Neither proves that DNS or the certificate
+is right (Route 53 does not validate certificates), and neither looks at www. The hourly
+**Live check** workflow in the website repo covers those by opening the real addresses.
+Checks come from several AWS regions, so one
 region's network trouble cannot page anyone by itself.
 
 **Timing.** 30s interval × 3 consecutive failures for the check to flip, then 2 × 60s
@@ -71,8 +74,7 @@ not wake anyone.
 
 EC2 publishes no disk or memory metric; the hypervisor cannot see inside the guest. On a
 box with a **20 GB root volume** (pm2 logs, apt cache, git checkout, Docker) and
-**914 MiB of RAM** (little enough that `nest build` had to be moved onto the CI runner),
-those are the two most likely causes of an outage — and layers 1–3 would only report the
+**8 GB of RAM** shared by two APIs (914 MiB until 24 Dec 2026), those are the two most likely causes of an outage — and layers 1–3 would only report the
 aftermath.
 
 The agent is installed and configured by **SSM Association**, not user-data: user-data
@@ -146,7 +148,7 @@ Docker images. `sudo du -xh / | sort -rh | head -20` finds it.
 **`rds-connections-high`** — not traffic. `DATABASE_URL` pins `connection_limit=5`, so
 40+ open connections means a leak or orphaned processes.
 
-**`cpu-credits-low`** — the API will get *slow* while every other check still reports it
+**`host-cpu-high`** — the API will get *slow* while every other check still reports it
 up. This is the "the site is really slow today" report that otherwise never gets
 diagnosed.
 
@@ -154,10 +156,15 @@ diagnosed.
 
 ## Cost
 
-Around **$3.50/month**: the Route 53 health check is ~$2.50 (AWS-endpoint check at
-$0.50, plus $1 each for HTTPS and string matching) and the agent's custom metrics ~$1.
-Everything else uses metrics AWS already publishes; the first ten alarms and the first
-three dashboards are free.
+The two Route 53 health checks cost about **$4/month**: the first 50 checks of AWS
+endpoints are free, HTTPS and string matching are $1 each per check. Keep them on AWS
+endpoints; for anything else AWS charges double. The agent's custom metrics are ~$1. The
+first ten alarms and three dashboards are free, further alarms $0.10 each.
+
+The bill is watched by the budget `prime-tracker-monthly` (free), which emails when the
+actual or forecast month passes `billing_threshold_usd`. It replaced the alarm
+`prime-tracker-monthly-billing` on 24 Dec 2026: that one never received any data, because
+"Receive billing alerts" was never switched on in the billing console.
 
 Both paid pieces have a toggle — `enable_endpoint_monitor` and `enable_host_metrics`,
 both defaulting **on**. Turning the first off leaves a system that can explain an outage

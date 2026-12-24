@@ -63,12 +63,12 @@ variable "ec2_instance_type" {
 }
 
 variable "alarm_email" {
-  description = "Email for the CloudWatch billing alarm. Confirm the SNS subscription after apply."
+  description = "Email for the monitoring alarms and the monthly budget. Confirm the SNS subscription after apply."
   type        = string
 }
 
 variable "billing_threshold_usd" {
-  description = "Monthly estimated-charges threshold that triggers the billing alarm."
+  description = "Monthly AWS budget in USD. Emails alarm_email when the actual or forecast bill passes it."
   type        = number
   default     = 30
 }
