@@ -106,11 +106,19 @@ export class WebsiteInquiriesService {
   async dismiss(id: string, userId: string) {
     await this.open(id);
     const { count } = await this.prisma.websiteInquiry.updateMany({
-      where: { id, leadId: null, dismissedAt: null },
+      where: this.free(id),
       data: { dismissedAt: new Date(), dismissedById: userId },
     });
     if (!count) throw new ConflictException('Someone else has just dealt with this enquiry');
     return { id };
+  }
+
+  /** Not dealt with, and nobody is making it a lead right now. */
+  private free(id: string): Prisma.WebsiteInquiryWhereInput {
+    return {
+      id, leadId: null, dismissedAt: null,
+      OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(Date.now() - CLAIM_MS) } }],
+    };
   }
 
   private async open(id: string) {
@@ -152,10 +160,7 @@ export class WebsiteInquiriesService {
    */
   private async toLead(inquiry: WebsiteInquiry, projectId: string, userId: string): Promise<string> {
     const { count } = await this.prisma.websiteInquiry.updateMany({
-      where: {
-        id: inquiry.id, leadId: null, dismissedAt: null,
-        OR: [{ claimedAt: null }, { claimedAt: { lt: new Date(Date.now() - CLAIM_MS) } }],
-      },
+      where: this.free(inquiry.id),
       data: { claimedAt: new Date() },
     });
     if (!count) throw new ConflictException('This enquiry is already being added');

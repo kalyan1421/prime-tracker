@@ -70,6 +70,16 @@ describe('website enquiries → leads', () => {
     expect(leads.create).not.toHaveBeenCalled();
   });
 
+  it('does not dismiss an enquiry that is being made a lead', async () => {
+    const { prisma, service } = setup();
+    prisma.websiteInquiry.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.dismiss('q1', 'u')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.websiteInquiry.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'q1', leadId: null, dismissedAt: null,
+      OR: [{ claimedAt: null }, { claimedAt: { lt: expect.any(Date) } }],
+    });
+  });
+
   it('releases the enquiry when the lead fails, so the retry can make it', async () => {
     const { prisma, leads, service } = setup();
     leads.create.mockRejectedValue(new Error('db down'));
