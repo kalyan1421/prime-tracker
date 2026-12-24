@@ -30,14 +30,16 @@ function makeService() {
   return { service, prisma, gateway, mailer };
 }
 
-const sendOverdue = (service: NotificationsService, userIds: string[]) =>
-  service.send({
+const sendOverdue = async (service: NotificationsService, userIds: string[]) => {
+  await service.send({
     userIds,
     type: NotificationType.RENT_OVERDUE, // RECURRING and ACTION tier → emails by default
     title: 'Rent overdue (30d)',
     body: 'B',
     dedupeKey: 'rentInvoice:inv-1',
   });
+  await (service as any).mailQueue; // emails leave after send() returns
+};
 
 describe('NotificationsService — losing the dedupe race', () => {
   it('normal path: one createMany, everyone pushed and emailed', async () => {

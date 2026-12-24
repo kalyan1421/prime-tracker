@@ -49,7 +49,7 @@ fi
 # Google SSO went live. Comma-separated; auth.service splits and trims.
 GOOGLE_ALLOWED_DOMAIN="${GOOGLE_ALLOWED_DOMAIN:-theprimedeveloper.com,primedevelopers.com}"
 MAIL_DRIVER="${MAIL_DRIVER:-ses}"
-SMTP_FROM="${SMTP_FROM:-Prime Tracker <kalyan91333@gmail.com>}"
+SMTP_FROM="${SMTP_FROM:-Prime Tracker <noreply@theprimedeveloper.com>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Build artifacts are staged inside the repo, NOT in /tmp.

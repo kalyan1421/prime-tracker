@@ -22,10 +22,12 @@
 locals {
   alarm_actions = [aws_sns_topic.alarms.arn]
 
-  # The public origin the browser actually uses today (Phase 1, no DNS): the nip.io
-  # name derived from the Elastic IP. Derived, so it cannot drift from the box that
-  # is serving. Once enable_dns is true this should become app.${var.domain_name}.
-  monitored_host = "${replace(aws_eip.api.public_ip, ".", "-")}.nip.io"
+  # The address people type. DNS for the domain is kept by hand in another account, so
+  # it is not derived from anything here. The check also pins the Elastic IP, which
+  # makes this name the SNI and Host header: it proves nginx serves the real site name
+  # with the real certificate name, not that DNS resolves. The live-check workflow in
+  # the website repo covers DNS and www.
+  monitored_host = "app.${var.domain_name}"
 
   # Readiness, not liveness. /api/health returns 200 whenever the Node process is
   # up — including when it cannot reach the database, which is a total outage that
@@ -86,8 +88,8 @@ resource "aws_sns_topic_subscription" "sms" {
 #     behind it — a monitor that is green during the outage it exists to catch.
 #   - String matching asserts the *body* says `"status":"ok"`, so a readiness
 #     response that degrades rather than fails still trips the alarm.
-# Route 53 does not validate the certificate chain, so the nip.io host's cert being
-# issued for another name does not matter here.
+# Route 53 does not validate the certificate chain, so an expired certificate is not
+# caught here.
 resource "aws_route53_health_check" "api" {
   count = var.enable_endpoint_monitor ? 1 : 0
 
@@ -219,29 +221,24 @@ resource "aws_cloudwatch_metric_alarm" "instance_status_failed" {
   ok_actions    = local.alarm_actions
 }
 
-# t3.micro is burstable. When CPU credits run out the instance is throttled to its
-# 10% baseline and the API becomes unusably slow while every check above still reports
-# it up — the failure mode that gets described as "the site is really slow today" and
-# never gets diagnosed. This is a warning, not a page: it predicts the problem.
-resource "aws_cloudwatch_metric_alarm" "cpu_credits_low" {
-  alarm_name          = "${local.name}-cpu-credits-low"
-  alarm_description   = "EC2 CPU credit balance is low. The instance is close to being throttled to its baseline and the API will get slow while still answering. Find the busy process, or move off a burstable instance type."
+# The host has been an m7i-flex.large since 24 Dec 2026. Flex types publish no CPU
+# credits; they give full speed most of the time and a 40% baseline if both cores stay
+# busy for hours. Sustained load is therefore the early sign of "the site is really slow
+# today", which every check above would still report as up.
+resource "aws_cloudwatch_metric_alarm" "host_cpu_high" {
+  alarm_name          = "${local.name}-host-cpu-high"
+  alarm_description   = "CPU over 80% for 15 minutes on the API host. Pages get slow while every other check still says up. Find the busy process with `top`."
   namespace           = "AWS/EC2"
-  metric_name         = "CPUCreditBalance"
+  metric_name         = "CPUUtilization"
   dimensions          = { InstanceId = aws_instance.api.id }
   statistic           = "Average"
   period              = 300
-  evaluation_periods  = 2
-  threshold           = 20
-  comparison_operator = "LessThanThreshold"
-
-  # Non-burstable instance types do not publish this metric at all — absence must not
-  # page anyone if the box is ever resized.
-  treat_missing_data = "missing"
-
-  alarm_actions = local.alarm_actions
-
-  ok_actions = local.alarm_actions
+  evaluation_periods  = 3
+  threshold           = 80
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "missing"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
 }
 
 # ── Layer 3: the database ────────────────────────────────────────────────────
@@ -324,9 +321,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections_high" {
 # EC2 publishes no disk-usage or memory metric — the hypervisor cannot see inside the
 # guest. They have to be pushed from the box by the CloudWatch agent. Both are worth
 # the trouble here: the root volume is 20 GB with pm2 logs, an apt cache, a git
-# checkout and Docker on it, and the box has 914 MiB of RAM (little enough that
-# `nest build` was moved off it onto the CI runner). A full disk or an OOM kill is the
-# most likely way this instance dies, and layers 1–3 would only report the aftermath.
+# checkout and Docker on it, and both APIs share the box's 8 GB of RAM (914 MiB until
+# 24 Dec 2026). A full disk or a memory leak is the most likely way this instance dies, and layers 1–3 would only report the aftermath.
 #
 # The agent is installed and configured by SSM Association, not by user-data:
 # user-data runs once at first boot and this box has been running since long before
@@ -464,7 +460,7 @@ resource "aws_cloudwatch_metric_alarm" "host_disk_high" {
 resource "aws_cloudwatch_metric_alarm" "host_memory_high" {
   count               = var.enable_host_metrics ? 1 : 0
   alarm_name          = "${local.name}-host-memory-high"
-  alarm_description   = "Memory over 90% on the API host (914 MiB). The OOM killer takes the Node process; pm2 restarts it and the outage looks like a mystery crash loop."
+  alarm_description   = "Memory over 90% on the API host (8 GB). The OOM killer takes the Node process; pm2 restarts it and the outage looks like a mystery crash loop."
   namespace           = "PrimeTracker/Host"
   metric_name         = "mem_used_percent"
   dimensions          = { InstanceId = aws_instance.api.id }
@@ -480,22 +476,26 @@ resource "aws_cloudwatch_metric_alarm" "host_memory_high" {
 
 # ── Cost ─────────────────────────────────────────────────────────────────────
 
-# Billing metrics are published only in us-east-1.
-# Requires "Receive Billing Alerts" enabled once in Billing > Billing Preferences.
-resource "aws_cloudwatch_metric_alarm" "billing" {
-  provider            = aws.us_east_1
-  alarm_name          = "${local.name}-monthly-billing"
-  alarm_description   = "Estimated monthly charges exceeded threshold"
-  comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 1
-  metric_name         = "EstimatedCharges"
-  namespace           = "AWS/Billing"
-  period              = 21600
-  statistic           = "Maximum"
-  threshold           = var.billing_threshold_usd
-  alarm_actions       = local.alarm_actions
-  dimensions = {
-    Currency = "USD"
+# A budget, not a CloudWatch billing alarm: the alarm needs "Receive billing alerts"
+# switched on by hand in the billing console, which it never was, so it sat in
+# INSUFFICIENT_DATA from the day it was made. A budget needs no such switch, costs
+# nothing without budget actions, and also warns on the forecast.
+resource "aws_budgets_budget" "monthly" {
+  name         = "${local.name}-monthly"
+  budget_type  = "COST"
+  time_unit    = "MONTHLY"
+  limit_unit   = "USD"
+  limit_amount = tostring(var.billing_threshold_usd)
+
+  dynamic "notification" {
+    for_each = toset(["ACTUAL", "FORECASTED"])
+    content {
+      notification_type          = notification.value
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = 100
+      threshold_type             = "PERCENTAGE"
+      subscriber_email_addresses = [var.alarm_email]
+    }
   }
 }
 

@@ -35,7 +35,9 @@ class SmtpMailer implements Mailer {
 class SesMailer implements Mailer {
   private readonly client: SESClient;
   constructor(config: ConfigService) {
-    this.client = new SESClient({ region: config.get('AWS_REGION', 'us-east-1') });
+    // Six tries, not the default three: over the account's rate SES answers "Throttling",
+    // and the SDK waits longer before each retry. Nobody is waiting on this (queueEmail).
+    this.client = new SESClient({ region: config.get('AWS_REGION', 'us-east-1'), maxAttempts: 6 });
   }
   async sendMail(msg: MailMessage): Promise<void> {
     await this.client.send(
