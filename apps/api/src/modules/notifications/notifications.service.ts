@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ConfigService } from '@nestjs/config';
 import { NotificationType } from '@prisma/client';
 import { isProjectScopedRole } from '@prime-tracker/shared';
-import { Mailer, createMailer } from './mailer';
+import { MailMessage, Mailer, createMailer } from './mailer';
 import { NotificationsGateway } from './notifications.gateway';
 
 const ALL_TYPES = Object.values(NotificationType);
@@ -306,6 +306,8 @@ export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   // Provider-agnostic mailer (SMTP default, SES via MAIL_DRIVER=ses); null = in-app only.
   private mailer: Mailer | null = null;
+  // Emails leave one at a time, behind the request that caused them. See queueEmail().
+  private mailQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private prisma: PrismaService,
@@ -498,19 +500,32 @@ export class NotificationsService {
     const baseUrl = this.config.get('APP_BASE_URL', 'http://localhost:5173');
 
     for (const user of users) {
-      try {
-        await this.mailer.sendMail({
-          from,
-          to: user.email,
-          subject: title,
-          html: this.buildEmailHtml({ name: user.name, title, body, bodyHtml: emailBodyHtml, link, baseUrl }),
-        });
-      } catch (err) {
+      this.queueEmail(this.mailer, type, user.id, {
+        from,
+        to: user.email,
+        subject: title,
+        html: this.buildEmailHtml({ name: user.name, title, body, bodyHtml: emailBodyHtml, link, baseUrl }),
+      });
+    }
+  }
+
+  /**
+   * Queue one email and return at once. Callers await send() inside the request that
+   * raised the alert, and SES may accept as little as one message a second (its rate for
+   * a new account), so sending inline would hold "submit draw" open for as many seconds
+   * as it has recipients. One at a time also keeps a digest from tripping that rate.
+   *
+   * The queue lives in memory: a restart drops what is still waiting. The in-app
+   * notification is already stored by then, so the alert itself is never lost.
+   */
+  private queueEmail(mailer: Mailer, type: NotificationType, userId: string, msg: MailMessage) {
+    this.mailQueue = this.mailQueue
+      .then(() => mailer.sendMail(msg))
+      .catch((err) => {
         // The user id, not the address: the id finds the person, and an email address in
         // a log line is personal data copied into a store with its own retention.
-        this.logger.warn(`Failed to send ${type} email to user ${user.id}: ${err}`);
-      }
-    }
+        this.logger.warn(`Failed to send ${type} email to user ${userId}: ${err}`);
+      });
   }
 
   /**

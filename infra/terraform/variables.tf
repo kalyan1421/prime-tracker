@@ -221,5 +221,5 @@ variable "expected_account_id" {
 variable "api_mail_from" {
   description = "SES-verified sender for the tracker's email (SMTP_FROM). Must be verified in SES in this account."
   type        = string
-  default     = "Prime Tracker <kalyan91333@gmail.com>"
+  default     = "Prime Tracker <noreply@theprimedeveloper.com>"
 }
