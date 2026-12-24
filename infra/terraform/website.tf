@@ -90,6 +90,39 @@ resource "aws_cloudfront_cache_policy" "website_images" {
   }
 }
 
+# The website's public data: properties, site content and news. The API already marks
+# these answers `s-maxage=60, stale-while-revalidate=300` (PrimeDevelopers-web
+# common/decorators/cacheable.decorator.ts), but /api/* had caching switched off, so every
+# visitor waited for the server. This policy keeps what the API's own header allows and
+# nothing else: with no Cache-Control the default is 0, so an answer nobody marked as
+# public is never stored. An editor's change shows within about a minute.
+#
+# Origin is part of the key because the API's CORS answer differs per origin. Cookies and
+# query strings are not: these routes read neither.
+resource "aws_cloudfront_cache_policy" "website_public_api" {
+  count       = var.enable_website ? 1 : 0
+  name        = "${local.name}-website-public-api"
+  min_ttl     = 0
+  default_ttl = 0
+  max_ttl     = 86400
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_gzip   = true
+    enable_accept_encoding_brotli = true
+    cookies_config {
+      cookie_behavior = "none"
+    }
+    headers_config {
+      header_behavior = "whitelist"
+      headers {
+        items = ["Origin"]
+      }
+    }
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+  }
+}
+
 resource "aws_s3_bucket" "website" {
   count  = var.enable_website ? 1 : 0
   bucket = local.website_bucket_name
@@ -437,6 +470,23 @@ resource "aws_cloudfront_distribution" "website" {
     function_association {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.website_img[0].arn
+    }
+  }
+
+  # The public reads, kept at the edge (see website_public_api). Read-only on purpose:
+  # the one write that shares a prefix, PUT /api/content/<section>, does not match
+  # "/api/content" and goes to the uncached behaviour below, as do /api/admin/*.
+  dynamic "ordered_cache_behavior" {
+    for_each = ["/api/properties", "/api/properties/*", "/api/content", "/api/news", "/api/news/*"]
+    content {
+      path_pattern               = ordered_cache_behavior.value
+      target_origin_id           = "website-api"
+      viewer_protocol_policy     = "redirect-to-https"
+      allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+      cached_methods             = ["GET", "HEAD"]
+      cache_policy_id            = aws_cloudfront_cache_policy.website_public_api[0].id
+      response_headers_policy_id = local.cf_security_headers
+      compress                   = true
     }
   }
 
