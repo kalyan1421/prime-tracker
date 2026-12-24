@@ -213,34 +213,15 @@ resource "aws_cloudfront_function" "website_spa" {
   count                        = var.enable_website ? 1 : 0
   name                         = "${local.name}-website-spa"
   runtime                      = "cloudfront-js-2.0"
-  comment                      = "App routes to their prerendered page or /index.html"
+  comment                      = "www to the bare domain, app routes to their prerendered page or /index.html"
   publish                      = true
   key_value_store_associations = [aws_cloudfront_key_value_store.website_routes[0].arn]
-  code                         = <<-JS
-    import cf from 'cloudfront';
-    const routes = cf.kvs('${element(split("/", aws_cloudfront_key_value_store.website_routes[0].arn), 1)}');
-
-    async function handler(event) {
-      var request = event.request;
-      var last = request.uri.split('/').pop();
-      if (last.indexOf('.') !== -1) {
-        return request;
-      }
-      var path = request.uri.replace(/\/+$/, '');
-      if (path !== '') {
-        try {
-          if (await routes.exists(path)) {
-            request.uri = path + '/index.html';
-            return request;
-          }
-        } catch (e) {
-          // fall through to the shell
-        }
-      }
-      request.uri = '/index.html';
-      return request;
-    }
-  JS
+  # The code and its tests are in functions/ (node --test infra/terraform/functions/website-spa.test.mjs).
+  code = replace(
+    file("${path.module}/functions/website-spa.js"),
+    "__ROUTES_STORE_ID__",
+    element(split("/", aws_cloudfront_key_value_store.website_routes[0].arn), 1),
+  )
 }
 
 locals {
