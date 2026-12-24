@@ -37,6 +37,7 @@ import { LoadingState, ErrorState, EmptyState, Pagination, wideSelectProps } fro
 import { useAuthStore } from '../store/authStore';
 import { LeadDocumentsPanel } from '../components/LeadDocumentsPanel';
 import { UnitTimeline } from '../components/UnitTimeline';
+import { WebsiteInquiriesPanel } from '../components/WebsiteInquiriesPanel';
 import { usePagination } from '../hooks/usePagination';
 import {
   sortLeads, staleDays, followUpDays, matchFollowUp, defaultDirFor, isLeadSortKey,
@@ -1094,6 +1095,7 @@ export default function LeadsPage() {
   });
   const stopSelecting = () => { setSelecting(false); setPicked(new Set()); };
 
+  const { data: projects } = useProjectOptions();
   const { data: users } = useAssignableUsers();
 
   // status / campaign / via are filtered CLIENT-SIDE on purpose. The page already fetches
@@ -1283,6 +1285,8 @@ export default function LeadsPage() {
             </Button>
           </div>
         </div>
+
+        <WebsiteInquiriesPanel projects={projects} />
 
         {/* Bulk action bar: what is selected, a quick way to take the whole page, and the
             one thing to do with them. Sticky so it stays reachable while scrolling a page

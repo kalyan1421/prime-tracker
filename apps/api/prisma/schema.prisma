@@ -253,6 +253,10 @@ model Project {
   // every few minutes. Null = never leaves the tracker. Separate from `slug` because the
   // two sites name things independently ("centro" here, "centro-plaza" there).
   websiteSlug    String?       @unique
+  // Website property pages whose enquiries become leads on this project. Not websiteSlug:
+  // that one publishes units and is one-to-one, while the two POW Lewisville pages share
+  // one project here. "Add to leads" can add a page to this list (website-inquiries).
+  websiteLeadSlugs String[]    @default([])
   // tenantId  String?
   orgId          String?
   org            Organization? @relation(fields: [orgId], references: [id])
@@ -2074,6 +2078,8 @@ model Lead {
   tags          LeadTag[]
   /// Leases this lead turned into (convert lead to lease).
   leases        Lease[]
+  /// The website form submissions behind this lead: its first, and any repeat enquiry.
+  websiteInquiries WebsiteInquiry[]
 
   @@index([projectId])
   @@index([status])
@@ -2085,6 +2091,40 @@ model Lead {
   // Drives the "follow-ups due" queue and the calendar view's date-range scan.
   @@index([followUpDate])
   @@map("leads")
+}
+
+/// One form sent on the public website (PrimeDevelopers-web pushes each to
+/// POST /website-inquiries/intake). With a property we know it becomes a lead at once.
+/// Without one it waits here, because a lead must sit on a project, until someone on the
+/// Leads page picks the project or dismisses it.
+model WebsiteInquiry {
+  id            String    @id @default(cuid())
+  /// The website's own lead id. Unique, so a push sent twice cannot make two leads.
+  externalId    String    @unique
+  /// contact, interiors, franchise, collab, invest or brochure.
+  form          String
+  name          String
+  email         String
+  phone         String?
+  message       String?
+  propertySlug  String?
+  propertyName  String?
+  unitLabel     String?
+  buildingLabel String?
+  /// Whatever else that form asked: company, investment track, chosen interior options.
+  details       Json?
+  submittedAt   DateTime
+  leadId        String?
+  lead          Lead?     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// Set while one request is turning this into a lead, so a retry or a second click cannot.
+  claimedAt     DateTime?
+  dismissedAt   DateTime?
+  dismissedById String?
+  createdAt     DateTime  @default(now())
+
+  @@index([leadId])
+  @@index([submittedAt])
+  @@map("website_inquiries")
 }
 
 model LeadUnitInterest {

@@ -576,6 +576,8 @@ export class LeadsService {
     followUpDate?: string | null;
     via?: string | null;
     brokerId?: string;
+    /** When they got in touch, if that was before now (a website enquiry added later). */
+    createdAt?: Date;
   }) {
     const { budget, unitId, buildingId, campaignId, followUpDate, source: sentSource, sourceOther: sentOther, ...rest } = data;
     await this.assertBroker(data.brokerId);
