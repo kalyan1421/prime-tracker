@@ -220,6 +220,7 @@ All routes prefixed with `/api`. Auth guard on everything.
 | milestones | `/api/milestones` | Milestones + dependencies + photos |
 | sales | `/api/sales` | Sales pipeline + weighted forecast |
 | leads | `/api/leads` | Leads + activities + convert-to-sale |
+| website-inquiries | `/api/website-inquiries` | Public website forms → leads. `POST /intake` is HMAC-signed by the website (WEBSITE_SYNC_SECRET), no login. A form maps to a project by `Project.websiteLeadSlugs`; one that maps to none waits on the Leads page |
 | campaigns | `/api/campaigns` | Marketing campaigns + spend + attribution |
 | cashflow | `/api/cashflow` | Cashflow forecast (inflow/outflow) |
 | investors | `/api/investors` | Equity, capital calls, distributions |

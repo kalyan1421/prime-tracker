@@ -1628,6 +1628,37 @@ export function useLead(id: string) {
   });
 }
 
+/** Website forms waiting for someone to pick their project. The rest became leads by themselves. */
+export function useWebsiteInquiries() {
+  const can = useCan('lead:create');
+  return useQuery({
+    queryKey: ['website-inquiries'],
+    queryFn: () => api.get('/website-inquiries').then((r) => r.data),
+    enabled: can,
+  });
+}
+
+export function useAssignWebsiteInquiry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...data }: { id: string; projectId: string; remember?: boolean }) =>
+      api.post(`/website-inquiries/${id}/assign`, data).then((r) => r.data),
+    // Refreshed on failure too: the usual one is a colleague having just dealt with it.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['website-inquiries'] });
+      qc.invalidateQueries({ queryKey: ['leads'] });
+    },
+  });
+}
+
+export function useDismissWebsiteInquiry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post(`/website-inquiries/${id}/dismiss`).then((r) => r.data),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['website-inquiries'] }),
+  });
+}
+
 export function useLeadActivities(leadId: string) {
   return useQuery({
     queryKey: ['lead-activities', leadId],

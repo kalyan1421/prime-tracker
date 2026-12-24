@@ -52,6 +52,7 @@ import { BrokersModule } from './modules/brokers/brokers.module';
 import { CustomOptionsModule } from './modules/custom-options/custom-options.module';
 import { HistoricalDeletionsModule } from './modules/historical-deletions/historical-deletions.module';
 import { WebsiteSyncModule } from './modules/website-sync/website-sync.module';
+import { WebsiteInquiriesModule } from './modules/website-inquiries/website-inquiries.module';
 
 @Module({
   imports: [
@@ -112,6 +113,7 @@ import { WebsiteSyncModule } from './modules/website-sync/website-sync.module';
     CustomOptionsModule,
     HistoricalDeletionsModule,
     WebsiteSyncModule,
+    WebsiteInquiriesModule,
   ],
   providers: [
     // Enforces ThrottlerModule limits across every controller.

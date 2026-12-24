@@ -60,12 +60,12 @@ const OAUTH_CALLBACK_ROUTES = ['QuickbooksController.callback'];
 /**
  * Server-to-server webhooks. The provider posts with no bearer token, so RBAC has nothing
  * to check — authentication is the HMAC signature over the raw body, verified before the
- * payload is read (see calendly-signature.ts and its spec).
+ * payload is read (see calendly-signature.ts and website-signature.guard.ts, and their specs).
  *
  * Listed EXPLICITLY rather than exempted by a pattern: a route ends up here only because
  * somebody decided it should be public, which is the whole point of this file.
  */
-const WEBHOOK_ROUTES = ['CalendlyController.webhook'];
+const WEBHOOK_ROUTES = ['CalendlyController.webhook', 'WebsiteInquiriesController.intake'];
 
 const SELF_SCOPED_ROUTES = [
   'UsersController.updateSelf',
@@ -186,7 +186,9 @@ describe('the permission-free allowlist stays honest', () => {
     // a decision, not a side effect.
     // 2026-09-22: +1 for CalendlyController.webhook — a signed server-to-server webhook,
     // authenticated by HMAC rather than RBAC. See WEBHOOK_ROUTES above.
-    expect(PERMISSION_FREE.size).toBe(18);
+    // 2026-12-24: +1 for WebsiteInquiriesController.intake — the public website's forms, signed
+    // the same way (WebsiteSignatureGuard).
+    expect(PERMISSION_FREE.size).toBe(19);
   });
 });
 
@@ -195,6 +197,9 @@ describe('the routes added this cycle carry the permission they are meant to', (
   // required, these prove it is the RIGHT thing. A tenancy transition behind
   // `project:view` would pass the sweep and be badly wrong.
   const expected: Array<[string, string, string[]]> = [
+    ['WebsiteInquiriesController', 'waiting', ['lead:create']],
+    ['WebsiteInquiriesController', 'assign', ['lead:create']],
+    ['WebsiteInquiriesController', 'dismiss', ['lead:create']],
     ['LeasesController', 'endTenancy', ['lease:edit']],
     ['LeasesController', 'assignTenant', ['lease:edit']],
     ['LeasesController', 'assignments', ['lease:view']],
