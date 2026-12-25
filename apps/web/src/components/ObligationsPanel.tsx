@@ -30,6 +30,8 @@ export function ObligationsPanel({ projectId }: { projectId?: string }) {
   const outstanding: Record<string, number> = d?.outstandingByCategory ?? {};
   const activeCats = CATS.filter((c) => (outstanding[c.key] ?? 0) > 0);
   const hasData = periods.some((p) => p.total > 0);
+  // The API leaves loan payments out, totals included, for a viewer without loan access.
+  const includesLoans = (d?.categories ?? []).includes('loanPayments');
 
   return (
     <Card shadow="sm">
@@ -61,7 +63,11 @@ export function ObligationsPanel({ projectId }: { projectId?: string }) {
           <div className="space-y-4">
             {/* headline: budget needed now + total outstanding */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <Tooltip content="Payables owed in the near term — vendor AP, interior invoices, commissions, and the next loan payment.">
+              <Tooltip
+                content={includesLoans
+                  ? 'Payables owed in the near term — vendor AP, interior invoices, commissions, and the next loan payment.'
+                  : 'Payables owed in the near term — vendor AP, interior invoices and commissions. Loan payments are not included.'}
+              >
                 <div className="rounded-xl bg-amber-50 border border-amber-100 p-3">
                   <p className="text-xs text-amber-700 font-medium flex items-center gap-1"><FiAlertCircle size={12} /> Budget needed now</p>
                   <p className="text-lg font-bold text-amber-800 mt-0.5 tabular-nums">{fmt(d?.immediatePayables ?? 0)}</p>

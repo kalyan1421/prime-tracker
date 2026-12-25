@@ -62,10 +62,12 @@ export class CashFlowController {
     @CurrentUser('sub') userId: string,
     @CurrentUser('role') role: string,
     @CurrentUser('roles') roles: string[],
+    @CurrentUser('permissions') permissions: string[],
     @Query('projectId') projectId?: string,
     @Query('granularity') granularity?: 'month' | 'quarter' | 'year',
   ) {
-    return this.service.getObligations({ userId, role, roles }, { projectId, granularity });
+    const canViewLoans = !!permissions?.some((p) => p === 'loan:view' || p === 'financial:view');
+    return this.service.getObligations({ userId, role, roles, canViewLoans }, { projectId, granularity });
   }
 
   @Post()

@@ -712,7 +712,7 @@ score           = clamp(round(absorptionRate × 100) − stalePenalty, 0, 100)
 | `GET /api/units?projectId=` / `?buildingId=` | List | `unit:view` |
 | `GET /api/units/:id` | Detail, incl. merge provenance | `unit:view` |
 | `GET /api/units/inventory` | **Cross-project inventory** with filters | `unit:view` |
-| `GET /api/units/lease-income` | Monthly lease income rollup | `unit:view` |
+| `GET /api/units/lease-income` | Monthly lease income rollup | `lease:view` |
 | `POST /api/units` | Create (building required) | `unit:edit` |
 | `POST /api/units/combine` | **Merge adjacent units** | `unit:edit` |
 | `PUT /api/units/:id` | Update | `unit:edit` |
@@ -1391,7 +1391,7 @@ Horizon defaults to 12 months, clamped to 1–60.
 | `GET /api/cashflow` | Manual entries | `financial:view` |
 | `GET /api/cashflow/forecast` | Project timeline | `financial:view` |
 | `GET /api/cashflow/portfolio` | Portfolio timeline | `financial:view` |
-| `GET /api/cashflow/obligations` | Obligations by month/quarter/year | `budget:view` |
+| `GET /api/cashflow/obligations` | Obligations by month/quarter/year (loan payments only with `loan:view` or `financial:view`) | `budget:view` |
 | `POST` / `PUT` / `DELETE /api/cashflow/:id` | Manual entries | `financial:edit` |
 
 ### 27.5 Screens

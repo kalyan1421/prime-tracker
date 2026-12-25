@@ -19,6 +19,29 @@ import { SetApprovedBudgetDto } from './dto/approved-budget.dto';
 import { SetAlreadyBuiltDto } from './dto/already-built.dto';
 import { clampLimit } from '../../common/pagination/pagination.dto';
 
+/** Loan totals need loan access of their own: budget:view alone (a Project Manager) is not enough. */
+const canViewLoans = (permissions?: string[]) =>
+  !!permissions?.some((p) => p === 'loan:view' || p === 'financial:view');
+
+/**
+ * Saves answer with the whole Project row. The approved budget in it follows budget:view,
+ * as on every read, whatever permission let the caller make the save.
+ */
+async function redactSaved<T extends { approvedBudget?: unknown }>(saved: Promise<T>, permissions?: string[]) {
+  const project = await saved;
+  return permissions?.includes('budget:view') ? project : { ...project, approvedBudget: null };
+}
+
+/**
+ * The approved budget is Finance's (budget:edit, see PUT :id/approved-budget), but the create
+ * and update bodies can carry it too. Any value counts, null included: clearing it is a change.
+ */
+function assertMayWriteBudget(body: { approvedBudget?: unknown }, permissions?: string[]) {
+  if (body.approvedBudget !== undefined && !permissions?.includes('budget:edit')) {
+    throw new ForbiddenException('Missing permissions: budget:edit (needed to change approvedBudget)');
+  }
+}
+
 @ApiTags('Projects')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard, ProjectAccessGuard)
@@ -42,6 +65,7 @@ export class ProjectsController {
       // Scoping reads `roles`; without it a multi-role user was judged on the primary alone.
       roles,
       canViewFinancials: permissions?.includes('budget:view') ?? false,
+      canViewLoans: canViewLoans(permissions),
     });
   }
 
@@ -84,8 +108,15 @@ export class ProjectsController {
     @CurrentUser('sub') userId: string,
     @CurrentUser('role') role: string,
     @CurrentUser('roles') roles: string[],
+    @CurrentUser('permissions') permissions: string[],
   ) {
-    return this.projectsService.findBySlug(slug, { userId, role, roles });
+    return this.projectsService.findBySlug(slug, {
+      userId,
+      role,
+      roles,
+      canViewFinancials: permissions?.includes('budget:view') ?? false,
+      canViewSales: permissions?.includes('sales:view') ?? false,
+    });
   }
 
   @Get(':id/activity')
@@ -124,8 +155,13 @@ export class ProjectsController {
   @Post()
   @RequirePermissions('project:create')
   @ApiOperation({ summary: 'Create project' })
-  create(@Body() body: CreateProjectDto, @CurrentUser('sub') userId: string) {
-    return this.projectsService.create(body, userId);
+  create(
+    @Body() body: CreateProjectDto,
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('permissions') permissions?: string[],
+  ) {
+    assertMayWriteBudget(body, permissions);
+    return redactSaved(this.projectsService.create(body, userId), permissions);
   }
 
   @Put(':id')
@@ -142,15 +178,20 @@ export class ProjectsController {
     if (body.websiteSlug !== undefined && !permissions?.includes('settings:manage')) {
       throw new ForbiddenException('Missing permissions: settings:manage (needed to change websiteSlug)');
     }
-    return this.projectsService.update(id, body);
+    assertMayWriteBudget(body, permissions);
+    return redactSaved(this.projectsService.update(id, body), permissions);
   }
 
   // Approved Budget (control total) is owned by Finance — gate on budget:edit, not project:edit.
   @Put(':id/approved-budget')
   @RequirePermissions('budget:edit')
   @ApiOperation({ summary: 'Set or clear the project approved budget (control total)' })
-  setApprovedBudget(@Param('id') id: string, @Body() body: SetApprovedBudgetDto) {
-    return this.projectsService.setApprovedBudget(id, body.approvedBudget ?? null);
+  setApprovedBudget(
+    @Param('id') id: string,
+    @Body() body: SetApprovedBudgetDto,
+    @CurrentUser('permissions') permissions?: string[],
+  ) {
+    return redactSaved(this.projectsService.setApprovedBudget(id, body.approvedBudget ?? null), permissions);
   }
 
   // Whether the project is already built (its spend is an expense, not budget) is an
@@ -158,22 +199,26 @@ export class ProjectsController {
   @Put(':id/already-built')
   @RequirePermissions('budget:edit')
   @ApiOperation({ summary: 'Mark a project as already built, or not: a built project reports its spend as Expenses' })
-  setAlreadyBuilt(@Param('id') id: string, @Body() body: SetAlreadyBuiltDto) {
-    return this.projectsService.setAlreadyBuilt(id, body.alreadyBuilt);
+  setAlreadyBuilt(
+    @Param('id') id: string,
+    @Body() body: SetAlreadyBuiltDto,
+    @CurrentUser('permissions') permissions?: string[],
+  ) {
+    return redactSaved(this.projectsService.setAlreadyBuilt(id, body.alreadyBuilt), permissions);
   }
 
   @Delete(':id')
   @RequirePermissions('project:delete')
   @ApiOperation({ summary: 'Archive project — reversible, hides it everywhere but keeps every row (see /:id/restore)' })
-  archive(@Param('id') id: string) {
-    return this.projectsService.archive(id);
+  archive(@Param('id') id: string, @CurrentUser('permissions') permissions?: string[]) {
+    return redactSaved(this.projectsService.archive(id), permissions);
   }
 
   @Post(':id/restore')
   @RequirePermissions('project:delete')
   @ApiOperation({ summary: 'Un-archive a project' })
-  restore(@Param('id') id: string) {
-    return this.projectsService.restore(id);
+  restore(@Param('id') id: string, @CurrentUser('permissions') permissions?: string[]) {
+    return redactSaved(this.projectsService.restore(id), permissions);
   }
 
   @Delete(':id/hard')

@@ -56,6 +56,8 @@ export interface ProjectViewer {
   canViewSales?: boolean;
   /** Whether the viewer may see the open-lead count (lead:view). */
   canViewLeads?: boolean;
+  /** Whether the viewer may see loan totals (loan:view or financial:view). */
+  canViewLoans?: boolean;
 }
 
 /** ANY project-scoped role restricts the viewer; falls back to the primary role. */
@@ -199,6 +201,8 @@ export class ProjectsService {
       const { buildings, budgetLines, actuals, ...rest } = p;
       return {
         ...rest,
+        // A column on Project, so it arrives with `rest` and has to be redacted by name.
+        approvedBudget: showFinancials ? rest.approvedBudget : null,
         unitCount,
         soldCount: showSales ? soldCount : null,
         openLeadCount: showLeads ? p._count.leads : null,
@@ -254,16 +258,17 @@ export class ProjectsService {
     // gated on loan:view) — omitted rather than redacted since nothing on this
     // endpoint needs to show even an aggregate of them.
     //
-    // budgetLines/commitments/actuals/kpiSnapshots (budget:view) and sales
-    // (sales:view) DO need redaction, not omission — the Overview tab everyone can
+    // approvedBudget/budgetLines/commitments/actuals/kpiSnapshots (budget:view) and
+    // sales (sales:view) DO need redaction, not omission — the Overview tab everyone can
     // open still needs the rest of `project`, so the whole endpoint can't be gated,
-    // and the frontend already relies on these keys existing (as `[]`) rather than
-    // being absent. Omitting `viewer` means an internal call — full visibility,
+    // and the frontend already relies on these keys existing (as `null`/`[]`) rather
+    // than being absent. Omitting `viewer` means an internal call — full visibility,
     // same convention as findAll above.
     const showFinancials = !viewer || !!viewer.canViewFinancials;
     const showSales = !viewer || !!viewer.canViewSales;
     return {
       ...project,
+      approvedBudget: showFinancials ? project.approvedBudget : null,
       budgetLines: showFinancials ? project.budgetLines : [],
       commitments: showFinancials ? project.commitments : [],
       actuals: showFinancials ? project.actuals : [],
@@ -767,15 +772,19 @@ export class ProjectsService {
           totalCommitted,
           budgetVariance: totalBudget - totalActuals,
           totalMonthlyLeaseIncome,
-          totalMonthlyMortgage,
-          netMonthlyIncome: totalMonthlyLeaseIncome - totalMonthlyMortgage,
         }
+      : {};
+    // Loan totals need loan access on top. The net goes with the mortgage: beside the lease
+    // income above, it gives the mortgage away.
+    const debt = showFinancials && (!viewer || viewer.canViewLoans !== false)
+      ? { totalMonthlyMortgage, netMonthlyIncome: totalMonthlyLeaseIncome - totalMonthlyMortgage }
       : {};
 
     return {
       totalProjects: allProjects.length,
       activeProjects: projects.length,
       ...financials,
+      ...debt,
       unitsByStatus,
       projectsByPhase,
       recentMilestones,

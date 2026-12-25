@@ -77,13 +77,16 @@ export class UnitsService {
 
   async findByProject(projectId: string, viewerPermissions: string[] = []) {
     if (!projectId) throw new BadRequestException('projectId required');
-    // Tenant name/rent and buyer/price live on the Lease/Sale rows, which have their
-    // own permissions (lease:view, sales:view) for exactly this reason — unit:view
-    // alone must not carry them along for the ride. `_count` stays unconditional
-    // (a number, not an identity or a dollar figure) so leaseCount/saleCount on the
-    // frontend still work for a viewer who gets the arrays redacted below.
+    // Tenant name/rent, buyer/price and the loan payment live on the Lease/Sale/Loan
+    // rows, which have their own permissions (lease:view, sales:view, and loan:view or
+    // financial:view, as in findById) for exactly this reason — unit:view alone must not
+    // carry them along for the ride. `_count` stays unconditional (a number, not an
+    // identity or a dollar figure) so leaseCount/saleCount/loanCount on the frontend
+    // still work for a viewer who gets the arrays redacted below.
     const canViewLease = viewerPermissions.includes('lease:view');
     const canViewSales = viewerPermissions.includes('sales:view');
+    const canViewLoanFinancials =
+      viewerPermissions.includes('financial:view') || viewerPermissions.includes('loan:view');
     const units = await this.prisma.unit.findMany({
       where: { building: { projectId }, deletedAt: null },
       include: {
@@ -101,11 +104,12 @@ export class UnitsService {
         { unitNumber: 'asc' },
       ],
     });
-    if (canViewLease && canViewSales) return units;
+    if (canViewLease && canViewSales && canViewLoanFinancials) return units;
     return units.map((u) => ({
       ...u,
       leases: canViewLease ? u.leases : [],
       sales: canViewSales ? u.sales : [],
+      loans: canViewLoanFinancials ? u.loans : [],
     }));
   }
 

@@ -81,9 +81,12 @@ export class CashFlowService {
    * re-bucketed by month, quarter, or year, with outstanding totals per category and
    * the immediate payables ("budget needed now"). Gated on budget:view, so a PM (who
    * keeps the budget but not the financial module) can run it.
+   *
+   * Loan payments need loan access as well (`canViewLoans`; omitted = internal, shown).
+   * Without it they are left out of every total too, or subtracting would give them away.
    */
   async getObligations(
-    viewer: { userId: string; role: string; roles?: string[] },
+    viewer: { userId: string; role: string; roles?: string[]; canViewLoans?: boolean },
     opts: { projectId?: string; granularity?: 'month' | 'quarter' | 'year' } = {},
   ) {
     const granularity = opts.granularity ?? 'month';
@@ -100,7 +103,11 @@ export class CashFlowService {
       months: horizonMonths,
     });
 
-    const categories = ['loanPayments', 'subcontractorAP', 'interiorTI', 'commissions', 'misc'] as const;
+    const showLoans = viewer.canViewLoans !== false;
+    const categories = [
+      ...(showLoans ? ['loanPayments'] : []),
+      'subcontractorAP', 'interiorTI', 'commissions', 'misc',
+    ];
     const periodMap = new Map<string, { label: string; byCategory: Record<string, number> }>();
     const outstandingByCategory: Record<string, number> = Object.fromEntries(categories.map((c) => [c, 0]));
 
@@ -129,7 +136,10 @@ export class CashFlowService {
     // "Budget needed now" — payables owed immediately (land in the first month).
     const first = timeline.monthly[0]?.outflowsByCategory as Record<string, number> | undefined;
     const immediatePayables = first
-      ? round((first.subcontractorAP ?? 0) + (first.interiorTI ?? 0) + (first.commissions ?? 0) + (first.loanPayments ?? 0))
+      ? round(
+          (first.subcontractorAP ?? 0) + (first.interiorTI ?? 0) + (first.commissions ?? 0) +
+          (showLoans ? first.loanPayments ?? 0 : 0),
+        )
       : 0;
 
     return {

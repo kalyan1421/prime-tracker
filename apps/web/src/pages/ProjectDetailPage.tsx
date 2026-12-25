@@ -6460,6 +6460,7 @@ const REVENUE_SECTIONS = [
 ];
 
 function RevenueTab({ projectId }: { projectId: string }) {
+  const canSeeLease = useAuthStore((s) => s.hasPermission('lease:view'));
   const { data: pipeline } = useSalesPipeline(projectId);
   const { data: leaseIncome } = useMonthlyLeaseIncome(projectId);
   const { sections, active, setActive } = usePermittedSections(REVENUE_SECTIONS);
@@ -6481,11 +6482,11 @@ function RevenueTab({ projectId }: { projectId: string }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard label="Closed Sales" value={fmt(closedSalesValue)} variant="revenue" colorScheme="green" />
         <StatCard label="Under Contract" value={String(underContractCount)} variant="revenue" colorScheme="brand" />
-        <StatCard label="Monthly Lease Income" value={fmt(monthlyLease)} variant="revenue" colorScheme="teal" />
+        {canSeeLease && <StatCard label="Monthly Lease Income" value={fmt(monthlyLease)} variant="revenue" colorScheme="teal" />}
         {/* Run-rate, not a forecast: the lease-income endpoint returns monthly x 12 and is
             not free-rent or escalation aware. The schedule-accurate figure lives on the
             Leases rent roll below ("Next 12 Months"). */}
-        <StatCard label="Annual Run-Rate" value={fmt(monthlyLease * 12)} variant="revenue" colorScheme="blue" helpText="Current monthly x 12" />
+        {canSeeLease && <StatCard label="Annual Run-Rate" value={fmt(monthlyLease * 12)} variant="revenue" colorScheme="blue" helpText="Current monthly x 12" />}
       </div>
       {/* Two full modules, switched rather than stacked. The tab opens with sales:view OR
           lease:view, so the section list is filtered by permission — a role holding only

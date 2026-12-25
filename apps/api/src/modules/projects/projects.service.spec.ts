@@ -173,6 +173,53 @@ const mockEncryption = {
       const call = mockPrisma.project.findMany.mock.calls[0][0];
       expect(call.where.members).toBeUndefined();
     });
+
+    // approvedBudget is a column on Project itself, so it rides along in the row spread
+    // unless it is redacted by name like the computed totals beside it.
+    describe('approvedBudget', () => {
+      const row = {
+        id: '1', name: 'Project A', status: 'ACTIVE', phase: 'CONSTRUCTION', approvedBudget: 1000,
+        buildings: [], budgetLines: [{ baselineAmt: 900, revisedAmt: null }], actuals: [],
+        _count: { leads: 0 },
+      };
+
+      beforeEach(() => mockPrisma.project.findMany.mockResolvedValue([row]));
+
+      it('is null for a viewer without budget:view', async () => {
+        const [p] = (await service.findAll({}, {
+          userId: 'u-1', role: 'VIEWER', canViewFinancials: false,
+        })) as any[];
+
+        expect(p.approvedBudget).toBeNull();
+        expect(p.budgetTotal).toBeNull();
+        // The rest of the row is still there — only the money is held back.
+        expect(p.name).toBe('Project A');
+      });
+
+      it('is null on the paginated shape too', async () => {
+        mockPrisma.project.count.mockResolvedValue(1);
+
+        const page = (await service.findAll({ page: 1, pageSize: 10 }, {
+          userId: 'u-1', role: 'VIEWER', canViewFinancials: false,
+        })) as any;
+
+        expect(page.data[0].approvedBudget).toBeNull();
+      });
+
+      it('is returned to a viewer with budget:view', async () => {
+        const [p] = (await service.findAll({}, {
+          userId: 'u-2', role: 'FINANCE', canViewFinancials: true,
+        })) as any[];
+
+        expect(p.approvedBudget).toBe(1000);
+      });
+
+      it('is returned to an internal call with no viewer', async () => {
+        const [p] = (await service.findAll({})) as any[];
+
+        expect(p.approvedBudget).toBe(1000);
+      });
+    });
   });
 
   describe('findById', () => {
@@ -217,6 +264,44 @@ const mockEncryption = {
 
       const result = await service.findById('1', { userId: 'u-pm', role: 'PROJECT_MANAGER' });
       expect(result.name).toBe('Shops at Panther Creek');
+    });
+
+    describe('approvedBudget', () => {
+      beforeEach(() => mockPrisma.project.findUnique.mockResolvedValue({
+        id: '1', name: 'Project A', slug: 'project-a', approvedBudget: 1000,
+        buildings: [], milestones: [], budgetLines: [{ id: 'bl-1' }], commitments: [],
+        actuals: [], sales: [], kpiSnapshots: [],
+      }));
+
+      it('is null for a viewer without budget:view', async () => {
+        const result = await service.findById('1', {
+          userId: 'u-1', role: 'VIEWER', canViewFinancials: false,
+        });
+
+        expect(result.approvedBudget).toBeNull();
+        expect(result.budgetLines).toEqual([]);
+        expect(result.name).toBe('Project A');
+      });
+
+      it('is null through the slug route for a viewer without budget:view', async () => {
+        const result = await service.findBySlug('project-a', { userId: 'u-1', role: 'VIEWER' });
+
+        expect(result.approvedBudget).toBeNull();
+      });
+
+      it('is returned to a viewer with budget:view', async () => {
+        const result = await service.findById('1', {
+          userId: 'u-2', role: 'FINANCE', canViewFinancials: true,
+        });
+
+        expect(result.approvedBudget).toBe(1000);
+      });
+
+      it('is returned to an internal call with no viewer', async () => {
+        const result = await service.findById('1');
+
+        expect(result.approvedBudget).toBe(1000);
+      });
     });
   });
 
@@ -479,6 +564,61 @@ const mockEncryption = {
 
       expect(result).not.toHaveProperty('totalInteriorActuals');
       expect(result).not.toHaveProperty('totalActuals');
+    });
+
+    it('never sends approvedBudget, or a total built from it, without budget:view', async () => {
+      mockPrisma.project.findMany.mockResolvedValue([
+        {
+          id: '5', name: 'Project E', status: 'ACTIVE', phase: 'CONSTRUCTION', approvedBudget: 424242,
+          budgetLines: [], actuals: [{ amount: 420000, interiorProjectId: null }],
+          commitments: [], buildings: [], loans: [], milestones: [],
+        },
+      ]);
+
+      const hidden = await service.getDashboardSummary({
+        userId: 'u-1', role: 'VIEWER', canViewFinancials: false,
+      });
+      const shown = await service.getDashboardSummary({
+        userId: 'u-2', role: 'FINANCE', canViewFinancials: true,
+      });
+
+      expect(JSON.stringify(hidden)).not.toContain('424242');
+      expect(hidden).not.toHaveProperty('totalBudget');
+      expect(shown.totalBudget).toBe(424242);
+    });
+
+    // A Project Manager holds budget:view without loan:view or financial:view.
+    describe('loan totals', () => {
+      beforeEach(() => {
+        mockPrisma.lease.aggregate.mockResolvedValue({ _sum: { monthlyRent: 500 } });
+        mockPrisma.project.findMany.mockResolvedValue([
+          {
+            id: '6', name: 'Project F', status: 'ACTIVE', phase: 'CONSTRUCTION', approvedBudget: 1000,
+            budgetLines: [], actuals: [], commitments: [], buildings: [],
+            loans: [{ monthlyPayment: 30 }], milestones: [],
+          },
+        ]);
+      });
+      afterEach(() => mockPrisma.lease.aggregate.mockResolvedValue({ _sum: { monthlyRent: 0 } }));
+
+      it('leaves out the mortgage, and the net it could be worked out from, without loan access', async () => {
+        const result = await service.getDashboardSummary({
+          userId: 'u-1', role: 'PROJECT_MANAGER', canViewFinancials: true, canViewLoans: false,
+        });
+
+        expect(result).not.toHaveProperty('totalMonthlyMortgage');
+        expect(result).not.toHaveProperty('netMonthlyIncome');
+        // The budget side is untouched.
+        expect(result.totalBudget).toBe(1000);
+        expect(result.totalMonthlyLeaseIncome).toBe(500);
+      });
+
+      it('keeps them with loan access, and for an internal call', async () => {
+        const viewer = { userId: 'u-2', role: 'FINANCE', canViewFinancials: true, canViewLoans: true };
+        for (const result of [await service.getDashboardSummary(viewer), await service.getDashboardSummary()]) {
+          expect(result).toMatchObject({ totalMonthlyMortgage: 30, netMonthlyIncome: 470 });
+        }
+      });
     });
   });
 });

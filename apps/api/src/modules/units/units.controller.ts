@@ -30,8 +30,9 @@ export class UnitsController {
     private timeline: UnitTimelineService,
   ) {}
 
+  // Tenant names and rent, so lease:view — unit:view reaches Construction and Viewer.
   @Get('lease-income')
-  @RequirePermissions('unit:view')
+  @RequirePermissions('lease:view')
   @ApiOperation({ summary: 'Get monthly lease income for a project' })
   getLeaseIncome(@Query('projectId') projectId: string) {
     return this.service.getMonthlyLeaseIncome(projectId);
