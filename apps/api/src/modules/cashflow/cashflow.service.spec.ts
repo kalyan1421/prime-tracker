@@ -48,7 +48,7 @@ describe('CashFlowService — forecast delegation + portfolio scoping', () => {
       summary: {},
     });
 
-    const result = await service.getObligations({ userId: 'u', role: 'FINANCE' }, { projectId: 'p1', granularity: 'quarter' });
+    const result = await service.getObligations({ userId: 'u', role: 'FINANCE', canViewLoans: true }, { projectId: 'p1', granularity: 'quarter' });
 
     // Calendar quarters: Jun = Q2; Jul+Aug+Sep = Q3
     const q2 = result.periods.find((p: any) => p.key === '2026-Q2')!;
@@ -59,6 +59,26 @@ describe('CashFlowService — forecast delegation + portfolio scoping', () => {
     expect(q3.byCategory.misc).toBe(500);
     expect(result.outstandingByCategory.loanPayments).toBe(8000); // 4 months
     expect(result.immediatePayables).toBe(87000); // 65000 + 12000 + 8000 + 2000 (first month)
+  });
+
+  // A Project Manager runs this view on budget:view alone. Every total has to leave the loan
+  // out as well: one that still counted it would give the payment away by subtraction.
+  it('obligations leave loan payments out of the list and every total without loan access', async () => {
+    mockEngine.buildTimeline.mockResolvedValueOnce({
+      monthly: [
+        { month: '2026-06', outflowsByCategory: { loanPayments: 2000, subcontractorAP: 65000, interiorTI: 0, commissions: 0, misc: 500 } },
+      ],
+      summary: {},
+    });
+
+    const result = await service.getObligations({ userId: 'pm', role: 'PROJECT_MANAGER', canViewLoans: false }, { projectId: 'p1' });
+
+    expect(result.categories).toEqual(['subcontractorAP', 'interiorTI', 'commissions', 'misc']);
+    expect(result.outstandingByCategory).not.toHaveProperty('loanPayments');
+    expect(result.periods[0].byCategory).not.toHaveProperty('loanPayments');
+    expect(result.periods[0].total).toBe(65500);
+    expect(result.outstandingTotal).toBe(65500);
+    expect(result.immediatePayables).toBe(65000);
   });
 });
 

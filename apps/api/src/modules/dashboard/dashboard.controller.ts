@@ -29,9 +29,10 @@ export class DashboardController {
     @CurrentUser('role') role: string,
     @CurrentUser('sub') userId: string,
     @CurrentUser('roles') roles?: string[],
+    @CurrentUser('permissions') permissions?: string[],
   ) {
     if (!['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'PROJECT_MANAGER', 'CONSTRUCTION'].includes(role)) throw new ForbiddenException();
-    return this.service.getConstructionDashboard(role, userId, roles);
+    return this.service.getConstructionDashboard(role, userId, roles, permissions ?? []);
   }
 
   @Get('sales')

@@ -441,7 +441,7 @@ export function useDeleteComment() {
 
 // ---- Monthly Lease Income ----
 export function useMonthlyLeaseIncome(projectId: string) {
-  const can = useCan('unit:view');
+  const can = useCan('lease:view');
   return useQuery({
     queryKey: ['lease-income', projectId],
     queryFn: () => api.get('/units/lease-income', { params: { projectId } }).then((r) => r.data),

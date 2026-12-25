@@ -56,6 +56,8 @@ export interface ProjectViewer {
   canViewSales?: boolean;
   /** Whether the viewer may see the open-lead count (lead:view). */
   canViewLeads?: boolean;
+  /** Whether the viewer may see loan totals (loan:view or financial:view). */
+  canViewLoans?: boolean;
 }
 
 /** ANY project-scoped role restricts the viewer; falls back to the primary role. */
@@ -770,15 +772,19 @@ export class ProjectsService {
           totalCommitted,
           budgetVariance: totalBudget - totalActuals,
           totalMonthlyLeaseIncome,
-          totalMonthlyMortgage,
-          netMonthlyIncome: totalMonthlyLeaseIncome - totalMonthlyMortgage,
         }
+      : {};
+    // Loan totals need loan access on top. The net goes with the mortgage: beside the lease
+    // income above, it gives the mortgage away.
+    const debt = showFinancials && (!viewer || viewer.canViewLoans !== false)
+      ? { totalMonthlyMortgage, netMonthlyIncome: totalMonthlyLeaseIncome - totalMonthlyMortgage }
       : {};
 
     return {
       totalProjects: allProjects.length,
       activeProjects: projects.length,
       ...financials,
+      ...debt,
       unitsByStatus,
       projectsByPhase,
       recentMilestones,

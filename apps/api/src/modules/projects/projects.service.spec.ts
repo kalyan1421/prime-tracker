@@ -586,5 +586,39 @@ const mockEncryption = {
       expect(hidden).not.toHaveProperty('totalBudget');
       expect(shown.totalBudget).toBe(424242);
     });
+
+    // A Project Manager holds budget:view without loan:view or financial:view.
+    describe('loan totals', () => {
+      beforeEach(() => {
+        mockPrisma.lease.aggregate.mockResolvedValue({ _sum: { monthlyRent: 500 } });
+        mockPrisma.project.findMany.mockResolvedValue([
+          {
+            id: '6', name: 'Project F', status: 'ACTIVE', phase: 'CONSTRUCTION', approvedBudget: 1000,
+            budgetLines: [], actuals: [], commitments: [], buildings: [],
+            loans: [{ monthlyPayment: 30 }], milestones: [],
+          },
+        ]);
+      });
+      afterEach(() => mockPrisma.lease.aggregate.mockResolvedValue({ _sum: { monthlyRent: 0 } }));
+
+      it('leaves out the mortgage, and the net it could be worked out from, without loan access', async () => {
+        const result = await service.getDashboardSummary({
+          userId: 'u-1', role: 'PROJECT_MANAGER', canViewFinancials: true, canViewLoans: false,
+        });
+
+        expect(result).not.toHaveProperty('totalMonthlyMortgage');
+        expect(result).not.toHaveProperty('netMonthlyIncome');
+        // The budget side is untouched.
+        expect(result.totalBudget).toBe(1000);
+        expect(result.totalMonthlyLeaseIncome).toBe(500);
+      });
+
+      it('keeps them with loan access, and for an internal call', async () => {
+        const viewer = { userId: 'u-2', role: 'FINANCE', canViewFinancials: true, canViewLoans: true };
+        for (const result of [await service.getDashboardSummary(viewer), await service.getDashboardSummary()]) {
+          expect(result).toMatchObject({ totalMonthlyMortgage: 30, netMonthlyIncome: 470 });
+        }
+      });
+    });
   });
 });

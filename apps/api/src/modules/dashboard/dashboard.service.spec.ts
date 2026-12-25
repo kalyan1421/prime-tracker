@@ -186,6 +186,42 @@ describe('DashboardService — interior/TI spend stays out of construction spend
       expect(d).not.toHaveProperty('totalActuals');
       expect(d.projectSummaries[0]).not.toHaveProperty('budgetSpentPct');
     });
+
+    describe('loan total', () => {
+      const withLoan = { ...PROJECT_WITH_FITOUT, loans: [{ principalAmt: 900, drawRequests: [] }] };
+      beforeEach(() => mockPrisma.project.findMany.mockResolvedValue([withLoan]));
+
+      it('is left out for a Project Manager, who keeps the budget figures', async () => {
+        const d: any = await service.getConstructionDashboard('PROJECT_MANAGER', 'u-1', undefined, ['budget:view']);
+
+        expect(d).not.toHaveProperty('totalLoanAvailable');
+        expect(d.totalBudget).toBe(1_000_000);
+      });
+
+      it.each(['loan:view', 'financial:view'])('is returned with %s', async (permission) => {
+        const d: any = await service.getConstructionDashboard('FOUNDER', 'u-1', undefined, ['budget:view', permission]);
+
+        expect(d.totalLoanAvailable).toBe(900);
+      });
+
+      // The cache is shared by everyone with the same primary role, so what is stored must
+      // not depend on who asked first.
+      it('is decided per person, not by whoever filled the shared cache', async () => {
+        const store = new Map<string, any>();
+        mockCache.wrap.mockImplementation(async (key: string, _t: number, fn: () => any) => {
+          if (!store.has(key)) store.set(key, await fn());
+          return store.get(key);
+        });
+
+        const blind: any = await service.getConstructionDashboard('EXECUTIVE', 'u-1', undefined, ['budget:view']);
+        const full: any = await service.getConstructionDashboard('EXECUTIVE', 'u-2', undefined, ['budget:view', 'loan:view']);
+        const blindAgain: any = await service.getConstructionDashboard('EXECUTIVE', 'u-1', undefined, ['budget:view']);
+
+        expect(blind).not.toHaveProperty('totalLoanAvailable');
+        expect(full.totalLoanAvailable).toBe(900);
+        expect(blindAgain).not.toHaveProperty('totalLoanAvailable');
+      });
+    });
   });
 });
 

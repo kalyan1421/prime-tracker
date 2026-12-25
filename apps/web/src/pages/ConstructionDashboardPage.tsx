@@ -367,12 +367,14 @@ function UpdateUnitProgressCard({
 }
 
 export default function ConstructionDashboardPage() {
-  const { user, hasPermission } = useAuthStore();
+  const { user, hasPermission, hasAnyPermission } = useAuthStore();
   const navigate = useNavigate();
   const { data, isLoading, error } = useConstructionDashboard();
   const role = user?.role || '';
   // Construction is blind to financials (no budget:view); the API omits the figures too.
   const canViewFinancials = hasPermission('budget:view');
+  // A Project Manager has the budget but not the loans; the API omits the loan total too.
+  const canViewLoans = hasAnyPermission('loan:view', 'financial:view');
   const canViewChecklist = hasPermission('checklist:view');
   const canEditChecklist = hasPermission('checklist:edit');
 
@@ -429,14 +431,14 @@ export default function ConstructionDashboardPage() {
         )}
       </div>
 
-      {/* Zone A2 — Financial Overview (budget:view roles only — PM + leadership, not Construction) */}
+      {/* Zone A2 — Financial Overview (budget:view roles only — PM + leadership, not Construction; the loan total needs loan access) */}
       {canViewFinancials && (
       <Card shadow="sm" className="mb-6">
         <CardHeader className="pb-2">
           <p className="font-semibold text-sm text-amber-700">Construction Financials</p>
         </CardHeader>
         <CardBody className="pt-0">
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          <div className={`grid grid-cols-2 sm:grid-cols-2 ${canViewLoans ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-4`}>
             <StatCard
               label="Total Budget Allocated"
               value={fmt(d.totalBudget)}
@@ -459,13 +461,15 @@ export default function ConstructionDashboardPage() {
               colorScheme={d.budgetVariance >= 0 ? 'green' : 'red'}
               variant="construction"
             />
-            <StatCard
-              label="Total Loan Available"
-              value={fmt(d.totalLoanAvailable)}
-              helpText="total principal committed"
-              variant="construction"
-              colorScheme="purple"
-            />
+            {canViewLoans && (
+              <StatCard
+                label="Total Loan Available"
+                value={fmt(d.totalLoanAvailable)}
+                helpText="total principal committed"
+                variant="construction"
+                colorScheme="purple"
+              />
+            )}
           </div>
         </CardBody>
       </Card>

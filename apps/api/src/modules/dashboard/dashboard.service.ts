@@ -6,7 +6,8 @@ import { EncryptionService } from '../../common/encryption/encryption.service';
 import { Prisma } from '@prisma/client';
 import { projectBudgetFigures } from '../budgets/project-budget';
 
-// Roles on the construction dashboard that may see budget/spend/loan figures.
+// Roles on the construction dashboard that may see budget/spend figures. The loan total
+// needs loan access on top (see getConstructionDashboard): a PM has the budget, not the loans.
 // Construction is fully blind to financials (no budget:view); PM + leadership keep them.
 const CONSTRUCTION_FINANCIAL_ROLES = ['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'PROJECT_MANAGER'];
 
@@ -276,18 +277,25 @@ export class DashboardService {
   }
 
   // ---- Construction Dashboard ----
-  async getConstructionDashboard(role: string, userId?: string, roles?: string[]) {
+  /** `permissions` omitted = an internal call, which sees everything its role does. */
+  async getConstructionDashboard(role: string, userId?: string, roles?: string[], permissions?: string[]) {
     // Scoped roles (PM/Construction) see only their projects, so the result is
     // per-user — bypass the role-keyed shared cache for them.
-    if (this.access.isScoped(role, roles)) {
-      return this.computeConstructionDashboard(role, userId, roles);
+    const dashboard = this.access.isScoped(role, roles)
+      ? await this.computeConstructionDashboard(role, userId, roles)
+      : await this.cache.wrap(
+          `dashboard:construction:${role}`,
+          DASHBOARD_TTL,
+          () => this.computeConstructionDashboard(role),
+          { tags: [DASHBOARD_TAG] },
+        );
+
+    if (!permissions || permissions.includes('loan:view') || permissions.includes('financial:view')) {
+      return dashboard;
     }
-    return this.cache.wrap(
-      `dashboard:construction:${role}`,
-      DASHBOARD_TTL,
-      () => this.computeConstructionDashboard(role),
-      { tags: [DASHBOARD_TAG] },
-    );
+    // Decided per person and after the cache, on a copy: the cached object is shared.
+    const { totalLoanAvailable: _hidden, ...withoutLoans } = dashboard as typeof dashboard & { totalLoanAvailable?: number };
+    return withoutLoans;
   }
 
   private async computeConstructionDashboard(role: string, userId?: string, roles?: string[]) {
