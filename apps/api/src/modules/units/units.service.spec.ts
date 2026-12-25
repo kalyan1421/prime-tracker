@@ -464,3 +464,61 @@ describe('UnitsService.findById — unit loan figures', () => {
     expect(sel.encryptedFields).toBe(true);
   });
 });
+
+/**
+ * GET /units?projectId= needs only unit:view, so every row it returns has to hold back the
+ * loan figures the same way findById does: loan:view or financial:view, nothing less.
+ */
+describe('UnitsService.findByProject — loan redaction', () => {
+  const unitRow = {
+    id: 'u1', unitNumber: '101',
+    building: { id: 'b1', name: 'Building 1' },
+    leases: [{ id: 'le1', monthlyRent: 10 }],
+    sales: [{ id: 's1', salePrice: 20 }],
+    loans: [{ id: 'l1', loanType: 'CONSTRUCTION', monthlyPayment: 30 }],
+    _count: { comments: 0, sales: 1, leases: 1, loans: 1 },
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPrisma.unit.findMany.mockResolvedValue([unitRow]);
+  });
+
+  it('returns no loans with unit:view alone', async () => {
+    const [u]: any[] = await makeService().findByProject('p1', ['unit:view']);
+    expect(u.loans).toEqual([]);
+  });
+
+  // The holders of BOTH lease:view and sales:view took an early return that skipped
+  // redaction altogether.
+  it('returns no loans to a viewer who holds lease:view and sales:view but no loan permission', async () => {
+    const [u]: any[] = await makeService().findByProject('p1', ['unit:view', 'lease:view', 'sales:view']);
+    expect(u.loans).toEqual([]);
+    expect(u.leases).toHaveLength(1);
+    expect(u.sales).toHaveLength(1);
+  });
+
+  it.each(['loan:view', 'financial:view'])('returns the loans with %s', async (permission) => {
+    const [u]: any[] = await makeService().findByProject('p1', ['unit:view', permission]);
+    expect(u.loans).toEqual(unitRow.loans);
+    // One permission does not carry the others along.
+    expect(u.leases).toEqual([]);
+    expect(u.sales).toEqual([]);
+  });
+
+  it('returns everything to a viewer who holds all three', async () => {
+    const [u]: any[] = await makeService().findByProject('p1', ['lease:view', 'sales:view', 'loan:view']);
+    expect(u).toEqual(unitRow);
+  });
+
+  it('keeps _count.loans either way — the delete dialog reads it', async () => {
+    const [u]: any[] = await makeService().findByProject('p1', ['unit:view']);
+    expect(u._count.loans).toBe(1);
+  });
+
+  // Unlike ProjectsService, omitting the permissions here means "none", as in findById.
+  it('fails closed when no permissions are passed', async () => {
+    const [u]: any[] = await makeService().findByProject('p1');
+    expect(u.loans).toEqual([]);
+  });
+});

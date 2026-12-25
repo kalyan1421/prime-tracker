@@ -199,6 +199,8 @@ export class ProjectsService {
       const { buildings, budgetLines, actuals, ...rest } = p;
       return {
         ...rest,
+        // A column on Project, so it arrives with `rest` and has to be redacted by name.
+        approvedBudget: showFinancials ? rest.approvedBudget : null,
         unitCount,
         soldCount: showSales ? soldCount : null,
         openLeadCount: showLeads ? p._count.leads : null,
@@ -254,16 +256,17 @@ export class ProjectsService {
     // gated on loan:view) — omitted rather than redacted since nothing on this
     // endpoint needs to show even an aggregate of them.
     //
-    // budgetLines/commitments/actuals/kpiSnapshots (budget:view) and sales
-    // (sales:view) DO need redaction, not omission — the Overview tab everyone can
+    // approvedBudget/budgetLines/commitments/actuals/kpiSnapshots (budget:view) and
+    // sales (sales:view) DO need redaction, not omission — the Overview tab everyone can
     // open still needs the rest of `project`, so the whole endpoint can't be gated,
-    // and the frontend already relies on these keys existing (as `[]`) rather than
-    // being absent. Omitting `viewer` means an internal call — full visibility,
+    // and the frontend already relies on these keys existing (as `null`/`[]`) rather
+    // than being absent. Omitting `viewer` means an internal call — full visibility,
     // same convention as findAll above.
     const showFinancials = !viewer || !!viewer.canViewFinancials;
     const showSales = !viewer || !!viewer.canViewSales;
     return {
       ...project,
+      approvedBudget: showFinancials ? project.approvedBudget : null,
       budgetLines: showFinancials ? project.budgetLines : [],
       commitments: showFinancials ? project.commitments : [],
       actuals: showFinancials ? project.actuals : [],
