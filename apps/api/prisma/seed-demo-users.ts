@@ -53,6 +53,7 @@ const demoUsers = [
   { id: 'demo-user-marketing',       email: 'marketing@prime.dev',      name: 'Demo Marketing',     role: 'MARKETING'       as const },
   { id: 'demo-user-legal',           email: 'legal@prime.dev',          name: 'Demo Legal',         role: 'LEGAL'           as const },
   { id: 'demo-user-viewer',          email: 'viewer@prime.dev',         name: 'Demo Viewer',        role: 'VIEWER'          as const },
+  { id: 'demo-user-website_editor',  email: 'website@prime.dev',        name: 'Demo Website Editor', role: 'WEBSITE_EDITOR'  as const },
 ];
 
 async function main() {

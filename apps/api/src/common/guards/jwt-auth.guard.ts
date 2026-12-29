@@ -6,6 +6,7 @@ import { ROLE_PERMISSIONS, UserRole } from '@prime-tracker/shared';
 const VALID_DEMO_ROLES: string[] = [
   'SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING', 'AR_AP',
   'PROJECT_MANAGER', 'CONSTRUCTION', 'SALES', 'MARKETING', 'LEGAL', 'VIEWER',
+  'WEBSITE_EDITOR',
 ];
 
 /**

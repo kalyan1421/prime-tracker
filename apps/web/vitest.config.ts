@@ -24,7 +24,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     // E2E lives in e2e/ and is Playwright's. Without this, vitest tries to collect those
     // files, fails on Playwright's imports, and reports a broken suite that is not broken.
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'src/website/test/*.test.js'],
     css: false,
   },
 });

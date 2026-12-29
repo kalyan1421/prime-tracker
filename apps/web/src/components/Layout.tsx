@@ -10,7 +10,7 @@ import {
   FiHome, FiFolder, FiSettings, FiLogOut, FiChevronDown, FiShield, FiUser,
   FiMenu, FiPieChart, FiBell, FiUsers, FiCheck, FiTarget, FiBriefcase,
   FiCheckSquare, FiPackage, FiX, FiBarChart2, FiGrid, FiTrendingUp,
-  FiRss, FiTool, FiDollarSign, FiMessageSquare, FiFileText, FiColumns, FiCalendar,
+  FiRss, FiTool, FiDollarSign, FiMessageSquare, FiFileText, FiColumns, FiCalendar, FiGlobe,
 } from 'react-icons/fi';
 import type { IconType } from 'react-icons';
 import { Suspense, useEffect, useState } from 'react';
@@ -45,17 +45,18 @@ function RoleBadge({ role, roles }: { role: string; roles?: string[] }) {
 }
 
 const BASE_NAV_ITEMS = [
-  { label: 'Dashboard', icon: FiHome, pathKey: 'dashboard' },
-  { label: 'Projects', icon: FiFolder, path: '/projects' },
+  { label: 'Dashboard', icon: FiHome, pathKey: 'dashboard', permission: 'project:view' },
+  { label: 'Projects', icon: FiFolder, path: '/projects', permission: 'project:view' },
   { label: 'Updates', icon: FiRss, path: '/updates', permission: 'updateBoard:view' },
   { label: 'Site Tracker', icon: FiColumns, path: '/site-tracker', permission: 'siteTracker:view' },
-  { label: 'Inventory', icon: FiPackage, path: '/inventory' },
+  { label: 'Inventory', icon: FiPackage, path: '/inventory', permission: 'unit:view' },
   // December plan, phase 5: every sale and lease by month, with what was paid and when.
   { label: 'Deals & Collections', icon: FiDollarSign, path: '/collections', anyPermission: ['sales:view', 'lease:view', 'financial:view'] },
   { label: 'Fit-Out & Payments', icon: FiGrid, path: '/interior', permission: 'interior:view' },
   { label: 'Cash Flow', icon: FiTrendingUp, path: '/cashflow', permission: 'financial:view' },
   { label: 'Leads', icon: FiTarget, path: '/leads', permission: 'lead:view' },
   { label: 'Ads & Campaigns', icon: FiBarChart2, path: '/campaigns', permission: 'campaign:view' },
+  { label: 'Website', icon: FiGlobe, path: '/website', section: true, permission: 'website:view' },
   { label: 'Investors', icon: FiBriefcase, path: '/investors', permission: 'investor:view' },
   { label: 'Brokers', icon: FiUsers, path: '/brokers', permission: 'broker:view' },
   // Any-of: the Reports hub holds four independently gated report tabs, so the link
@@ -64,6 +65,8 @@ const BASE_NAV_ITEMS = [
   { label: 'Reports', icon: FiPieChart, pathKey: 'reports', anyPermission: ['financial:view', 'sales:view', 'lease:view', 'loan:view', 'milestone:view'] },
   { label: 'Admin', icon: FiUsers, path: '/admin', permission: 'user:manage' },
 ];
+
+const pageKey = (pathname: string) => (/^\/website(\/|$)/.test(pathname) ? '/website' : pathname);
 
 function getDashPath(role: string) {
   if (['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE'].includes(role)) return '/dashboard/founder';
@@ -255,7 +258,7 @@ function Sidebar({
           <Tooltip key={item.path} content={collapsed ? item.label : ''} placement="right" isDisabled={!collapsed}>
             <NavLink
               to={item.path}
-              end={!isDashItem && !isReportsItem}
+              end={!isDashItem && !isReportsItem && !item.section}
               onClick={onMobileClose}
               className={({ isActive }) => {
                 const active = isActive
@@ -600,8 +603,10 @@ export default function Layout() {
         >
           {/* Per-page boundary: a render throw on one page shows the fallback in the
               content area only — the sidebar/topbar stay intact. Keyed by pathname so
-              navigating to another route remounts it and clears the caught error. */}
-          <ErrorBoundary key={location.pathname} section="page">
+              navigating to another route remounts it and clears the caught error. The
+              website editor is one page: remounting it on every tab would download the
+              site's content again, and it has a boundary of its own inside. */}
+          <ErrorBoundary key={pageKey(location.pathname)} section="page">
             {/* Pages load on demand (utils/lazyPage); the sidebar and top bar stay put
                 while a page's code arrives. */}
             <Suspense fallback={<LoadingState />}>

@@ -57,7 +57,7 @@ export default function AdminPage() {
 // ---- Users Panel ----
 const ROLES = [
   'SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE', 'FINANCE', 'ACCOUNTING', 'AR_AP',
-  'PROJECT_MANAGER', 'CONSTRUCTION', 'SALES', 'MARKETING', 'LEGAL', 'VIEWER',
+  'PROJECT_MANAGER', 'CONSTRUCTION', 'SALES', 'MARKETING', 'LEGAL', 'VIEWER', 'WEBSITE_EDITOR',
 ];
 
 const ROLE_CHIP_COLOR: Record<string, 'primary' | 'success' | 'secondary' | 'warning' | 'danger' | 'default'> = {
@@ -73,6 +73,7 @@ const ROLE_CHIP_COLOR: Record<string, 'primary' | 'success' | 'secondary' | 'war
   MARKETING: 'secondary',
   LEGAL: 'default',
   VIEWER: 'default',
+  WEBSITE_EDITOR: 'default',
 };
 
 // Role categories for the multi-role picker grid
@@ -99,7 +100,7 @@ const ROLE_CATEGORIES = [
     label: 'Support',
     color: 'bg-gray-50 border-gray-200',
     chipColor: 'default' as const,
-    roles: ['LEGAL', 'VIEWER'],
+    roles: ['LEGAL', 'VIEWER', 'WEBSITE_EDITOR'],
   },
 ];
 

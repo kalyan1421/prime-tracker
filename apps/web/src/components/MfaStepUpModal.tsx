@@ -49,10 +49,12 @@ export default function MfaStepUpModal() {
       // Drains the queue — every request waiting on this step-up retries
       // now, picking up the fresh token via the request interceptor.
       resolveMfaStepUp();
-    } catch {
+    } catch (err: any) {
       // Invalid code — let the user retry. Do NOT reject the queue here;
       // only Cancel should fail the pending request(s).
-      setError('Invalid code — please try again.');
+      setError(err?.response?.status === 429
+        ? 'Too many codes were entered from here in the last minute. Wait a minute, then try again.'
+        : 'Invalid code — please try again.');
       setToken('');
     }
   };

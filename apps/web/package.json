@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@heroui/react": "^2.8.9",
+    "@react-three/drei": "9.122.0",
+    "@react-three/fiber": "8.18.0",
     "@tanstack/react-query": "^5.17.0",
     "@tanstack/react-table": "^8.11.0",
     "autoprefixer": "^10.4.27",
@@ -32,6 +34,7 @@
     "socket.io-client": "^4.8.3",
     "tailwind-variants": "^3.2.2",
     "tailwindcss": "^4.2.1",
+    "three": "0.185.1",
     "zustand": "^4.4.7"
   },
   "devDependencies": {

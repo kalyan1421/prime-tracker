@@ -3,13 +3,32 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 
+/**
+ * three's DRACOLoader names its decoder files with `new URL(…, import.meta.url)`, which makes
+ * Vite copy 1.3 MB of them into the build although the 3D viewer is pointed at public/draco.
+ * This turns those names into plain paths, so nothing extra is emitted. If three changes the
+ * line the pattern stops matching and the files come back; the viewer works either way.
+ */
+function selfHostedDraco() {
+  const DECODER_URL = /new URL\(\s*'\.\.\/libs\/draco\/(?:gltf\/)?([\w.]+)',\s*import\.meta\.url\s*\)\.toString\(\)/g;
+  return {
+    name: 'self-hosted-draco',
+    enforce: 'pre' as const,
+    transform(code: string, id: string) {
+      if (!id.includes('three/examples/jsm/loaders/DRACOLoader')) return null;
+      const next = code.replace(DECODER_URL, (_match, file: string) => `'/draco/${file}'`);
+      return next === code ? null : { code: next, map: null };
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // loadEnv (not bare process.env) so API_PORT can live in the gitignored
   // apps/web/.env alongside the other local settings.
   const env = { ...loadEnv(mode, __dirname, ''), ...process.env };
 
   return {
-    plugins: [tailwindcss(), react()],
+    plugins: [selfHostedDraco(), tailwindcss(), react()],
     resolve: {
       alias: { '@': path.resolve(__dirname, './src') },
     },

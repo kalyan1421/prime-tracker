@@ -3,6 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import type { IncomingMessage } from 'http';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import helmet from 'helmet';
 import * as path from 'path';
@@ -115,6 +116,17 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
+
+  // A website property is saved whole — every unit, photo and 3D tag — and passes Express's
+  // 100 KB. 1 MB is the website's own limit. Every other route keeps the small one: Nest adds
+  // its default JSON parser only when none is registered, so that is the second line. Both keep
+  // `rawBody`, which is what an edit's signature covers.
+  app.useBodyParser('json', {
+    limit: '1mb',
+    type: (req: IncomingMessage) =>
+      /^\/api\/website\//.test(req.url ?? '') && /^application\/json/i.test(req.headers['content-type'] ?? ''),
+  });
+  app.useBodyParser('json', {});
 
   // WebSocket adapter (Socket.IO)
   app.useWebSocketAdapter(new IoAdapter(app));

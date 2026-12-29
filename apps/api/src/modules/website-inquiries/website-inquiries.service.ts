@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ProjectAccessService } from '../../common/access/project-access.service';
 import { LeadsService } from '../leads/leads.service';
 import { IntakeInquiryDto } from './website-inquiry.dto';
+import { assignToOwner, claimWebsiteLead } from './website-lead-owners';
 
 const FORM_LABELS: Record<string, string> = {
   contact: 'Contact', interiors: 'Interiors', franchise: 'Franchise', collab: 'Collaboration',
@@ -99,8 +100,27 @@ export class WebsiteInquiriesService {
     if (!project || !allowed) throw new NotFoundException('Project not found');
 
     const leadId = await this.toLead(inquiry, projectId, viewer.userId);
+    // Sorting it onto a project is opening it.
+    await claimWebsiteLead(this.prisma, inquiry.externalId, viewer.userId);
     if (remember && inquiry.propertySlug) await this.remember(inquiry.propertySlug, projectId);
     return { id, leadId };
+  }
+
+  /**
+   * Someone opened a website lead on the Leads page. The first to do it answers it, unless a
+   * colleague already opened the same enquiry on the Website page.
+   */
+  async openLead(leadId: string, viewer: Viewer) {
+    const lead = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { projectId: true, assignedTo: true, websiteInquiries: { orderBy: { submittedAt: 'asc' }, take: 1, select: { externalId: true } } },
+    });
+    const allowed = lead && (!this.access.isScoped(viewer.role, viewer.roles) || (await this.access.isMember(viewer.userId, lead.projectId)));
+    if (!allowed) throw new NotFoundException('Lead not found');
+    const enquiry = lead.websiteInquiries[0];
+    if (!enquiry || lead.assignedTo) return { claimed: false };
+    const { owner } = await claimWebsiteLead(this.prisma, enquiry.externalId, viewer.userId);
+    return { claimed: owner?.id === viewer.userId, owner };
   }
 
   async dismiss(id: string, userId: string) {
@@ -194,6 +214,8 @@ export class WebsiteInquiriesService {
         leadId = lead.id;
       }
       await this.prisma.websiteInquiry.update({ where: { id: inquiry.id }, data: { leadId, claimedAt: null } });
+      // An editor may have opened it on the Website page while it waited for a project.
+      await assignToOwner(this.prisma, leadId as string, inquiry.externalId);
       this.logger.log(`Website enquiry ${inquiry.externalId} → ${existing ? 'existing' : 'new'} lead ${leadId}`);
       return leadId as string;
     } catch (err) {

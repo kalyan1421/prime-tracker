@@ -32,6 +32,8 @@ locals {
     "QB_CLIENT_ID",
     # The website API's /api/integrations/tracker/snapshot URL. Not secret.
     "WEBSITE_SYNC_URL",
+    # "true" lets staff edit the public website from the tracker. Off at REPLACE_ME.
+    "WEBSITE_EDITOR_ENABLED",
   ]
 }
 
