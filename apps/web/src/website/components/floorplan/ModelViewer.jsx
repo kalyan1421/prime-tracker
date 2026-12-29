@@ -1100,17 +1100,18 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
 
       {labels.map(({ unit, logo, position }) => {
         // Every unit says what it is on offer as, in its status's colour, under the
-        // tenant's mark if it has one. The open unit's label is ringed, so it can be
+        // tenant's mark, or its name if it has none. The open unit's label is ringed, so it can be
         // found. A site-model entry wraps the unit record; a per-building one is it.
         const record = unit.unit ?? unit
         const tag = !unit.kind || unit.kind === 'unit' ? unitTag(record) : null
+        const name = logo ? '' : (record.tenant ?? '').trim()
         const isOpen = selected.size === 1 && selected.has(unit.index)
         const marks = unit.kind === 'building' ? buildingMarks(unit.building) : []
         return (
         <Html
           // The declutter pass measures a label once, so one whose contents
           // change has to be a new label.
-          key={`${unit.index}:${tag?.short ?? ''}:${logo ? 'logo' : ''}`}
+          key={`${unit.index}:${tag?.short ?? ''}:${logo ? 'logo' : name}`}
           position={position}
           center
           // Hidden while the block it names is behind other geometry. Without
@@ -1173,6 +1174,14 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
                       className={`flex h-8 w-full min-w-[4.5rem] items-center justify-center px-1.5 py-1 max-sm:h-6 max-sm:min-w-14 max-sm:py-0.5 group-data-[level=number]/label:hidden ${logoGround(record)}`}
                     >
                       <img src={sized(logo, 160)} alt="" className="max-h-full max-w-[4.5rem] object-contain" />
+                    </span>
+                  )}
+                  {name && (
+                    <span
+                      data-name
+                      className="w-max max-w-[6rem] bg-white px-1.5 py-1 text-center font-site-body text-[10px] font-semibold leading-tight text-black max-sm:max-w-[4.75rem] max-sm:px-1 max-sm:py-0.5 max-sm:text-[9px] group-data-[level=number]/label:hidden"
+                    >
+                      <span className="line-clamp-2">{name}</span>
                     </span>
                   )}
                   <span className={`flex w-full items-center justify-center gap-1.5 whitespace-nowrap px-2 py-0.5 font-site-body text-[10px] font-bold max-sm:gap-1 max-sm:px-1 max-sm:text-[9px] ${tag.chip}`}>
@@ -1316,7 +1325,7 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor,
           return [card.offsetWidth, card.offsetHeight]
         })
         if (!measured[0][0]) continue
-        sizes.current.set(node, { measured, card, stem: node.querySelector('[data-stem]'), hasLogo: Boolean(node.querySelector('[data-stem] ~ [data-card] img')), lift: 0, shift: 0 })
+        sizes.current.set(node, { measured, card, stem: node.querySelector('[data-stem]'), hasMark: Boolean(node.querySelector('[data-stem] ~ [data-card] :is(img, [data-name])')), lift: 0, shift: 0 })
       }
       const own = sizes.current.get(node)
       const box = (level, lift, shift = 0) => ({
@@ -1350,9 +1359,9 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor,
 
     for (const { node, own, box, fits, smallest, anchorY } of growing) {
       // Where it already is comes first, so a label does not hop about in an orbit.
-      // Only a mark is worth raising a card for. On a plan there is no "above": a
+      // Only a mark or a name is worth raising a card for. On a plan there is no "above": a
       // raised card would sit on the next unit.
-      const lifts = !own.hasLogo || flat ? [0, own.nudge] : LIFTS.includes(own.lift) ? [own.lift, ...LIFTS] : LIFTS
+      const lifts = !own.hasMark || flat ? [0, own.nudge] : LIFTS.includes(own.lift) ? [own.lift, ...LIFTS] : LIFTS
       let level = LEVELS.length - 1
       let lift = own.nudge
       let shift = 0
@@ -1360,7 +1369,7 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor,
         // A raised card may also lean to either side, its stem at its edge, so
         // units one behind another on screen can each show their mark.
         const lean = own.measured[l][0] / 2 - 6
-        const spots = lifts.flatMap((up) => (up > 0 && own.hasLogo && !flat ? [0, lean, -lean].map((across) => [up, across]) : [[up, 0]]))
+        const spots = lifts.flatMap((up) => (up > 0 && own.hasMark && !flat ? [0, lean, -lean].map((across) => [up, across]) : [[up, 0]]))
         spots.sort((a, b) => Number(b[0] === own.lift && b[1] === own.shift) - Number(a[0] === own.lift && a[1] === own.shift))
         for (const [up, across] of spots) {
           const it = box(l, up, across)
