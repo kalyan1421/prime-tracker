@@ -349,6 +349,8 @@ export class AuthService {
     email: string,
     role: UserRole,
     mfaVerified: boolean,
+    /** When this sign-in last proved its code. Carried through refreshes, unlike `mfaVerified`. */
+    mfaVerifiedAt: Date | null = null,
   ): Promise<TokenPair> {
     const permissions = ROLE_PERMISSIONS[role] || [];
 
@@ -358,6 +360,7 @@ export class AuthService {
       role,
       permissions,
       mfaVerified,
+      ...(mfaVerifiedAt && { mfaAt: mfaVerifiedAt.getTime() }),
     };
 
     const accessToken = this.jwt.sign(payload, {
@@ -375,6 +378,7 @@ export class AuthService {
         tokenHash: hashRefreshToken(refreshTokenValue),
         userId,
         expiresAt,
+        mfaVerifiedAt,
       },
     });
 
@@ -459,7 +463,9 @@ export class AuthService {
       stored.user.id,
       stored.user.email,
       stored.user.role as UserRole,
+      // The money routes' step-up ends with the access token; the website's lasts the day.
       false,
+      stored.mfaVerifiedAt,
     );
   }
 
@@ -671,6 +677,13 @@ export class AuthService {
       throw new UnauthorizedException(result === 'replayed' ? TOTP_REPLAYED_MESSAGE : 'Invalid TOTP code');
     }
 
+    // The website's day-long proof belongs to the authenticator being removed. Refreshing
+    // copies it forward, so without this it would vouch for the next authenticator too.
+    await this.prisma.refreshToken.updateMany({
+      where: { userId, mfaVerifiedAt: { not: null } },
+      data: { mfaVerifiedAt: null },
+    });
+
     await this.prisma.user.update({
       where: { id: userId },
       data: { mfaEnabled: false, mfaSecret: null, mfaLastUsedStep: null },
@@ -707,7 +720,7 @@ export class AuthService {
     });
 
     // Issue new tokens with mfaVerified = true
-    return this.generateTokens(user.id, user.email, user.role as UserRole, true);
+    return this.generateTokens(user.id, user.email, user.role as UserRole, true, new Date());
   }
 
   /**

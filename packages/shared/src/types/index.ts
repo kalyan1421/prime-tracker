@@ -17,6 +17,8 @@ export enum UserRole {
   MARKETING = 'MARKETING',
   LEGAL = 'LEGAL',
   VIEWER = 'VIEWER',
+  /** Edits the public website from the tracker, and nothing else in it. */
+  WEBSITE_EDITOR = 'WEBSITE_EDITOR',
   // Buyer portal role (Phase 2 of Document Vault rollout) — sees only their own unit.
   // Mirrors prisma/schema.prisma's UserRole exactly; the two were out of sync (CLIENT
   // existed in the DB enum but not here), which silently resolved any CLIENT user's
@@ -352,6 +354,18 @@ export const PERMISSIONS = {
   // Global Update Board (org-wide chat/announcement feed, not project-scoped)
   UPDATE_BOARD_VIEW: 'updateBoard:view',
   UPDATE_BOARD_CREATE: 'updateBoard:create',
+
+  // Public website, edited from the tracker (Dec 2026). Separate from every project
+  // permission: someone who edits the website sees what is on it, not the projects behind it.
+  WEBSITE_VIEW: 'website:view',
+  WEBSITE_EDIT: 'website:edit',
+  /** The enquiries sent through the website's forms. */
+  WEBSITE_LEADS: 'website:leads',
+  /**
+   * See and publish what the public site withholds: the owner of a sold unit, what a let or
+   * sold space went for. Editors work without it and are only told such a value exists.
+   */
+  WEBSITE_MANAGE: 'website:manage',
 
   // Investors
   INVESTOR_VIEW: 'investor:view',
@@ -748,6 +762,13 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     PERMISSIONS.DAILYLOG_VIEW,
     PERMISSIONS.UPDATE_BOARD_VIEW,
   ],
+  // The website and its enquiries, and nothing about the projects behind it (Kalyan,
+  // 26 Dec 2026). Hidden prices and owners' names need WEBSITE_MANAGE, which this lacks.
+  [UserRole.WEBSITE_EDITOR]: [
+    PERMISSIONS.WEBSITE_VIEW,
+    PERMISSIONS.WEBSITE_EDIT,
+    PERMISSIONS.WEBSITE_LEADS,
+  ],
   // Buyer portal (Phase 2) — not built yet, so deliberately empty rather than granted any
   // of the internal-staff permissions above. A CLIENT account today can only reach the
   // handful of self-scoped routes that carry no @RequirePermissions at all (own profile,
@@ -828,6 +849,11 @@ export const ACCESS_GRANTS = {
       PERMISSIONS.CAMPAIGN_DELETE,
     ],
   },
+  WEBSITE_EDIT: {
+    label: 'Website: edit',
+    description: 'Edit the public website and answer the enquiries sent through it',
+    permissions: [PERMISSIONS.WEBSITE_VIEW, PERMISSIONS.WEBSITE_EDIT, PERMISSIONS.WEBSITE_LEADS],
+  },
 } as const satisfies Record<string, { label: string; description: string; permissions: readonly string[] }>;
 
 export type AccessGrant = keyof typeof ACCESS_GRANTS;
@@ -866,6 +892,7 @@ export const ROLE_META: Record<UserRole, { label: string; description: string; c
   [UserRole.MARKETING]: { label: 'Marketing', description: 'Lead management, marketing documents, and sales reporting', category: 'operations' },
   [UserRole.LEGAL]: { label: 'Legal', description: 'Contract review, lease/sale oversight, and legal documents', category: 'support' },
   [UserRole.VIEWER]: { label: 'Viewer', description: 'Read-only access to projects, buildings, units, and milestones', category: 'support' },
+  [UserRole.WEBSITE_EDITOR]: { label: 'Website Editor', description: 'Edits the public website and answers its enquiries. Sees no projects, money or hidden prices', category: 'support' },
   [UserRole.CLIENT]: { label: 'Client', description: 'Buyer portal (Phase 2, not yet implemented) — will see only their own unit', category: 'support' },
 };
 
@@ -931,6 +958,7 @@ export const PERMISSION_CATEGORIES: { key: string; label: string; permissions: s
   { key: 'comments', label: 'Comments', permissions: ['comment:view', 'comment:edit'] },
   { key: 'reports', label: 'Reports', permissions: ['report:portfolio', 'report:sales', 'report:revenue', 'report:debt'] },
   { key: 'siteVisits', label: 'Site Visits', permissions: ['siteVisit:view', 'siteVisit:request', 'siteVisit:approve', 'availability:manage'] },
+  { key: 'website', label: 'Public Website', permissions: ['website:view', 'website:edit', 'website:leads', 'website:manage'] },
   { key: 'admin', label: 'Administration', permissions: ['user:manage', 'role:manage', 'audit:view', 'quickbooks:manage', 'system:config', 'org:manage'] },
 ];
 

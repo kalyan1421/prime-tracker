@@ -219,6 +219,15 @@ describe('MFA: re-enrolment and replay', () => {
       data: { mfaEnabled: false, mfaSecret: null, mfaLastUsedStep: null },
     });
   });
+
+  it('disabling ends the website proof on open sessions, so a new authenticator must earn its own', async () => {
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(enrolled());
+    await service.disableMfa('u1', codeAt(NOW));
+    expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', mfaVerifiedAt: { not: null } },
+      data: { mfaVerifiedAt: null },
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------

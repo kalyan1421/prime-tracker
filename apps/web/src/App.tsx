@@ -47,6 +47,7 @@ const CashflowPage = lazyPage(() => import('./pages/CashflowPage'));
 const BrokersPage = lazyPage(() => import('./pages/BrokersPage'));
 const RentHistoryImportPage = lazyPage(() => import('./pages/RentHistoryImportPage'));
 const SaleHistoryImportPage = lazyPage(() => import('./pages/SaleHistoryImportPage'));
+const WebsitePage = lazyPage(() => import('./pages/WebsitePage'));
 
 /**
  * `permission` accepts an array for pages that are a hub over several independently
@@ -75,8 +76,10 @@ function ProtectedRoute({ children, permission }: { children: React.ReactNode; p
 }
 
 function RootRedirect() {
-  const { user } = useAuthStore();
+  const { user, hasPermission } = useAuthStore();
   const role = user?.role ?? '';
+  // A website editor works on the website and nothing else here.
+  if (hasPermission('website:view') && !hasPermission('project:view')) return <Navigate to="/website" replace />;
   if (['SUPER_ADMIN', 'FOUNDER', 'EXECUTIVE'].includes(role)) return <Navigate to="/dashboard/founder" replace />;
   if (['CONSTRUCTION', 'PROJECT_MANAGER'].includes(role)) return <Navigate to="/dashboard/construction" replace />;
   if (['SALES', 'MARKETING'].includes(role)) return <Navigate to="/dashboard/sales" replace />;
@@ -99,13 +102,13 @@ export default function App() {
         }
       >
         <Route index element={<RootRedirect />} />
-        <Route path="projects" element={<ProjectsPage />} />
-        <Route path="projects/:id" element={<ProjectDetailPage />} />
+        <Route path="projects" element={<ProtectedRoute permission="project:view"><ProjectsPage /></ProtectedRoute>} />
+        <Route path="projects/:id" element={<ProtectedRoute permission="project:view"><ProjectDetailPage /></ProtectedRoute>} />
         <Route path="projects/:id/units/:unitId" element={<ProtectedRoute permission="unit:view"><UnitDetailPage /></ProtectedRoute>} />
         <Route path="projects/:id/buildings/:buildingId" element={<ProtectedRoute permission="building:view"><BuildingDetailPage /></ProtectedRoute>} />
         <Route path="projects/:id/rent-history-import" element={<ProtectedRoute permission="unit:history:backfill"><RentHistoryImportPage /></ProtectedRoute>} />
         <Route path="projects/:id/sale-history-import" element={<ProtectedRoute permission="unit:history:backfill"><SaleHistoryImportPage /></ProtectedRoute>} />
-        <Route path="projects/:id/:tab" element={<ProjectDetailPage />} />
+        <Route path="projects/:id/:tab" element={<ProtectedRoute permission="project:view"><ProjectDetailPage /></ProtectedRoute>} />
         {/* milestone:view is here so CONSTRUCTION/PROJECT_MANAGER can reach the hub at all.
             The hub has no tab of its own for them — every tab needs a financial, sales,
             lease or loan permission — so it forwards them to /reports/construction rather
@@ -125,13 +128,14 @@ export default function App() {
         <Route path="tasks" element={<Navigate to="/" replace />} />
         <Route path="updates" element={<ProtectedRoute permission="updateBoard:view"><UpdatesPage /></ProtectedRoute>} />
         <Route path="site-tracker" element={<ProtectedRoute permission="siteTracker:view"><SiteTrackerPage /></ProtectedRoute>} />
-        <Route path="inventory" element={<InventoryPage />} />
+        <Route path="inventory" element={<ProtectedRoute permission="unit:view"><InventoryPage /></ProtectedRoute>} />
         <Route path="collections" element={<ProtectedRoute permission={['sales:view', 'lease:view', 'financial:view']}><DealsCollectionsPage /></ProtectedRoute>} />
         <Route path="interior" element={<ProtectedRoute permission="interior:view"><InteriorPortfolioPage /></ProtectedRoute>} />
         <Route path="cashflow" element={<ProtectedRoute permission="financial:view"><CashflowPage /></ProtectedRoute>} />
         <Route path="interior/settings" element={<ProtectedRoute permission="interior:view"><InteriorSettingsPage /></ProtectedRoute>} />
         <Route path="interior/:id" element={<ProtectedRoute permission="interior:view"><InteriorProjectDetailPage /></ProtectedRoute>} />
         <Route path="brokers" element={<ProtectedRoute permission="broker:view"><BrokersPage /></ProtectedRoute>} />
+        <Route path="website/*" element={<ProtectedRoute permission="website:view"><WebsitePage /></ProtectedRoute>} />
         <Route path="receivables" element={<Navigate to="/collections?state=owed" replace />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings/notifications" element={<SettingsPage />} />

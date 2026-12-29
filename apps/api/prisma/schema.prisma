@@ -57,6 +57,7 @@ model User {
   assignedLeads                     Lead[]                          @relation("LeadAssignee")
   createdLeads                      Lead[]                          @relation("LeadCreator")
   leadActivities                    LeadActivity[]                  @relation("ActivityCreator")
+  websiteLeads                      WebsiteLeadOwner[]              @relation("WebsiteLeadOwner")
   drawRequests                      DrawRequest[]                   @relation("DrawCreator")
   approvedDraws                     DrawRequest[]                   @relation("DrawApprover")
   uploadedDocuments                 Document[]                      @relation("DocumentUploader")
@@ -158,6 +159,9 @@ model RefreshToken {
   expiresAt DateTime
   createdAt DateTime  @default(now())
   revokedAt DateTime?
+  // When this sign-in last proved its authenticator code. Carried from token to token as they
+  // rotate, so editing the website asks for a code once a day and not every 15 minutes.
+  mfaVerifiedAt DateTime?
 
   @@index([userId])
   @@map("refresh_tokens")
@@ -176,6 +180,8 @@ enum UserRole {
   MARKETING
   LEGAL
   VIEWER
+  // Edits the public website from the tracker, and nothing else in it.
+  WEBSITE_EDITOR
   // Buyer portal role (Phase 2 of Document Vault rollout) — sees only their own unit
   CLIENT
 }
@@ -2125,6 +2131,20 @@ model WebsiteInquiry {
   @@index([leadId])
   @@index([submittedAt])
   @@map("website_inquiries")
+}
+
+/// Who answers a website enquiry: whoever opened it first, until they hand it over. Keyed by the
+/// website's lead id because some enquiries (older ones, ones filtered as spam) never became a
+/// WebsiteInquiry here. Once there is a tracker lead, its assignee is the owner and this follows.
+model WebsiteLeadOwner {
+  websiteLeadId String   @id
+  userId        String
+  user          User     @relation("WebsiteLeadOwner", fields: [userId], references: [id], onDelete: Cascade)
+  openedAt      DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@map("website_lead_owners")
 }
 
 model LeadUnitInterest {

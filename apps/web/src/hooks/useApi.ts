@@ -1687,6 +1687,20 @@ export function useUpdateLead() {
   });
 }
 
+/** Makes the person opening a website enquiry its owner, unless somebody already is. */
+export function useClaimWebsiteLead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (leadId: string) =>
+      api.post<{ claimed: boolean }>(`/website-inquiries/leads/${leadId}/open`).then((r) => r.data),
+    onSuccess: ({ claimed }, leadId) => {
+      if (!claimed) return;
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['lead', leadId] });
+    },
+  });
+}
+
 export function useDeleteLead() {
   const qc = useQueryClient();
   return useMutation({

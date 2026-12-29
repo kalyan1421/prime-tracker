@@ -14,7 +14,7 @@ import {
 } from 'react-icons/fi';
 import {
   useLeads, useLeadActivities, useProjectOptions, useUnits, useBuildings, useCampaigns, useUsers, useAssignableUsers,
-  useCreateLead, useUpdateLead, useDeleteLead, useAddLeadActivity, useConvertLead,
+  useCreateLead, useUpdateLead, useClaimWebsiteLead, useDeleteLead, useAddLeadActivity, useConvertLead,
   useLead, useAddLeadInterest, useRemoveLeadInterest, useBrokers, useCustomOptions,
   useSiteVisits, useSiteVisit, useCancelSiteVisit,
 } from '../hooks/useApi';
@@ -278,7 +278,7 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
   const { isOpen: isConvertOpen, onOpen: onConvertOpen, onClose: onConvertClose } = useDisclosure();
   const { isOpen: isLeaseOpen, onOpen: onLeaseOpen, onClose: onLeaseClose } = useDisclosure();
   const { isOpen: isVisitOpen, onOpen: onVisitOpen, onClose: onVisitClose } = useDisclosure();
-  const { hasPermission } = useAuthStore();
+  const { user, hasPermission } = useAuthStore();
   const updateLead = useUpdateLead();
 
   // The parent holds the clicked row as component state, so it is a snapshot taken at
@@ -287,6 +287,15 @@ function LeadDetailPanel({ lead: selected, onClose }: { lead: any; onClose: () =
   // live record and fall back to the snapshot only until the first fetch lands.
   const { data: fresh } = useLead(selected?.id);
   const lead = fresh ?? selected;
+  // A website enquiry belongs to whoever opens it first (Kalyan, 26 Dec 2026). The server knows
+  // which leads came from the website and whether somebody has it already. Leadership looks at
+  // leads without taking them, so only the people who answer enquiries claim one by opening it.
+  const claim = useClaimWebsiteLead();
+  const claimsOnOpen = user?.roles?.some((r) => r === 'SALES' || r === 'MARKETING') || ['SALES', 'MARKETING'].includes(user?.role ?? '');
+  const unowned = !!fresh && !(fresh as any).assignedTo && !(fresh as any).assignedUser;
+  useEffect(() => {
+    if (claimsOnOpen && unowned && selected?.id) claim.mutate(selected.id);
+  }, [claimsOnOpen, unowned, selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // The unit this lead's story continues on: the one it is linked to, else the one its sale
   // or lease is for.
   const timelineUnitId: string | undefined = lead?.unitId

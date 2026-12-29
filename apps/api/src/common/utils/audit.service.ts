@@ -59,6 +59,9 @@ const ACTIVITY_ENTITY_MAP: Record<string, { area: string; permission: string }> 
   Tasks:                 { area: 'Tasks & Updates',    permission: 'task:view' },
   UpdateBoard:           { area: 'Tasks & Updates',    permission: 'updateBoard:view' },
   Comments:              { area: 'Tasks & Updates',    permission: 'comment:view' },
+  // Edits to the public website, and the enquiries sent through it.
+  Website:               { area: 'Public website',     permission: 'website:view' },
+  WebsiteAdmin:          { area: 'Public website',     permission: 'website:leads' },
   // Account and org administration, plus the per-user notification rows and the removed
   // AI feature's leftovers: admin-only, and none of it is business activity anyone else
   // needs in a feed.
@@ -107,6 +110,7 @@ const ACTIVITY_NOUNS: Record<string, string> = {
   UpdateBoard: 'an update', Comments: 'a comment', User: 'a user',
   Organizations: 'an organization', OrgSettings: 'an org setting',
   Notifications: 'a notification', AiSummaries: 'a summary',
+  Website: 'the public website', WebsiteAdmin: 'a website enquiry',
 };
 
 /**

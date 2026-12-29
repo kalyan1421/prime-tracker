@@ -55,6 +55,7 @@ const DEV_ROLES: Array<{ role: string; label: string; hint: string }> = [
   { role: 'LEGAL',           label: 'Legal',           hint: 'Contracts and documents' },
   { role: 'EXECUTIVE',       label: 'Executive',       hint: 'Read-heavy leadership view' },
   { role: 'VIEWER',          label: 'Viewer',          hint: 'Read-only — good for RBAC checks' },
+  { role: 'WEBSITE_EDITOR',  label: 'Website Editor',  hint: 'The public website and its enquiries only' },
 ];
 
 export function DevQuickLogin() {

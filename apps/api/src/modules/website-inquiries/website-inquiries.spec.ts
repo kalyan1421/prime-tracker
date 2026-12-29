@@ -22,11 +22,15 @@ const setup = (inquiry = row()) => {
     websiteInquiry: {
       upsert: jest.fn().mockResolvedValue(inquiry), findUnique: jest.fn().mockResolvedValue(inquiry),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn().mockResolvedValue({}),
+      findMany: jest.fn().mockResolvedValue([]),
     },
     project: { findFirst: jest.fn().mockResolvedValue({ id: 'p1' }), findMany: jest.fn(), update: jest.fn((a: any) => a) },
     user: { findFirst: jest.fn().mockResolvedValue({ id: 'u-first' }) },
-    lead: { findFirst: jest.fn().mockResolvedValue(null) },
+    lead: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(), updateMany: jest.fn() },
     unit: { findMany: jest.fn().mockResolvedValue([{ id: 'unit-510' }]) },
+    websiteLeadOwner: {
+      findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
   const leads: any = { create: jest.fn().mockResolvedValue({ id: 'lead-1' }), addActivity: jest.fn().mockResolvedValue({}) };
@@ -165,5 +169,35 @@ describe('only the website may send enquiries', () => {
   it('checks what it signs', () => {
     expect(verify(SECRET, now, sign(SECRET, now, PATH, body), PATH, body)).toBeNull();
     expect(verify(SECRET, now, sign(SECRET, now, PATH, body), PATH, Buffer.from('{}'))).toBe('mismatch');
+  });
+});
+
+describe('opening a website lead on Leads', () => {
+  const viewer = { userId: 'sal', role: 'SALES' };
+  const lead = { projectId: 'p1', assignedTo: null, websiteInquiries: [{ externalId: 'w1' }] };
+
+  it('gives it to the first person to open it', async () => {
+    const { prisma, service } = setup();
+    prisma.lead.findUnique.mockResolvedValue(lead);
+    prisma.websiteLeadOwner.findMany.mockResolvedValue([{ websiteLeadId: 'w1', user: { id: 'sal', name: 'Sal' } }]);
+    expect(await service.openLead('lead-1', viewer)).toEqual({ claimed: true, owner: { id: 'sal', name: 'Sal' } });
+    expect(prisma.websiteLeadOwner.createMany).toHaveBeenCalledWith({ data: [{ websiteLeadId: 'w1', userId: 'sal' }], skipDuplicates: true });
+  });
+
+  it('changes nothing for a lead somebody has, or one that is not from the website', async () => {
+    for (const other of [{ ...lead, assignedTo: 'pat' }, { ...lead, websiteInquiries: [] }]) {
+      const { prisma, service } = setup();
+      prisma.lead.findUnique.mockResolvedValue(other);
+      expect(await service.openLead('lead-1', viewer)).toEqual({ claimed: false });
+      expect(prisma.websiteLeadOwner.createMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is a 404 on a project they are not on', async () => {
+    const { prisma, access, service } = setup();
+    prisma.lead.findUnique.mockResolvedValue(lead);
+    access.isScoped.mockReturnValue(true);
+    access.isMember.mockResolvedValue(false);
+    await expect(service.openLead('lead-1', viewer)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

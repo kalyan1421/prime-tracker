@@ -51,6 +51,22 @@ export class WebsiteInquiriesController {
     return this.service.assign(id, body.projectId, { userId, role, roles }, body.remember);
   }
 
+  @Post('leads/:leadId/open')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseInterceptors(AuditInterceptor)
+  @RequirePermissions('lead:edit')
+  @ApiOperation({ summary: 'Opened a lead that came from the website: the first to do so answers it' })
+  openLead(
+    @Param('leadId') leadId: string,
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('role') role: string,
+    @CurrentUser('roles') roles?: string[],
+  ) {
+    return this.service.openLead(leadId, { userId, role, roles });
+  }
+
   @Post(':id/dismiss')
   @HttpCode(200)
   @ApiBearerAuth()

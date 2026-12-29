@@ -53,6 +53,7 @@ import { CustomOptionsModule } from './modules/custom-options/custom-options.mod
 import { HistoricalDeletionsModule } from './modules/historical-deletions/historical-deletions.module';
 import { WebsiteSyncModule } from './modules/website-sync/website-sync.module';
 import { WebsiteInquiriesModule } from './modules/website-inquiries/website-inquiries.module';
+import { WebsiteAdminModule } from './modules/website-admin/website-admin.module';
 
 @Module({
   imports: [
@@ -114,6 +115,7 @@ import { WebsiteInquiriesModule } from './modules/website-inquiries/website-inqu
     HistoricalDeletionsModule,
     WebsiteSyncModule,
     WebsiteInquiriesModule,
+    WebsiteAdminModule,
   ],
   providers: [
     // Enforces ThrottlerModule limits across every controller.

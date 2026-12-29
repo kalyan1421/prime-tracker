@@ -11,6 +11,7 @@ interface JwtPayload {
   role?: string;
   permissions?: string[];
   mfaVerified?: boolean;
+  mfaAt?: number;
   exp?: number;
   iat?: number;
 }
@@ -69,6 +70,8 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       hasPassword: !!user.passwordHash,
       googleLinked: !!user.googleId,
       mfaVerified: payload.mfaVerified ?? false,
+      mfaEnabled: user.mfaEnabled,
+      mfaVerifiedAt: payload.mfaAt ?? null,
     };
   }
 }

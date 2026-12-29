@@ -1,0 +1,50 @@
+/* The public website's own colours and type, for the two places here that show what a visitor
+   will see: the featured card and the 3D view. Named site-* so nothing else picks them up. The
+   values are the website's dark theme (its index.css), which is the one visitors get first. */
+@theme static {
+  --color-site-void: #0b1216;
+  --color-site-ink: #17242c;
+  --color-site-bone: #ffffff;
+  --color-site-accent: #63b4dc;
+  --color-site-accent-soft: #63b4dc;
+  --color-site-ember: #fca42e;
+  --color-site-status-available: #3ecf7e;
+  --color-site-status-cap: #b98af5;
+  --color-site-status-contract: #fca42e;
+  --color-site-status-leased: #4fb0ea;
+  --color-site-status-sold: #ee5a52;
+  --color-site-status-soon: #f2df5c;
+  --color-site-base: #0b1216;
+  --color-site-surface: #17242c;
+  --color-site-surface-alt: #10191f;
+  --color-site-content: #e9f0f3;
+  --color-site-invert: #e9f0f3;
+  --color-site-invert-fg: #0b1216;
+  --color-site-line: rgba(255, 255, 255, 0.14);
+  --color-site-line-inv: rgba(255, 255, 255, 0.14);
+  --font-site-display: 'Rubik', system-ui, sans-serif;
+  --font-site-body: 'Arimo', Arial, sans-serif;
+  --ease-brand: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Downloaded only when one of the previews is on screen. */
+@font-face {
+  font-family: 'Rubik';
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/rubik-latin-300_800-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Arimo';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/arimo-latin-400_700-normal.woff2') format('woff2');
+}
+
+.eyebrow {
+  font-family: var(--font-site-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
