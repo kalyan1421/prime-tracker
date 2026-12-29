@@ -57,3 +57,22 @@ test('a store that fails still serves the app', async () => {
   const broken = load(async () => { throw new Error('unavailable') })
   assert.equal((await broken(event('/about'))).uri, '/index.html')
 })
+
+test('an address outside every section is a real 404', async () => {
+  for (const uri of ['/no-such-page', '/index.php/old', '/wp-admin', '/About-us/']) {
+    const res = await handler(event(uri))
+    assert.equal(res.statusCode, 404, uri)
+    assert.match(res.body, /noindex/)
+  }
+})
+
+test('a new listing with no key yet, the admin and the old addresses still open', async () => {
+  for (const uri of ['/properties/new-one', '/news/just-posted', '/cap-properties/shop', '/admin/leads', '/projects/centro', '/blog/x']) {
+    assert.equal((await handler(event(uri))).uri, '/index.html', uri)
+  }
+})
+
+test('with the store down an unknown address gets the app, not a 404', async () => {
+  const broken = load(async () => { throw new Error('unavailable') })
+  assert.equal((await broken(event('/no-such-page'))).uri, '/index.html')
+})
