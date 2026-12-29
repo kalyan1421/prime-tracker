@@ -1,7 +1,7 @@
 // What a unit or building still needs before its public card reads as finished.
 // Pure, so the chip row, the summary strip and the tests all agree.
 import { isTrackerUnit, siteLinkedUnits, unitFed, unitPlacement } from './unitChecks.js'
-import { TENANTED } from '../lib/unitStatus.js'
+import { TENANTED, UNIT_STATUSES } from '../lib/unitStatus.js'
 import { hasValue } from './withheld.js'
 
 const blank = (value) => !String(value ?? '').trim()
@@ -11,6 +11,8 @@ const blank = (value) => !String(value ?? '').trim()
 export const STATUS_WORDS = {
   available: { short: 'Unsold', long: 'Unsold · available' },
   leased: { short: 'In lease', long: 'In lease' },
+  'for-sale-with-tenant': { short: 'CAP', long: 'For sale with tenant (CAP)' },
+  'under-contract': { short: 'Under contract', long: 'Under contract' },
   sold: { short: 'Sold', long: 'Sold' },
   'coming-soon': { short: 'Coming soon', long: 'Coming soon' },
 }
@@ -71,7 +73,7 @@ export function summarise(buildings, siteModel) {
   let units = 0
   let complete = 0
   let in3D = 0
-  const counts = { available: 0, leased: 0, sold: 0, 'coming-soon': 0 }
+  const counts = Object.fromEntries(UNIT_STATUSES.map((s) => [s.value, 0]))
   for (const building of buildings ?? []) {
     for (const unit of building?.unitList ?? []) {
       units += 1

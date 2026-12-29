@@ -18,7 +18,7 @@ export const CAP_STATUSES = [
   // `priceLabel` follows the client's own sheets: an open listing shows its
   // purchase price, one under contract the price it was listed at, a sold one
   // what it sold for.
-  { value: 'listed', label: 'Just listed', priceLabel: 'Purchase price', tone: 'available' },
+  { value: 'listed', label: 'Just listed', priceLabel: 'Purchase price', tone: 'cap' },
   { value: 'under-contract', label: 'Under contract', priceLabel: 'Listed at', tone: 'ember' },
   { value: 'sold', label: 'Sold', priceLabel: 'Sold at', tone: 'sold' },
 ]
@@ -52,7 +52,30 @@ export function withUnitStatus(listing, properties) {
       .flatMap(getUnits)
       .flatMap((unit) => unitLabelParts(unit.label).map((part) => [part.replace(/[\s-]/g, '').toUpperCase(), unit.status])),
   )
-  return suites.every((suite) => statuses.get(suite) === 'sold') ? { ...listing, status: 'sold', unitSold: true } : listing
+  const all = (status) => suites.every((suite) => statuses.get(suite) === status)
+  if (all('sold')) return { ...listing, status: 'sold', unitSold: true }
+  return all('under-contract') ? { ...listing, status: 'under-contract' } : listing
+}
+
+/**
+ * A deal with no photograph or logo of its own borrows its unit's. The logo
+ * only when every suite carries the same one: a deal over several tenants must
+ * not wear one tenant's mark.
+ */
+export function withUnitMedia(listing, properties) {
+  if (!listing?.propertySlug || (listing.photo && listing.logo)) return listing
+  const property = (properties ?? []).find((p) => p.slug === listing.propertySlug)
+  if (!property) return listing
+  const units = getBuildings(property).flatMap(getUnits)
+  const found = dealSuites(listing.units).map((suite) =>
+    units.find((unit) => unitLabelParts(unit.label).some((part) => part.replace(/[\s-]/g, '').toUpperCase() === suite)),
+  )
+  const logos = new Set(found.map((unit) => unit?.logo || ''))
+  return {
+    ...listing,
+    photo: listing.photo || found.flatMap((unit) => unit?.images ?? []).find(Boolean) || '',
+    ...(!listing.logo && logos.size === 1 && { logo: [...logos][0], logoDark: found[0]?.logoDark }),
+  }
 }
 
 export const makeCapListing = () => ({

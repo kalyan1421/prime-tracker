@@ -1,6 +1,6 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { capFigures, withUnitStatus } from '../lib/capListings.js'
+import { capFigures, withUnitMedia, withUnitStatus } from '../lib/capListings.js'
 
 const property = (...rows) => ({
   slug: 'plaza',
@@ -34,4 +34,17 @@ test('a deal typed as sold keeps the price it sold at', () => {
   const shown = withUnitStatus(deal('702', 'sold'), [property(['702', 'sold'])])
   assert.equal(shown.unitSold, undefined)
   assert.equal(capFigures(shown)[0].label, 'Sold at')
+})
+
+test('a deal without its own pictures borrows its unit\'s, but not one tenant\'s logo for several', () => {
+  const property = { slug: 'plaza', detail: { floorPlans: { buildings: [{ building: 'Building 9', unitList: [
+    { label: '901', images: ['901.jpg'], logo: 'a.png' },
+    { label: '902B', images: [], logo: 'b.png' },
+  ] }] } } }
+  const one = withUnitMedia({ propertySlug: 'plaza', units: '901', photo: '', logo: '' }, [property])
+  assert.deepEqual([one.photo, one.logo], ['901.jpg', 'a.png'])
+  const both = withUnitMedia({ propertySlug: 'plaza', units: '901, 902-B', photo: '', logo: '' }, [property])
+  assert.deepEqual([both.photo, both.logo], ['901.jpg', ''])
+  const own = { propertySlug: 'plaza', units: '901', photo: 'own.jpg', logo: 'own.png' }
+  assert.equal(withUnitMedia(own, [property]), own)
 })

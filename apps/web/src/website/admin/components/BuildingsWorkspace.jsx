@@ -199,6 +199,12 @@ function Summary({ summary }) {
         <ChipTag tone="status-available">Unsold {summary.counts.available}</ChipTag>
         <ChipTag tone="status-leased">In lease {summary.counts.leased}</ChipTag>
         <ChipTag tone="status-sold">Sold {summary.counts.sold}</ChipTag>
+        {summary.counts['for-sale-with-tenant'] > 0 && (
+          <ChipTag tone="status-for-sale-with-tenant">CAP {summary.counts['for-sale-with-tenant']}</ChipTag>
+        )}
+        {summary.counts['under-contract'] > 0 && (
+          <ChipTag tone="status-under-contract">Under contract {summary.counts['under-contract']}</ChipTag>
+        )}
         {summary.counts['coming-soon'] > 0 && (
           <ChipTag tone="status-coming-soon">Coming soon {summary.counts['coming-soon']}</ChipTag>
         )}

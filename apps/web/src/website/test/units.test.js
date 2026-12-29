@@ -333,3 +333,13 @@ test('an older free-text price is called what it is: a yearly rate, or a sale to
   // The structured fields come first.
   assert.deepEqual(unitPrices({ rate: '$995,625', leasePrice: '27', salePrice: '900000' }), { lease: '$27 / SF / yr', sale: '$900,000', sold: null })
 })
+
+test("a unit's tag is the checklist's wording in its status's colours", async () => {
+  const { UNIT_STATUSES, unitExtraTags, unitTag } = await import('../lib/unitStatus.js')
+  assert.equal(unitTag({ status: 'available', offer: 'For Sale and For Lease' }).label, 'For Sale and For Lease')
+  assert.equal(unitTag({ offer: 'For Lease' }).value, 'available')
+  // A wording left on a unit that has since sold never shows.
+  assert.equal(unitTag({ status: 'sold', offer: 'For Lease' }).label, 'Sold')
+  assert.deepEqual(unitExtraTags({ use: 'Retail', tags: ['CAP', ' Retail', ''] }), ['Retail', 'CAP'])
+  assert.equal(new Set(UNIT_STATUSES.map((s) => s.hex)).size, UNIT_STATUSES.length)
+})

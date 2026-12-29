@@ -65,6 +65,13 @@ export const makeUnit = (label = '') => ({
   // Tenant mark, shown on the unit in the 3D view once it is leased or
   // sold. Empty means the unit shows its number instead.
   logo: '',
+  // The mark is pale artwork, so it is shown on a dark panel instead of white.
+  logoDark: false,
+  // How an available unit is offered (UNIT_OFFERS in unitStatus.js), what the
+  // space is (Retail, Office, Office flex), and the smaller tags beside them.
+  offer: '',
+  use: '',
+  tags: [],
   // Photographs of this specific unit — the storefront, the interior, the
   // dock. First one doubles as the unit's card thumbnail on the homepage,
   // which is why this is an array of plain URLs rather than objects: the
@@ -475,7 +482,7 @@ export function collectUnits(properties) {
   // Not UNIT_STATUSES' own order, which is the legend's (available, leased,
   // coming-soon, sold). Here the axis is how close a unit is to being
   // takeable, so "coming soon" belongs directly behind "available".
-  const ORDER = ['available', 'coming-soon', 'leased', 'sold']
+  const ORDER = ['available', 'for-sale-with-tenant', 'coming-soon', 'under-contract', 'leased', 'sold']
   const rank = (status) => {
     const i = ORDER.indexOf(status)
     return i === -1 ? ORDER.length : i

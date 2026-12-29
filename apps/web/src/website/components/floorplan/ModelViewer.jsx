@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { splitFloors } from '../../lib/planGeometry'
-import { BUILDING_HEX, ROAD_HEX, SCENERY_HEX, unitStatusMeta } from '../../lib/unitStatus'
+import { BUILDING_HEX, ROAD_HEX, SCENERY_HEX, unitStatusMeta, unitTag } from '../../lib/unitStatus'
+import { logoGround } from '../UnitTags'
 import { LAYER_HEX, siteLayer } from '../../lib/siteLayers'
 import { bearingLabel, formatArea, formatBytes, formatUnitLabel, groupBySharedVertices, meshUnitLabel, unitsByMeshName } from '../../lib/units'
 import { sized } from '../../lib/images'
@@ -413,7 +414,7 @@ function nearestSurface(mesh, point) {
 
 /* ── model ─────────────────────────────────────────────────────────────── */
 
-function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFocus, floor, labelKinds, rotation, selected, hoveredName, statusFilter, showLabels, flaggedMeshes, onHover, onSelect, onMeshClick, onReady, onFrames, onFacings, onFloors }) {
+function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFocus, floor, labelKinds, rotation, selected, hoveredName, statusFilter, showLabels, compass, flaggedMeshes, onHover, onSelect, onMeshClick, onReady, onFrames, onFacings, onFloors }) {
   const { scene } = useGLTF(url, DRACO_PATH, false, withMeshopt)
   const invalidate = useThree((state) => state.invalidate)
 
@@ -885,7 +886,11 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
     const frames = new Map()
     for (const [index, box] of boxes) {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
-      frames.set(index, { center: sphere.center.toArray(), radius: Math.max(sphere.radius, 0.5) })
+      frames.set(index, {
+        center: sphere.center.toArray(),
+        radius: Math.max(sphere.radius, 0.5),
+        box: { min: box.min.toArray(), max: box.max.toArray() },
+      })
     }
     onFrames?.(frames)
 
@@ -1054,6 +1059,9 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
         }}
         onPointerOut={() => onHover(null)}
         onClick={(event) => {
+          // Letting go at the end of a drag is not a pick: turning the model used
+          // to select whichever unit was under the pointer when it stopped.
+          if (event.delta > TAP_SLOP) return
           // Admin click-to-bind: mirrors the arm-then-click pattern the 2D
           // pin picker already uses, so an admin who can place a pin already
           // knows how to bind a shape.
@@ -1091,15 +1099,18 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
       />
 
       {labels.map(({ unit, logo, position }) => {
-        // In plan, inside a building, there is room to say the status as well as
-        // colour it. The open unit's label is in the accent, so it can be found.
-        const status = isOrthographic && focusMeshes && unit.kind === 'unit' ? unitStatusMeta(unit.status).label : null
+        // Every unit says what it is on offer as, in its status's colour, under the
+        // tenant's mark if it has one. The open unit's label is ringed, so it can be
+        // found. A site-model entry wraps the unit record; a per-building one is it.
+        const record = unit.unit ?? unit
+        const tag = !unit.kind || unit.kind === 'unit' ? unitTag(record) : null
         const isOpen = selected.size === 1 && selected.has(unit.index)
+        const marks = unit.kind === 'building' ? buildingMarks(unit.building) : []
         return (
         <Html
-          // The declutter pass measures a label once, so one that gains its
-          // status word has to be a new label.
-          key={`${unit.index}${status ? ':status' : ''}`}
+          // The declutter pass measures a label once, so one whose contents
+          // change has to be a new label.
+          key={`${unit.index}:${tag?.short ?? ''}:${logo ? 'logo' : ''}`}
           position={position}
           center
           // Hidden while the block it names is behind other geometry. Without
@@ -1136,38 +1147,55 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
           zIndexRange={[20, 0]}
           style={{ pointerEvents: 'none' }}
         >
+          {/* The wrapper stays on the unit; the card inside may be lifted clear of
+              its neighbours by the declutter pass, and the stem says whose it is. */}
           <span
             ref={(node) => {
               if (node) labelNodes.current.set(unit.index, node)
               else labelNodes.current.delete(unit.index)
             }}
-            className={
-              logo
-                // A tenant mark needs a light ground for the same reason the
-                // partner wall does: most logos are dark artwork, and half of
-                // them carry a white background baked into the file.
-                ? 'flex items-center justify-center rounded-md bg-white px-1.5 py-1 shadow-[0_2px_10px_-2px_rgba(0,0,0,0.6)]'
-                : `whitespace-nowrap rounded-full px-2 py-0.5 font-site-body text-[10px] font-bold tracking-[0.08em] ${
-                    isOpen ? 'bg-white text-site-ink ring-2 ring-site-accent' : 'bg-site-void/85 text-site-bone'
-                  }`
-            }
+            data-level="full"
+            className="group/label relative flex flex-col items-center"
           >
-            {logo ? (
+            {tag ? (
               <>
-                {/* 160px, not the 1920 the CMS transform applies by default.
-                    This badge renders at ~29x16 CSS, and a leased terrace can
-                    carry twenty of them — pulling a desktop-width PNG for each
-                    is the single most wasteful thing on the page. */}
-                <img src={sized(logo, 160)} alt="" className="h-5 w-auto max-w-[4.5rem] object-contain" />
-                {/* The number still reaches anyone reading the page rather
-                    than looking at it — the mark replaces it visually only. */}
-                <span className="sr-only">{unit.label}</span>
+                <span aria-hidden data-stem className={`absolute left-1/2 top-1/2 w-0.5 -translate-x-1/2 ${tag.swatch}`} style={{ height: 0 }} />
+                <span
+                  data-card
+                  className={`relative flex flex-col items-center overflow-hidden rounded-md shadow-[0_2px_10px_-2px_rgba(0,0,0,0.6)] ${isOpen ? 'ring-2 ring-white' : ''}`}
+                >
+                  {/* A box of one size whatever the artwork, so the label can be
+                      measured before the picture arrives. 160px, not the 1920 the
+                      CMS transform applies by default: a leased terrace can carry
+                      twenty of these. */}
+                  {logo && (
+                    <span
+                      className={`flex h-8 w-full min-w-[4.5rem] items-center justify-center px-1.5 py-1 max-sm:h-6 max-sm:min-w-14 max-sm:py-0.5 group-data-[level=number]/label:hidden ${logoGround(record)}`}
+                    >
+                      <img src={sized(logo, 160)} alt="" className="max-h-full max-w-[4.5rem] object-contain" />
+                    </span>
+                  )}
+                  <span className={`flex w-full items-center justify-center gap-1.5 whitespace-nowrap px-2 py-0.5 font-site-body text-[10px] font-bold max-sm:gap-1 max-sm:px-1 max-sm:text-[9px] ${tag.chip}`}>
+                    {unit.label}
+                    <span className="font-semibold group-data-[level=number]/label:hidden group-data-[level=short]/label:hidden">{tag.short}</span>
+                  </span>
+                </span>
               </>
             ) : (
-              <>
-                {unit.label}
-                {status && <span className="ml-1.5 font-semibold tracking-normal opacity-75">{status}</span>}
-              </>
+              <span data-card className="flex flex-col items-center gap-1">
+                <span className="whitespace-nowrap rounded-full bg-site-void/85 px-2 py-0.5 font-site-body text-[10px] font-bold tracking-[0.08em] text-site-bone max-sm:px-1.5 max-sm:text-[9px] max-sm:tracking-normal">
+                  {unit.label}
+                </span>
+                {marks.length > 0 && (
+                  <span className="flex gap-1 group-data-[level=number]/label:hidden">
+                    {marks.map((mark) => (
+                      <span key={mark.logo} className={`flex h-5 w-9 items-center justify-center rounded-sm p-0.5 shadow max-sm:h-4 max-sm:w-7 ${logoGround(mark)}`}>
+                        <img src={sized(mark.logo, 160)} alt="" className="max-h-full max-w-full object-contain" />
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </span>
             )}
           </span>
         </Html>
@@ -1180,6 +1208,9 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
           nodes={labelNodes}
           selected={selected}
           hoveredIndex={hoveredUnitIndex}
+          toolbar={Boolean(siteEntries)}
+          flat={isOrthographic}
+          compass={compass}
           distanceFactor={isOrthographic || siteEntries ? null : labelDistance}
         />
       )}
@@ -1189,8 +1220,24 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
 
 /* ── labels ────────────────────────────────────────────────────────────── */
 
+/** The first few tenants' marks in a building, each once, for its name on the whole-site view. */
+const buildingMarks = (building) =>
+  [...new Map((building?.unitList ?? []).filter((u) => u?.logo && !u.hidden).map((u) => [u.logo, { logo: u.logo, logoDark: u.logoDark }])).values()].slice(0, 3)
+
+/** A label's sizes, largest first, and how far its card may be lifted, in pixels. */
+const LEVELS = ['full', 'short', 'number']
+const LIFTS = [0, 22, 34, 50, 68, 102, 136]
+/** How far a bare number may be moved within its unit to stay clear of the next one, before it is raised on a stem. */
+const NUDGES = [0, 8, -8, 16, -16]
+
 /**
- * Hides unit labels that would land on top of each other.
+ * Keeps unit labels from landing on top of each other.
+ *
+ * Every label first claims room for its smallest form, the unit's number in its
+ * status's colour, so every unit in view is tagged. Then each in turn grows into
+ * its fullest form that is clear of the rest: in place, or lifted above the
+ * building on a stem.
+ *
  *
  * Twenty units in a terrace put twenty pills within a few hundred pixels, and
  * every one of them overlapped its neighbours — the numbers became a smear
@@ -1203,7 +1250,7 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
  * positions rather than measuring rectangles, so it never forces a layout —
  * label size is computed from the one measurement taken on mount.
  */
-function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor }) {
+function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor, toolbar, flat, compass }) {
   const camera = useThree((state) => state.camera)
   const size = useThree((state) => state.size)
   const point = useRef(new THREE.Vector3())
@@ -1215,9 +1262,13 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor 
     // The viewer's own buttons, compass and hint, as if they were labels already
     // placed: a pill half under a button reads as a mistake.
     const placed = [
-      { x: 35, y: size.height - 105, halfWidth: 25, halfHeight: 105 },
-      { x: size.width - 48, y: size.height - 62, halfWidth: 48, halfHeight: 62 },
+      !compass && buttonsBelow(size.width)
+        ? { x: 110, y: size.height - 30, halfWidth: 110, halfHeight: 30 }
+        : { x: 35, y: size.height - 105, halfWidth: 25, halfHeight: 105 },
+      ...(compass ? [{ x: size.width - 48, y: size.height - 62, halfWidth: 48, halfHeight: 62 }] : []),
       { x: size.width / 2, y: size.height - 30, halfWidth: 112, halfHeight: 18 },
+      // The menus along the top of a whole-site view.
+      ...(toolbar ? [{ x: 245, y: 32, halfWidth: 245, halfHeight: 28 }] : []),
     ]
     // Selected first, then hovered, then nearest the camera: when two labels
     // collide the one the visitor is dealing with — or the one in front —
@@ -1240,6 +1291,7 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor 
       })
       .sort((a, b) => a.rank - b.rank)
 
+    const growing = []
     for (const candidate of ordered) {
       const node = nodes.current.get(candidate.index)
       if (!node) continue
@@ -1252,26 +1304,89 @@ function LabelDeclutter({ labels, nodes, selected, hoveredIndex, distanceFactor 
         ? (1 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov ?? 45) / 2) * candidate.distance)) *
           distanceFactor
         : 1
-      // Each pill's own size, measured once: "C9" and "Ronald Reagan Blvd" are not
-      // the same shape. `offsetWidth` ignores the transform drei applies, so this
-      // is the unscaled size and stays valid as the camera moves.
-      if (!sizes.current.has(node)) sizes.current.set(node, [node.offsetWidth || 30, node.offsetHeight || 16])
-      const [width, height] = sizes.current.get(node)
-      const halfWidth = (width * scale) / 2
-      const halfHeight = (height * scale) / 2
-
-      const clash =
-        candidate.behind ||
-        candidate.x < halfWidth ||
-        candidate.x > size.width - halfWidth ||
-        placed.some(
+      // Each label's sizes, measured once. `offsetWidth` ignores the transform drei
+      // applies, so these are unscaled and stay valid as the camera moves. drei
+      // takes a label behind a building out of the layout: it has no size then,
+      // and must not hold a place.
+      if (node.parentElement?.parentElement?.style.display === 'none' || !node.isConnected) continue
+      if (!sizes.current.has(node)) {
+        const card = node.querySelector('[data-card]')
+        const measured = LEVELS.map((level) => {
+          node.dataset.level = level
+          return [card.offsetWidth, card.offsetHeight]
+        })
+        if (!measured[0][0]) continue
+        sizes.current.set(node, { measured, card, stem: node.querySelector('[data-stem]'), hasLogo: Boolean(node.querySelector('[data-stem] ~ [data-card] img')), lift: 0, shift: 0 })
+      }
+      const own = sizes.current.get(node)
+      const box = (level, lift, shift = 0) => ({
+        x: candidate.x + shift * scale,
+        y: candidate.y - lift * scale,
+        halfWidth: (own.measured[level][0] * scale) / 2 + 1,
+        halfHeight: (own.measured[level][1] * scale) / 2 + 1,
+        owner: candidate.index,
+      })
+      const fits = (it) =>
+        it.x >= it.halfWidth &&
+        it.x <= size.width - it.halfWidth &&
+        it.y >= it.halfHeight &&
+        !placed.some(
           (other) =>
-            Math.abs(other.x - candidate.x) < halfWidth + other.halfWidth &&
-            Math.abs(other.y - candidate.y) < halfHeight + other.halfHeight,
+            other.owner !== it.owner &&
+            Math.abs(other.x - it.x) < it.halfWidth + other.halfWidth &&
+            Math.abs(other.y - it.y) < it.halfHeight + other.halfHeight,
         )
+      const nudge = candidate.behind
+        ? undefined
+        : [own.nudge ?? 0, ...NUDGES, ...(own.stem && !flat ? LIFTS.slice(1) : [])].find((by) => fits(box(LEVELS.length - 1, by)))
+      const shown = nudge !== undefined
+      node.style.visibility = shown ? 'visible' : 'hidden'
+      if (!shown) continue
+      own.nudge = nudge
+      const smallest = box(LEVELS.length - 1, nudge)
+      placed.push(smallest)
+      growing.push({ node, own, box, fits, smallest, anchorY: candidate.y })
+    }
 
-      node.style.visibility = clash ? 'hidden' : 'visible'
-      if (!clash) placed.push({ x: candidate.x, y: candidate.y, halfWidth, halfHeight })
+    for (const { node, own, box, fits, smallest, anchorY } of growing) {
+      // Where it already is comes first, so a label does not hop about in an orbit.
+      // Only a mark is worth raising a card for. On a plan there is no "above": a
+      // raised card would sit on the next unit.
+      const lifts = !own.hasLogo || flat ? [0, own.nudge] : LIFTS.includes(own.lift) ? [own.lift, ...LIFTS] : LIFTS
+      let level = LEVELS.length - 1
+      let lift = own.nudge
+      let shift = 0
+      search: for (let l = 0; l < LEVELS.length - 1; l += 1) {
+        // A raised card may also lean to either side, its stem at its edge, so
+        // units one behind another on screen can each show their mark.
+        const lean = own.measured[l][0] / 2 - 6
+        const spots = lifts.flatMap((up) => (up > 0 && own.hasLogo && !flat ? [0, lean, -lean].map((across) => [up, across]) : [[up, 0]]))
+        spots.sort((a, b) => Number(b[0] === own.lift && b[1] === own.shift) - Number(a[0] === own.lift && a[1] === own.shift))
+        for (const [up, across] of spots) {
+          const it = box(l, up, across)
+          // Its stem too: a line through a neighbour's number reads as crossing it out.
+          // Measured from the number's own spot, already known to be clear.
+          const foot = Math.min(anchorY, smallest.y)
+          const half = Math.max(0, (foot - it.y - it.halfHeight) / 2)
+          const stem = { ...it, x: smallest.x, y: foot - half, halfWidth: 2, halfHeight: half }
+          if (!fits(it) || (half && !fits(stem))) continue
+          level = l
+          lift = up
+          shift = across
+          placed[placed.indexOf(smallest)] = it
+          if (half) placed.push(stem)
+          break search
+        }
+      }
+      if (node.dataset.level !== LEVELS[level]) node.dataset.level = LEVELS[level]
+      if (own.lift === lift && own.shift === shift) continue
+      own.lift = lift
+      own.shift = shift
+      own.card.style.transform = lift || shift ? `translate(${shift}px, ${-lift}px)` : ''
+      if (!own.stem) continue
+      const rise = LIFTS.includes(lift) ? lift : 0
+      own.stem.style.height = `${rise}px`
+      own.stem.style.transform = `translate(-50%, ${-rise}px)`
     }
   })
 
@@ -1547,6 +1662,28 @@ function unionFrames(picked) {
   }
 }
 
+/** The frame that shows all of `picked` at once, from the shapes themselves rather than the spheres around them. */
+function wholeFrame(picked) {
+  const box = new THREE.Box3()
+  for (const { box: shape } of picked) box.union(new THREE.Box3(new THREE.Vector3(...shape.min), new THREE.Vector3(...shape.max)))
+  const size = box.getSize(new THREE.Vector3())
+  return {
+    center: box.getCenter(new THREE.Vector3()).toArray(),
+    // Half the footprint's diagonal: what the building sweeps as it is turned.
+    radius: Math.max(Math.hypot(size.x, size.y, size.z) / 2, 0.5),
+    width: Math.max(size.x, 0.001),
+    depth: Math.max(size.z, 0.001),
+    whole: true,
+  }
+}
+
+// The menus' row along the top of the view, in pixels, kept clear in plan view.
+const MENU_ROW = 64
+// The view's own buttons: a column down the left, or, on a phone and with no
+// compass in the way, a row along the bottom where they cover no unit.
+const BUTTON_ROW = 60
+const buttonsBelow = (width) => width < 600
+
 /**
  * Where the camera rests before anything is picked. With a `home` — the
  * buildings, without the miles of road and ground a whole-site export carries
@@ -1566,6 +1703,13 @@ function defaultDistance(bounds, home, camera, size) {
  * up clamped somewhere other than the frame it was just sent to.
  */
 function focusGoal(focus, { siteRadius, isPlan, planFit, canvas, camera, fitAspect = false }) {
+  // A whole building stays inside the view at every angle it can be turned to.
+  if (focus.whole) {
+    return {
+      distance: isPlan ? siteRadius * 4 : fitDistance(focus.radius, camera, canvas) * 0.95,
+      zoom: isPlan ? Math.min((canvas.width * 0.9) / focus.width, ((canvas.height - MENU_ROW - (buttonsBelow(canvas.width) ? BUTTON_ROW : 0)) * 0.94) / focus.depth) : null,
+    }
+  }
   // Was 1.15, which cropped. `focus.radius` is a bounding *sphere*, and for
   // a long shallow terrace that radius is already about its half-length — so
   // scaling the site fit by siteRadius/focusRadius already lands near "this
@@ -1624,7 +1768,7 @@ function focusGoal(focus, { siteRadius, isPlan, planFit, canvas, camera, fitAspe
   return { distance, zoom }
 }
 
-function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal, engaged, onDragStart, onDragEnd }) {
+function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal, fullscreen, onDragStart, onDragEnd }) {
   const controls = useRef(null)
   const camera = useThree((state) => state.camera)
   const size = useThree((state) => state.size)
@@ -1781,6 +1925,9 @@ function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal,
       fitAspect: fixedZoom,
     })
 
+    // Centred in the space under the menus, not behind them.
+    if (isPlan && focus.whole) target.z -= (MENU_ROW - (buttonsBelow(size.width) ? BUTTON_ROW : 0)) / 2 / zoom
+
     if (opening || prefersReducedMotion()) {
       goal.current.active = false
       const direction = isPlan
@@ -1799,7 +1946,7 @@ function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal,
     invalidate()
     // `planFitZoom` and `size` are deliberately absent — see the refs above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, bounds, camera, mode, invalidate])
+  }, [focus, bounds, camera, mode, invalidate, focus?.whole ? resetSignal : 0])
 
   // Damping needs a *continuous* stream of frames to decay smoothly, but
   // frameloop="demand" only draws when something asks it to. Without this,
@@ -1956,7 +2103,9 @@ function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal,
   const zoomInLimit = useMemo(() => {
     if (!fixedZoom || !bounds) return null
     if (focus) {
-      return focusGoal(focus, { siteRadius: radius, isPlan: mode === '2d', planFit: planFitZoom, canvas: size, camera, fitAspect: true })
+      const goal = focusGoal(focus, { siteRadius: radius, isPlan: mode === '2d', planFit: planFitZoom, canvas: size, camera, fitAspect: true })
+      // The whole building is the resting view; one unit can still be looked at closely.
+      return focus.whole ? { distance: goal.distance * 0.3, zoom: goal.zoom && goal.zoom * 4 } : goal
     }
     return { distance: defaultDistance(bounds, home, camera, size), zoom: homeFitZoom }
   }, [fixedZoom, bounds, focus, home, radius, mode, planFitZoom, homeFitZoom, size, camera])
@@ -1981,7 +2130,7 @@ function CameraRig({ bounds, focus, home, fixedZoom, mode, navMode, resetSignal,
   // mode switch, and child effects (the connect) run before this one.
   useEffect(() => {
     const element = controls.current?.domElement
-    if (element) element.style.touchAction = engaged ? 'none' : 'pan-y'
+    if (element) element.style.touchAction = fullscreen ? 'none' : 'pan-y'
   })
 
   // Damping keeps the camera gliding after the hand has stopped. That drift
@@ -2094,6 +2243,11 @@ export default function ModelViewer({
   // model's own bounds leaves the buildings a speck in the middle of the view.
   // Null keeps the old behaviour, which is right for a single-building model.
   homeIndexes = null,
+  // Entry indexes to keep in view whatever is selected: a unit's own page shows
+  // its whole building, with the unit lit up in it.
+  wholeIndexes = null,
+  // The compass and the direction under it.
+  compass = true,
   // Stops the zoom-in at the frame the camera is resting at; zooming out stays
   // free. Off by default: the admin tags units close up, and needs to.
   fixedZoom = false,
@@ -2177,17 +2331,15 @@ export default function ModelViewer({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [dragging, setDragging] = useState(false)
 
-  // Whether the visitor has taken hold of the viewer. A touch drag over an
-  // untouched viewer scrolls the page — one with `touch-action: none` from
-  // the start trapped the scroll, and on a phone the viewer is most of the
-  // screen, so the page simply stopped moving under the visitor's thumb.
-  // A tap engages it; a tap anywhere else lets go.
+  // Whether the visitor has tapped the viewer, which is when a phone is told
+  // how to move it. One finger up or down always scrolls the page, tapped or
+  // not: the viewer is half a phone's screen, and a page that stops moving
+  // under the thumb reads as broken. Sideways turns the model, and two fingers
+  // move and zoom it. Full screen has no page to scroll, so there every
+  // gesture is the model's.
   //
-  // A tap, not a press: a swipe that starts on the viewer to scroll past it
-  // begins with a pointerdown too, and engaging on that would trap the very
-  // scroll it started. So it takes a pointerup close to where the press began,
-  // and a press the browser cancelled — because it became a scroll — is not
-  // one.
+  // A tap is a pointerup close to where the press began, so a swipe that
+  // starts here to scroll past is not one.
   const [engaged, setEngaged] = useState(false)
   const press = useRef(null)
   const onPressStart = (event) => {
@@ -2290,7 +2442,12 @@ export default function ModelViewer({
   // want the two shops you are weighing up on screen together, not the camera
   // parked on whichever you happened to tap last.
   const focus = useMemo(() => {
-    if (!frames || !selection.length) return null
+    if (!frames) return null
+    if (wholeIndexes?.length && bounds) {
+      const whole = wholeIndexes.map((index) => frames.get(index)).filter((frame) => frame && frame.radius < bounds.radius * OVERSIZE_SHARE)
+      if (whole.length) return wholeFrame(whole)
+    }
+    if (!selection.length) return null
     const picked = selection.map((index) => frames.get(index)).filter(Boolean)
     if (!picked.length) return null
     // Identity matters here — CameraRig re-frames whenever `focus` changes —
@@ -2298,7 +2455,7 @@ export default function ModelViewer({
     if (picked.length === 1) return picked[0]
 
     return unionFrames(picked)
-  }, [frames, selection])
+  }, [frames, selection, wholeIndexes, bounds])
 
   const home = useMemo(() => {
     if (!frames || !bounds || !homeIndexes?.length) return null
@@ -2392,14 +2549,11 @@ export default function ModelViewer({
       onPointerCancel={() => {
         press.current = null
       }}
-      // Once engaged, `touch-action: none` stops a touch drag from panning the
-      // page. Before that, `pan-y` hands vertical drags to the page so it
-      // scrolls past; sideways drags and pinches still reach the model. Set
-      // here and, where it actually counts, on the controls' own element —
-      // see CameraRig.
-      // `overscroll-contain` stops a wheel that reaches the end of the model's
-      // zoom range from chaining out to the document.
-      style={{ touchAction: engaged || isFullscreen ? 'none' : 'pan-y', overscrollBehavior: 'contain' }}
+      // `pan-y` hands up-and-down swipes to the page. Set here and, where it
+      // actually counts, on the controls' own element — see CameraRig. Nothing
+      // sets `overscroll-behavior: contain`: Chrome applies it to a box that
+      // cannot scroll as well, and the page then never moves.
+      style={{ touchAction: isFullscreen ? 'none' : 'pan-y' }}
       // `isolate` is load-bearing, not cosmetic: `relative` alone leaves
       // z-index:auto, so descendants compete with the whole page. Isolating
       // means nothing inside the viewer can ever paint over the navbar or the
@@ -2480,6 +2634,7 @@ export default function ModelViewer({
               // Nine of them during a drag is real main-thread cost for
               // something you cannot read while the model is moving anyway.
               showLabels={showLabels && !dragging}
+              compass={compass}
               flaggedMeshes={flaggedMeshes}
               onHover={setHovered}
               onSelect={onSelect}
@@ -2500,12 +2655,12 @@ export default function ModelViewer({
           mode={mode}
           navMode={navMode}
           resetSignal={resetSignal}
-          engaged={engaged || isFullscreen}
+          fullscreen={isFullscreen}
           onDragStart={startDrag}
           onDragEnd={endDrag}
         />
 
-        {hasOrientation && <CompassNeedle dialRef={dialRef} headingRef={headingRef} bounds={bounds} />}
+        {compass && hasOrientation && <CompassNeedle dialRef={dialRef} headingRef={headingRef} bounds={bounds} />}
       </Canvas>
 
       {failed ? (
@@ -2527,6 +2682,7 @@ export default function ModelViewer({
           faces, and the line beneath says so. Until the angle is set it is held
           still and dimmed: it knows nothing, and says so, rather than pointing
           up and calling it north. */}
+      {compass && (
       <div
         role="img"
         aria-label={compassLabel}
@@ -2575,6 +2731,13 @@ export default function ModelViewer({
           </div>
         )}
       </div>
+      )}
+
+      {engaged && !isFullscreen && (
+        <p className="pointer-events-none absolute bottom-[4.25rem] left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-site-void/85 px-3 py-1.5 font-site-body text-[11px] font-semibold text-site-bone/85 sm:hidden">
+          Two fingers to move
+        </p>
+      )}
 
       <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 hidden -translate-x-1/2 rounded-full border border-[var(--color-site-line-inv)] bg-site-void/75 px-4 py-2 font-site-body text-[10px] font-bold uppercase tracking-[0.1em] text-site-bone/65 backdrop-blur sm:block">
         {mode === '2d' ? `Drag to pan · select a ${noun}` : `Drag to explore · select a ${noun}`}
@@ -2604,15 +2767,16 @@ export default function ModelViewer({
             <span className="font-site-display text-sm font-medium text-site-content">{chip.unit.label}</span>
           </div>
           <div className="mt-0.5 font-site-body text-[11px] text-site-content/70">
-            {chip.unit.kind === 'road' ? 'Road' : chip.unit.kind === 'building' ? 'Building' : unitStatusMeta(chip.unit.status).label}
-            {(!chip.unit.kind || chip.unit.kind === 'unit') && formatArea(chip.unit.size)
-              ? ` · ${formatArea(chip.unit.size)}`
+            {chip.unit.kind === 'road' ? 'Road' : chip.unit.kind === 'building' ? 'Building' : unitTag(chip.unit.unit ?? chip.unit).label}
+            {(!chip.unit.kind || chip.unit.kind === 'unit') && formatArea((chip.unit.unit ?? chip.unit).size)
+              ? ` · ${formatArea((chip.unit.unit ?? chip.unit).size)}`
               : ''}
+            {(chip.unit.unit ?? chip.unit).tenant ? ` · ${(chip.unit.unit ?? chip.unit).tenant}` : ''}
           </div>
         </div>
       )}
 
-      <div className="absolute bottom-4 left-4 z-10 flex flex-col gap-1.5">
+      <div className={`absolute bottom-4 left-4 z-10 flex flex-col gap-1.5 ${compass ? '' : 'max-sm:flex-row'}`}>
         <ViewerButton hidden={!canFullscreen} label="Toggle fullscreen" onClick={toggleFullscreen}>
           {isFullscreen ? '⤡' : '⤢'}
         </ViewerButton>

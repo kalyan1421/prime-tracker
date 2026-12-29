@@ -9,7 +9,11 @@
   --color-site-accent-soft: #63b4dc;
   --color-site-ember: #fca42e;
   --color-site-status-available: #3ecf7e;
-  --color-site-status-leased: #e2665c;
+  --color-site-status-cap: #b98af5;
+  --color-site-status-contract: #fca42e;
+  --color-site-status-leased: #4fb0ea;
+  --color-site-status-sold: #ee5a52;
+  --color-site-status-soon: #f2df5c;
   --color-site-base: #0b1216;
   --color-site-surface: #17242c;
   --color-site-surface-alt: #10191f;

@@ -15,9 +15,11 @@ const TONES = {
   warn: 'bg-amber-50 text-amber-700',
   ok: 'bg-green-50 text-green-700',
   'status-available': 'bg-green-50 text-green-700',
-  'status-leased': 'bg-red-50 text-red-700',
-  'status-sold': 'bg-blue-50 text-blue-600',
-  'status-coming-soon': 'bg-amber-50 text-amber-700',
+  'status-leased': 'bg-sky-50 text-sky-700',
+  'status-sold': 'bg-red-50 text-red-700',
+  'status-for-sale-with-tenant': 'bg-purple-50 text-purple-700',
+  'status-under-contract': 'bg-orange-50 text-orange-700',
+  'status-coming-soon': 'bg-yellow-50 text-yellow-700',
   neutral: 'bg-gray-100 text-gray-600',
 }
 
