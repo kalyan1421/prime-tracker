@@ -677,6 +677,13 @@ export class AuthService {
       throw new UnauthorizedException(result === 'replayed' ? TOTP_REPLAYED_MESSAGE : 'Invalid TOTP code');
     }
 
+    // The website's day-long proof belongs to the authenticator being removed. Refreshing
+    // copies it forward, so without this it would vouch for the next authenticator too.
+    await this.prisma.refreshToken.updateMany({
+      where: { userId, mfaVerifiedAt: { not: null } },
+      data: { mfaVerifiedAt: null },
+    });
+
     await this.prisma.user.update({
       where: { id: userId },
       data: { mfaEnabled: false, mfaSecret: null, mfaLastUsedStep: null },
