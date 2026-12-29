@@ -1,9 +1,12 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
-import { MFA_REQUIRED_MESSAGE, PERMISSIONS, ROLE_PERMISSIONS, UserRole, effectivePermissions, isMultiRoleProjectScoped } from '@prime-tracker/shared';
-import { WEBSITE_CODE_MS, WebsiteAccessGuard, codeIsFresh } from './website-access.guard';
+import { GUARDS_METADATA, PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { PERMISSIONS, ROLE_PERMISSIONS, UserRole, effectivePermissions, isMultiRoleProjectScoped } from '@prime-tracker/shared';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { PERMISSIONS_KEY } from '../../common/decorators/index';
+import { WebsiteAccessGuard } from './website-access.guard';
 import { bodyDigest, encodeActor, signAdmin, uploadDigest } from './website-admin-signature';
-import { LeadIdPipe, WebsiteAdminController } from './website-admin.controller';
+import { LeadIdPipe, WebsiteAdminController, WebsiteStatusController } from './website-admin.controller';
 import { WebsiteAdminService } from './website-admin.service';
 import { WebsiteClient } from './website-client';
 import { WebsiteLeadsService } from './website-leads.service';
@@ -103,22 +106,24 @@ describe('what an editor may reach', () => {
   });
 });
 
-describe('the once-a-day code', () => {
-  const now = 1_800_000_000_000;
-  const guard = (user: any, on = true) => new WebsiteAccessGuard({ target: () => (on ? {} : null) } as any)
-    .canActivate({ switchToHttp: () => ({ getRequest: () => ({ user }) }) } as any);
+describe('opening the editor', () => {
+  const guard = (on: boolean) => new WebsiteAccessGuard({ target: () => (on ? {} : null) } as any).canActivate();
 
-  it('lasts 24 hours, and ends when two-step is turned off', () => {
-    expect(codeIsFresh({ mfaEnabled: true, mfaVerifiedAt: now - WEBSITE_CODE_MS + 1 }, now)).toBe(true);
-    expect(codeIsFresh({ mfaEnabled: true, mfaVerifiedAt: now - WEBSITE_CODE_MS }, now)).toBe(false);
-    expect(codeIsFresh({ mfaEnabled: false, mfaVerifiedAt: now }, now)).toBe(false);
-    expect(codeIsFresh({ mfaEnabled: true, mfaVerifiedAt: null }, now)).toBe(false);
+  it('needs the feature switched on, and no authenticator code', () => {
+    expect(guard(true)).toBe(true);
+    expect(() => guard(false)).toThrow(ServiceUnavailableException);
   });
 
-  it('asks with the message the web app answers with its code prompt', () => {
-    expect(() => guard({ mfaEnabled: true })).toThrow(new ForbiddenException(MFA_REQUIRED_MESSAGE));
-    expect(guard({ mfaEnabled: true, mfaVerifiedAt: Date.now() })).toBe(true);
-    expect(() => guard({ mfaEnabled: true, mfaVerifiedAt: Date.now() }, false)).toThrow(ServiceUnavailableException);
+  it('still needs a sign-in and a website permission on every route', () => {
+    for (const controller of [WebsiteStatusController, WebsiteAdminController]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, controller)).toEqual(expect.arrayContaining([JwtAuthGuard, PermissionsGuard]));
+      const routes = Object.getOwnPropertyNames(controller.prototype).filter((name) => name !== 'constructor' && Reflect.hasMetadata(PATH_METADATA, (controller.prototype as any)[name]));
+      expect(routes.length).toBeGreaterThan(0);
+      for (const name of routes) {
+        const needed: string[] = Reflect.getMetadata(PERMISSIONS_KEY, (controller.prototype as any)[name]) ?? [];
+        expect([name, needed.some((p) => p.startsWith('website:'))]).toEqual([name, true]);
+      }
+    }
   });
 });
 

@@ -13,7 +13,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { CurrentUser, RequirePermissions } from '../../common/decorators/index';
-import { WEBSITE_CODE_MS, WebsiteAccessGuard, WebsiteUser, codeIsFresh } from './website-access.guard';
+import { WebsiteAccessGuard, WebsiteUser } from './website-access.guard';
 import { WebsiteAdminService } from './website-admin.service';
 import { HandOverDto, UPLOAD_KINDS, UpdateWebsiteLeadDto, WebsiteUploadDto } from './website-admin.dto';
 import { UploadFile, WebsiteClient } from './website-client';
@@ -38,7 +38,7 @@ export class LeadIdPipe extends ParseUUIDPipe {
 type RawRequest = Request & { rawBody?: Buffer };
 const from = (req: Request) => ({ ip: req.ip, userAgent: req.header('user-agent') });
 
-/** Whether this person can edit the website right now, and what stands in the way if not. */
+/** Whether the website can be edited from here right now. */
 @ApiTags('Public website')
 @ApiBearerAuth()
 @Controller('website')
@@ -48,14 +48,11 @@ export class WebsiteStatusController {
 
   @Get('status')
   @RequirePermissions('website:view')
-  @ApiOperation({ summary: 'Is website editing on, and has this person given their code today' })
-  status(@CurrentUser() user: WebsiteUser) {
+  @ApiOperation({ summary: 'Is website editing on, and where is the website' })
+  status() {
     return {
       enabled: !!this.website.target(),
       siteUrl: this.website.publicUrl(),
-      codeNeeded: !codeIsFresh(user),
-      codeSetUp: !!user.mfaEnabled,
-      codeUntil: codeIsFresh(user) ? new Date(user.mfaVerifiedAt! + WEBSITE_CODE_MS).toISOString() : null,
     };
   }
 }
