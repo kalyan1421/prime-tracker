@@ -43,7 +43,6 @@ export const NOTIFICATION_TIERS = {
   LEASE_TERMINATED: 'ACTION',
   FREE_RENT_ENDING_30: 'ACTION',
   DEPOSIT_OUTSTANDING: 'ACTION',
-  RENT_OVERDUE: 'ACTION',
   // Addressed at one named person, unlike COMMENT_* which broadcasts to a department.
   // Being named is a request for a reply, so it emails by default.
   COMMENT_MENTION: 'ACTION',
@@ -92,6 +91,10 @@ export const NOTIFICATION_TIERS = {
   SITE_BLOCKER_FLAGGED: 'ACTION',
 
   // ---- FYI: awareness only ----
+  // FYI at Kalyan's request (2027-01-02): one alert per unpaid rent to every finance user
+  // and leader was 187 emails on 1 January, most of the account's 200 a day, which the
+  // website's enquiry emails share. Still in-app; anyone can turn the email on for themself.
+  RENT_OVERDUE: 'FYI',
   // The day-before nudge is awareness, not a task — the visit is already agreed. Emailing
   // every confirmed visit the night before is the noise that teaches people to filter
   // this sender, which would cost them the confirm/reject alerts above.

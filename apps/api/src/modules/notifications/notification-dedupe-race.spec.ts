@@ -33,7 +33,7 @@ function makeService() {
 const sendOverdue = async (service: NotificationsService, userIds: string[]) => {
   await service.send({
     userIds,
-    type: NotificationType.RENT_OVERDUE, // RECURRING and ACTION tier → emails by default
+    type: NotificationType.PAYMENT_OVERDUE, // RECURRING and ACTION tier → emails by default
     title: 'Rent overdue (30d)',
     body: 'B',
     dedupeKey: 'rentInvoice:inv-1',
