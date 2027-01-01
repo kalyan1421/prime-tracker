@@ -9,6 +9,7 @@ import { CheckboxField, Section, SelectField, TextAreaField, TextField } from '.
 import ImageUploader from './components/ImageUploader'
 import { EditorBar, LeaveGuard } from './components/EditorChrome'
 import { Alert, Button, ConfirmButton, EmptyState, focusRing } from './components/ui'
+import { useLinkConfirm } from './components/LinkConfirm'
 import { stable, useAdminTitle } from './adminUtils'
 import { useCapSection } from './capStore'
 import { useSaveSection, useStableSection } from './sectionStore'
@@ -40,6 +41,7 @@ export default function FeaturedEditPage() {
   const [error, setError] = useState(null)
   const [previewImage, setPreviewImage] = useState(0)
   const [allPhotos, setAllPhotos] = useState(false)
+  const { confirmLinks, linkDialog } = useLinkConfirm()
   useAdminTitle(plainHeading(form?.heading) || 'Featured card')
 
   const loadedFor = useRef(null)
@@ -83,7 +85,12 @@ export default function FeaturedEditPage() {
     })),
   )
 
+  // Compared by where the button really goes: with its link left empty, it follows
+  // what the card advertises, so choosing another property moves it too.
+  const goesTo = (card) => ({ ctaHref: card.ctaLabel ? primaryHref(card) : '', secondaryHref: card.secondaryLabel ? card.secondaryHref : '' })
+
   const onSave = async () => {
+    if (baseline.heading && !(await confirmLinks(goesTo(baseline), goesTo(form)))) return false
     setSaving(true)
     setError(null)
     const snapshot = form
@@ -137,6 +144,7 @@ export default function FeaturedEditPage() {
         <p className="mt-2 text-sm text-gray-500">{statusText}</p>
       </EditorBar>
       <LeaveGuard when={dirty} onSave={onSave} />
+      {linkDialog}
 
       <div>
         {error && (

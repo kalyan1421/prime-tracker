@@ -11,5 +11,5 @@ test('every status the website can store has words and colours here', () => {
 test('an available unit is named by its offer; a taken one never is', () => {
   assert.equal(unitTag({ status: 'available', offer: 'For Lease' }).label, 'For Lease')
   assert.equal(unitTag({ status: 'sold', offer: 'For Lease' }).label, 'Sold')
-  assert.deepEqual(unitExtraTags({ use: 'Retail', tags: ['CAP', 'Retail', ''] }), ['Retail', 'CAP'])
+  assert.deepEqual(unitExtraTags({ use: 'Retail', tags: ['CAP', 'Retail', ''] }), ['CAP', 'Retail'])
 })

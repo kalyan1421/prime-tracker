@@ -5,10 +5,10 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { splitFloors } from '../../lib/planGeometry'
-import { BUILDING_HEX, ROAD_HEX, SCENERY_HEX, unitStatusMeta, unitTag } from '../../lib/unitStatus'
+import { BUILDING_HEX, ROAD_HEX, SCENERY_HEX, planTag, unitStatusMeta, unitTag } from '../../lib/unitStatus'
 import { logoGround } from '../UnitTags'
 import { LAYER_HEX, siteLayer } from '../../lib/siteLayers'
-import { bearingLabel, formatArea, formatBytes, formatUnitLabel, groupBySharedVertices, meshUnitLabel, unitsByMeshName } from '../../lib/units'
+import { bearingLabel, formatArea, formatBytes, formatUnitLabel, groupBySharedVertices, hasLargeMark, meshUnitLabel, unitsByMeshName } from '../../lib/units'
 import { sized } from '../../lib/images'
 import { useModelFile } from '../../lib/modelFile'
 import { prefersReducedMotion } from '../../lib/webgl'
@@ -1103,7 +1103,7 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
         // tenant's mark, or its name if it has none. The open unit's label is ringed, so it can be
         // found. A site-model entry wraps the unit record; a per-building one is it.
         const record = unit.unit ?? unit
-        const tag = !unit.kind || unit.kind === 'unit' ? unitTag(record) : null
+        const tag = !unit.kind || unit.kind === 'unit' ? { ...unitTag(record), short: planTag(record) } : null
         const name = logo ? '' : (record.tenant ?? '').trim()
         const isOpen = selected.size === 1 && selected.has(unit.index)
         const marks = unit.kind === 'building' ? buildingMarks(unit.building) : []
@@ -1171,9 +1171,9 @@ function Model({ url, units, bindings, siteEntries, dark, focusMeshes, isolateFo
                       twenty of these. */}
                   {logo && (
                     <span
-                      className={`flex h-8 w-full min-w-[4.5rem] items-center justify-center px-1.5 py-1 max-sm:h-6 max-sm:min-w-14 max-sm:py-0.5 group-data-[level=number]/label:hidden ${logoGround(record)}`}
+                      className={`flex w-full items-center justify-center px-1.5 py-1 max-sm:py-0.5 group-data-[level=number]/label:hidden ${hasLargeMark(record) ? 'h-14 min-w-28 max-sm:h-10 max-sm:min-w-20' : 'h-8 min-w-[4.5rem] max-sm:h-6 max-sm:min-w-14'} ${logoGround(record)}`}
                     >
-                      <img src={sized(logo, 160)} alt="" className="max-h-full max-w-[4.5rem] object-contain" />
+                      <img src={sized(logo, hasLargeMark(record) ? 300 : 160)} alt="" className={`max-h-full object-contain ${hasLargeMark(record) ? 'max-w-28 max-sm:max-w-20' : 'max-w-[4.5rem]'}`} />
                     </span>
                   )}
                   {name && (

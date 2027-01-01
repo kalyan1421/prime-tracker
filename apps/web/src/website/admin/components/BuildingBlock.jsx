@@ -73,7 +73,7 @@ export default function BuildingBlock({ building, onChange, folder, siteModel = 
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <TextField label="Building" value={building.building} onChange={setField('building')} />
-        <TextField label="Area (sq ft)" value={building.area} onChange={setField('area')} />
+        <TextField label="Area (SF)" value={building.area} onChange={setField('area')} />
         <TextField label="Number" value={building.number} onChange={setField('number')} />
         <TextField label="Units" value={building.units} onChange={setField('units')} />
         <TextField label="Available" value={building.available} onChange={setField('available')} />

@@ -118,10 +118,35 @@ export function unitTag(unit) {
   return offer ? { ...meta, label: offer, short: SHORT_OFFERS[offer] ?? offer } : meta
 }
 
-/** The smaller tags beside it: what the space is, then the checklist's own ("CAP", "Restaurant"). */
+export const CAP_TAG = 'CAP'
+
+/** Whether the unit is one of the CAP deals: tagged so, or for sale with its tenant, which is what CAP means. */
+export const isCapUnit = (unit) => unit?.status === 'for-sale-with-tenant' || (unit?.tags ?? []).some((t) => String(t).trim() === CAP_TAG)
+
+/** The words on the 2D and 3D plans. "CAP · Sold": a CAP unit says so whatever its status, as its own page does. */
+export const planTag = (unit) => {
+  const { short } = unitTag(unit)
+  return isCapUnit(unit) && !short.startsWith(CAP_TAG) ? `${CAP_TAG} · ${short}` : short
+}
+
+/** The other tags on a unit: CAP first, then what the space is, then the checklist's own ("Restaurant"). */
 export const unitExtraTags = (unit) => [
-  ...new Set([unit?.use, ...(Array.isArray(unit?.tags) ? unit.tags : [])].map((t) => String(t ?? '').trim()).filter(Boolean)),
+  ...new Set([isCapUnit(unit) ? CAP_TAG : '', unit?.use, ...(Array.isArray(unit?.tags) ? unit.tags : [])].map((t) => String(t ?? '').trim()).filter(Boolean)),
 ]
+
+// One solid colour per kind of space, dark enough for white text and none of them
+// a status's colour, so "Medical" is never read as "Sold".
+const TAG_CHIPS = {
+  [CAP_TAG]: 'bg-[var(--color-status-cap)] text-void',
+  Retail: 'bg-[#0073a4] text-white',
+  Office: 'bg-[#4338ca] text-white',
+  'Office flex': 'bg-[#0f766e] text-white',
+  Restaurant: 'bg-[#a8410a] text-white',
+  Medical: 'bg-[#be185d] text-white',
+  Education: 'bg-[#4d6b12] text-white',
+  'Salon suite': 'bg-[#86198f] text-white',
+}
+export const tagChip = (tag) => TAG_CHIPS[tag] ?? 'bg-[#4b5660] text-white'
 
 // What a unit card says when the admin wrote no description, by status —
 // shared by the floor-plan detail card and the unit page.

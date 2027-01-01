@@ -21,8 +21,8 @@ import { reconcileSite } from '../lib/siteModel.js'
 const fixture = process.env.CENTRO_JSON ?? `${import.meta.dirname}/fixtures/centro-plaza-site.json`
 const centro = JSON.parse(readFileSync(fixture, 'utf8'))
 
-const sqft = (n) => `${n.toLocaleString()} sq ft`
-const range = (a, b) => `${a.toLocaleString()}–${b.toLocaleString()} sq ft`
+const sqft = (n) => `${n.toLocaleString()} SF`
+const range = (a, b) => `${a.toLocaleString()}–${b.toLocaleString()} SF`
 
 /* ── formatArea ─────────────────────────────────────────────────────── */
 
@@ -282,7 +282,7 @@ test('parsePrice reads typed prices and nothing it cannot be sure of', () => {
   assert.equal(parsePrice('call us'), null)
 })
 
-test('lease prices read per sq ft per year, totals as dollars', () => {
+test('lease prices read per SF per year, totals as dollars', () => {
   assert.equal(formatLeasePrice('30'), '$30 / SF / yr')
   assert.equal(formatLeasePrice('28.5'), '$28.50 / SF / yr')
   assert.equal(formatLeasePrice(''), null)
@@ -335,11 +335,14 @@ test('an older free-text price is called what it is: a yearly rate, or a sale to
 })
 
 test("a unit's tag is the checklist's wording in its status's colours", async () => {
-  const { UNIT_STATUSES, unitExtraTags, unitTag } = await import('../lib/unitStatus.js')
+  const { UNIT_STATUSES, planTag, unitExtraTags, unitTag } = await import('../lib/unitStatus.js')
   assert.equal(unitTag({ status: 'available', offer: 'For Sale and For Lease' }).label, 'For Sale and For Lease')
   assert.equal(unitTag({ offer: 'For Lease' }).value, 'available')
   // A wording left on a unit that has since sold never shows.
   assert.equal(unitTag({ status: 'sold', offer: 'For Lease' }).label, 'Sold')
-  assert.deepEqual(unitExtraTags({ use: 'Retail', tags: ['CAP', ' Retail', ''] }), ['Retail', 'CAP'])
+  assert.deepEqual(unitExtraTags({ use: 'Retail', tags: ['CAP', ' Retail', ''] }), ['CAP', 'Retail'])
+  assert.deepEqual(unitExtraTags({ status: 'for-sale-with-tenant' }), ['CAP'])
+  assert.equal(planTag({ status: 'sold', tags: ['CAP'] }), 'CAP · Sold')
+  assert.equal(planTag({ status: 'for-sale-with-tenant', tags: ['CAP'] }), 'CAP · For Sale')
   assert.equal(new Set(UNIT_STATUSES.map((s) => s.hex)).size, UNIT_STATUSES.length)
 })

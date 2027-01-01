@@ -347,12 +347,12 @@ export const formatArea = (size) => {
     const [low, high] = ends.map(parseArea)
     if (low && high) {
       return low === high
-        ? `${low.toLocaleString()} sq ft`
-        : `${Math.min(low, high).toLocaleString()}–${Math.max(low, high).toLocaleString()} sq ft`
+        ? `${low.toLocaleString()} SF`
+        : `${Math.min(low, high).toLocaleString()}–${Math.max(low, high).toLocaleString()} SF`
     }
   }
   const n = parseArea(text)
-  return n ? `${n.toLocaleString()} sq ft` : null
+  return n ? `${n.toLocaleString()} SF` : null
 }
 
 // A positive number from a typed price — "$28", "28.50", "1,250,000", "$1.2M"
@@ -496,11 +496,16 @@ export const listUnits = (property) =>
     getUnits(building).map((unit) => ({ building, buildingIndex, unit, unitIndex: unit.index })),
   )
 
-/** A unit by its slugged building and unit labels, or null. */
-export const findUnitBySlugs = (property, buildingSlugValue, unitSlugValue) =>
-  listUnits(property).find(
-    (u) => labelSlug(u.building.building) === buildingSlugValue && labelSlug(u.unit.label) === unitSlugValue,
-  ) ?? null
+/**
+ * A unit by its slugged building and unit labels, or null. A run since listed one
+ * by one ("707-to-714") opens at its first unit, so links people saved still work.
+ */
+export const findUnitBySlugs = (property, buildingSlugValue, unitSlugValue) => {
+  const inBuilding = listUnits(property).filter((u) => labelSlug(u.building.building) === buildingSlugValue)
+  const named = (slug) => inBuilding.find((u) => labelSlug(u.unit.label) === slug)
+  const firstOfRun = String(unitSlugValue ?? '').match(/^(\d+)-to-\d+$/)?.[1]
+  return named(unitSlugValue) ?? (firstOfRun && named(firstOfRun)) ?? null
+}
 
 /**
  * The identity a whole-site unit binding resolves by: its building and unit
@@ -788,3 +793,6 @@ export function rankNearbyAvailable(buildings = [], focused = null) {
       .map((u) => ({ unit: u, buildingLabel: b.building })),
   )
 }
+
+/** A unit of 5,000 SF or more, most of a building: its mark is drawn larger on the plans. */
+export const hasLargeMark = (unit) => Number(String(unit?.size ?? '').replace(/[^\d.]/g, '')) >= 5000
