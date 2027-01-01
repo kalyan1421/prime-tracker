@@ -369,7 +369,7 @@ export const SECTIONS = [
   },
   {
     key: 'invest_testimonials',
-    label: 'Invest testimonials',
+    label: 'CAP/Invest testimonials',
     description: 'Investor quotes on the /enterprise/invest page.',
     Editor: ({ value, onChange }) => (
       <>
@@ -946,7 +946,7 @@ export const SECTIONS = [
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <SelectField label="Tier" value={item.tier} onChange={(tier) => set((it) => ({ ...it, tier }))} options={TIERS} />
                   <TextField label="Category" value={item.category} onChange={(category) => set((it) => ({ ...it, category }))} />
-                  <TextField label="Price per sqft" value={item.pricePerSqft} onChange={(pricePerSqft) => set((it) => ({ ...it, pricePerSqft }))} />
+                  <TextField label="Price per SF" value={item.pricePerSqft} onChange={(pricePerSqft) => set((it) => ({ ...it, pricePerSqft }))} />
                 </div>
                 <ImageUploader label="Thumbnail (grid card)" value={item.thumbnail} onChange={(thumbnail) => set((it) => ({ ...it, thumbnail }))} folder="site/interiors" />
                 <ImageUploader label="Before image (comparison)" value={item.beforeImage} onChange={(beforeImage) => set((it) => ({ ...it, beforeImage }))} folder="site/interiors" />
@@ -1130,7 +1130,7 @@ export const SECTIONS = [
   },
   {
     key: 'invest_page',
-    label: 'Invest page',
+    label: 'CAP/Invest page',
     description: 'The /enterprise/invest page — the two investment tracks.',
     Editor: ({ value, onChange }) => (
       <>
@@ -1222,7 +1222,8 @@ export const SECTIONS = [
             <TextField label="Resources heading" value={value.resourcesHeading} onChange={(resourcesHeading) => onChange({ resourcesHeading })} />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <TextField label={'Overview "Enquire" pill'} value={value.overviewEnquireLabel} onChange={(overviewEnquireLabel) => onChange({ overviewEnquireLabel })} />
+            <TextField label="Overview button (goes to the site overview)" value={value.overviewSiteLabel} onChange={(overviewSiteLabel) => onChange({ overviewSiteLabel })} />
+            <TextField label="Overview button when there is no site overview" value={value.overviewEnquireLabel} onChange={(overviewEnquireLabel) => onChange({ overviewEnquireLabel })} />
             <TextField label="Highlights eyebrow" value={value.highlightsEyebrow} onChange={(highlightsEyebrow) => onChange({ highlightsEyebrow })} />
           </div>
           <TextField label="Established sites" value={value.establishedSitesLabel} onChange={(establishedSitesLabel) => onChange({ establishedSitesLabel })} />

@@ -197,7 +197,7 @@ export default function UnitFields({ unit, onChange, folder }) {
           onChange={set('tenant')}
           hint={fedHint('tenant')}
         />
-        <TextField label="Size (sq ft)" value={unit.size} onChange={set('size')} hint={fedHint('size')} />
+        <TextField label="Size (SF)" value={unit.size} onChange={set('size')} hint={fedHint('size')} />
         <TextField
           label="Clear height"
           placeholder="24 ft"
@@ -216,7 +216,7 @@ export default function UnitFields({ unit, onChange, folder }) {
         <span className="text-xs font-medium text-gray-500">Pricing</span>
         <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <TextField
-            label="Lease price ($ / sq ft / yr)"
+            label="Lease price ($ / SF / yr)"
             placeholder={hidden('leasePrice') ?? '28'}
             value={unit.leasePrice}
             onChange={set('leasePrice')}

@@ -6,6 +6,7 @@ import { api } from '../lib/api'
 import { SECTIONS } from './content/sectionEditors'
 import { SECTION_PATHS } from './content/sectionMeta'
 import { EditorBar, LeaveGuard, SavedElsewhere } from './components/EditorChrome'
+import { useLinkConfirm } from './components/LinkConfirm'
 import { mergeFields, stable, useAdminTitle } from './adminUtils'
 import { Alert, Button, EmptyState } from './components/ui'
 
@@ -28,6 +29,7 @@ export default function ContentSectionPage() {
   // The saved version `baseline` came from. The website refuses a save made from an older one.
   const [startedFrom, setStartedFrom] = useState(version)
   const [conflict, setConflict] = useState(false)
+  const { confirmLinks, linkDialog } = useLinkConfirm()
 
   // Reset local edits whenever a different section is opened.
   useEffect(() => {
@@ -62,6 +64,7 @@ export default function ContentSectionPage() {
 
   /** Resolves true when the save landed — LeaveGuard's "Save and leave" relies on it. */
   const save = async ({ force = false } = {}) => {
+    if (!force && !(await confirmLinks(baseline, value))) return false
     setSaving(true)
     setError(null)
     setConflict(false)
@@ -117,6 +120,7 @@ export default function ContentSectionPage() {
       </EditorBar>
 
       <LeaveGuard when={dirty} onSave={save} />
+      {linkDialog}
 
       <div>
         {conflict && (
