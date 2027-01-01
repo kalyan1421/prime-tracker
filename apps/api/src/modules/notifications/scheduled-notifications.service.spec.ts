@@ -640,7 +640,6 @@ describe('NotificationsService — severity tiers and emailEnabled', () => {
     expect(service.tierOf(NotificationType.MILESTONE_OVERDUE)).toBe('ACTION');
     expect(service.tierOf(NotificationType.LEASE_EXPIRING_7)).toBe('ACTION');
     expect(service.tierOf(NotificationType.DRAW_REQUEST_SUBMITTED)).toBe('ACTION');
-    expect(service.tierOf('RENT_OVERDUE')).toBe('ACTION');
     expect(service.tierOf('DEPOSIT_OUTSTANDING')).toBe('ACTION');
     expect(service.tierOf('FREE_RENT_ENDING_30')).toBe('ACTION');
 
@@ -648,6 +647,7 @@ describe('NotificationsService — severity tiers and emailEnabled', () => {
     expect(service.tierOf(NotificationType.DRAW_REQUEST_APPROVED)).toBe('FYI');
     expect(service.tierOf(NotificationType.COMMENT_SALES)).toBe('FYI');
     expect(service.tierOf('UNIT_SOLD')).toBe('FYI');
+    expect(service.tierOf('RENT_OVERDUE')).toBe('FYI');
     expect(service.tierOf('LEASE_ACTIVATED')).toBe('FYI');
     expect(service.tierOf('TI_DISBURSED')).toBe('FYI');
 

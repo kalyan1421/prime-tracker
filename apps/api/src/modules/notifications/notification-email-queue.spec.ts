@@ -29,7 +29,7 @@ function makeService() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const send = (service: NotificationsService) =>
-  service.send({ userIds: ['u1', 'u2', 'u3'], type: NotificationType.RENT_OVERDUE, title: 'T', body: 'B', dedupeKey: 'k' });
+  service.send({ userIds: ['u1', 'u2', 'u3'], type: NotificationType.PAYMENT_OVERDUE, title: 'T', body: 'B', dedupeKey: 'k' });
 
 describe('NotificationsService: emails leave behind the request', () => {
   it('returns while the first email is still going out, and sends one at a time', async () => {
